@@ -59,7 +59,16 @@ export function RetreatPage() {
   const load = () => getRetreat(id).then((x) => setR(x && x.enabled ? x : "none")).catch(() => setR("none"));
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (r && r !== "none") document.title = `${r.title || "수련회"} | ${r.churchName || "스테이온"}`; }, [r]);
-  useEffect(() => { document.body.style.overflow = formOpen || done || zoom ? "hidden" : ""; return () => { document.body.style.overflow = ""; }; }, [formOpen, done, zoom]);
+  // 신청서·완료·사진 크게 보기가 열리면 뒤 화면을 고정(2026-11-30: 아이폰에서 신청서를 끌면 뒤 화면이 같이 움직였음)
+  const locked = !!(formOpen || done || zoom);
+  useEffect(() => {
+    if (!locked) return;
+    const y = window.scrollY;
+    const b = document.body.style;
+    const prev = { position: b.position, top: b.top, width: b.width, overflow: b.overflow };
+    b.position = "fixed"; b.top = `-${y}px`; b.width = "100%"; b.overflow = "hidden";
+    return () => { b.position = prev.position; b.top = prev.top; b.width = prev.width; b.overflow = prev.overflow; window.scrollTo(0, y); };
+  }, [locked]);
 
   // 카운트다운: 신청 마감일이 있으면 그날 끝까지, 없으면 수련회 시작일까지
   const target = r && r !== "none"
@@ -77,9 +86,18 @@ export function RetreatPage() {
   );
 
   const st = retreatApplyState(r);
+  // 구글 설문지 링크가 있으면 설문지를 새 창으로, 없으면 스테이온 신청서
+  const apply = () => { if (r.form.googleFormUrl) window.open(r.form.googleFormUrl, "_blank", "noopener"); else setFormOpen(true); };
   const dateText = retreatDateText(r);
   const cover = r.coverUrl || "/background_image_1.png"; // 커버 사진이 없으면 기본 배경(주보 배경 이미지 01). 포스터는 커버로 안 씀
-  const copy = async (t: string) => { try { await navigator.clipboard.writeText(t); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* 복사 실패는 조용히 */ } };
+  // 계좌번호 복사 — 카톡 등 앱 안 브라우저에서 clipboard가 막히면 예전 방식으로 한 번 더 시도
+  const copy = async (t: string) => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(t); ok = true; } catch {
+      try { const ta = document.createElement("textarea"); ta.value = t; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove(); } catch { /* 복사 실패 */ }
+    }
+    if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); }
+  };
   const account = [r.bankName, r.accountNumber].filter(Boolean).join(" ");
   const infoRows = [
     { k: "일시", v: dateText },
@@ -112,7 +130,7 @@ export function RetreatPage() {
               </span>
             </div>
             {/* 커버 안 신청 버튼(유리 느낌) */}
-            <button type="button" disabled={!st.ok} onClick={() => setFormOpen(true)}
+            <button type="button" disabled={!st.ok} onClick={apply}
               className="mt-4 flex h-13 w-full items-center justify-center rounded-2xl py-4 text-[15px] font-extrabold transition active:scale-[0.98] disabled:cursor-not-allowed"
               style={st.ok ? { backgroundColor: "#fff", color: ACCENT } : { backgroundColor: "rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.7)" }}>
               {st.ok ? "수련회 신청하기" : st.reason}
@@ -229,12 +247,12 @@ export function RetreatPage() {
       {/* ── 아래 고정: 신청하기 ── */}
       <div className={`fixed inset-x-0 bottom-0 z-30 pointer-events-none transition-all duration-300 ${pastCover ? "translate-y-0 opacity-100" : "translate-y-full opacity-0"}`}>
         <div className={`mx-auto max-w-[480px] px-5 pt-6 ${pastCover ? "pointer-events-auto" : ""}`} style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)", background: `linear-gradient(to top, ${PAGE_BG} 60%, rgba(253,250,245,0))` }}>
-          <button type="button" disabled={!st.ok} onClick={() => setFormOpen(true)}
+          <button type="button" disabled={!st.ok} onClick={apply}
             className="h-14 w-full rounded-2xl text-[16px] font-extrabold text-white transition active:scale-[0.98] disabled:cursor-not-allowed"
             style={{ backgroundColor: st.ok ? ACCENT : "#BDB6A8", boxShadow: st.ok ? "0 10px 24px rgba(47,92,82,0.28)" : "none" }}>
             {st.ok ? "수련회 신청하기" : st.reason}
           </button>
-          {st.ok && r.form.capacity > 0 && <p className="mt-1.5 text-center text-[11px] font-semibold" style={{ color: MUTED }}>정원 {r.form.capacity}명 · 지금 {r.appCount || 0}명 신청</p>}
+          {st.ok && !r.form.googleFormUrl && r.form.capacity > 0 && <p className="mt-1.5 text-center text-[11px] font-semibold" style={{ color: MUTED }}>정원 {r.form.capacity}명 · 지금 {r.appCount || 0}명 신청</p>}
         </div>
       </div>
 
@@ -251,14 +269,17 @@ export function RetreatPage() {
             <p className="mt-2 text-xl font-black" style={{ color: INK }}>신청이 완료됐어요</p>
             <p className="mt-1.5 text-sm" style={{ color: MUTED }}>수련회에서 만나요.</p>
             {r.accountNumber && (
+              // 회비 입금하기(2026-11-30): 신청 완료 바로 아래 — 금액 · 계좌 · 큰 [계좌번호 복사]
               <div className="mt-6 rounded-2xl px-5 py-4 text-left" style={{ background: "linear-gradient(135deg, #141E33, #0B1220)" }}>
-                <p className="text-[10px] font-black tracking-[0.25em] uppercase text-white/45">FEE</p>
-                <p className="mt-1 text-[17px] font-black text-white tabular-nums">{r.fee}</p>
-                <p className="mt-1 text-[13px] text-white/80 tabular-nums">{account}{r.accountHolder ? ` (${r.accountHolder})` : ""}</p>
-                <button type="button" onClick={() => copy(r.accountNumber)} className="mt-3 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[12px] font-bold text-white">{copied ? "복사됨" : "계좌번호 복사"}</button>
+                <p className="text-[13px] font-black text-white">회비 입금하기</p>
+                {r.fee && <p className="mt-1.5 text-[20px] font-black text-white tabular-nums">{r.fee}</p>}
+                <p className="mt-1 text-[14px] text-white/85 tabular-nums">{account}</p>
+                {r.accountHolder && <p className="text-[12.5px] text-white/60">예금주 {r.accountHolder}</p>}
+                <button type="button" onClick={() => copy(r.accountNumber)} className="mt-3.5 h-11 w-full rounded-xl text-[14px] font-extrabold transition active:scale-[0.98]" style={copied ? { backgroundColor: "#34D399", color: "#0B1220" } : { backgroundColor: "#fff", color: "#0B1220" }}>{copied ? "✓ 복사됐어요 · 은행 앱에 붙여넣어 주세요" : "계좌번호 복사"}</button>
               </div>
             )}
-            <button type="button" onClick={() => setDone(false)} className="mt-6 h-12 w-full rounded-2xl text-[15px] font-bold" style={{ backgroundColor: ALT_BG, color: INK }}>확인</button>
+            {/* 계좌가 있으면 "나중에 입금할게요"(복사하지 않고 닫기), 없으면 "확인" — 2026-11-30 */}
+            <button type="button" onClick={() => setDone(false)} className="mt-3 h-12 w-full rounded-2xl text-[15px] font-bold" style={{ backgroundColor: ALT_BG, color: INK }}>{r.accountNumber ? "나중에 입금할게요" : "확인"}</button>
           </div>
         </Sheet>
       )}
@@ -276,8 +297,8 @@ export function RetreatPage() {
 // 아래에서 올라오는 창(배경 누르면 닫힘)
 function Sheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/45 animate-in fade-in duration-200" onClick={onClose}>
-      <div className="w-full max-w-[480px] max-h-[92svh] overflow-y-auto rounded-t-[28px] px-6 pt-3 animate-in slide-in-from-bottom-8 duration-300"
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/45 animate-in fade-in duration-200 overscroll-none touch-none" onClick={onClose}>
+      <div className="w-full max-w-[480px] max-h-[92svh] overflow-y-auto overscroll-contain touch-pan-y rounded-t-[28px] px-6 pt-3 animate-in slide-in-from-bottom-8 duration-300"
         style={{ backgroundColor: PAGE_BG, paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)" }} onClick={(e) => e.stopPropagation()}>
         <div className="mx-auto mb-4 h-1 w-10 rounded-full" style={{ backgroundColor: SECTION_LINE }} />
         {children}
@@ -305,7 +326,8 @@ function ApplyForm({ r, onCancel, onDone }: { r: Retreat; onCancel: () => void; 
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState("");
   const set = (k: string, x: string) => setV((p) => ({ ...p, [k]: x }));
-  const on = (k: RetreatFieldKey) => r.form.fields[k];
+  // 회비 입금자명은 받지 않음(2026-11-30) — 예전 수련회에 켜져 있어도 안 보임
+  const on = (k: RetreatFieldKey) => k !== "depositor" && r.form.fields[k];
   const input = "w-full rounded-xl bg-white px-4 py-3.5 text-[15px] outline-none transition-shadow focus:ring-2";
   const inputStyle = { border: `1px solid ${SECTION_LINE}`, color: INK, ["--tw-ring-color" as string]: "rgba(47,92,82,0.2)" } as React.CSSProperties;
   const label = "mb-1.5 block text-[12px] font-bold";

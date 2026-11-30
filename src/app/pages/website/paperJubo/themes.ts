@@ -3,7 +3,7 @@
 // 시안은 바깥면(4면 | 1면 표지)만 있어서, 안쪽면(2·3면)은 같은 칸 제목 모양·색으로 맞춤.
 import type { PjTemplate } from "./types";
 
-export type PjTitleStyle = "double" | "bar" | "pill" | "spaced" | "plain" | "thin";
+export type PjTitleStyle = "double" | "bar" | "pill" | "spaced" | "plain" | "thin" | "under";
 
 export interface PjTheme {
   id: PjTemplate;
@@ -31,6 +31,8 @@ export const PJ_THEMES: PjTheme[] = [
   { id: "charcoal", no: "11", name: "차콜 하프", font: SANS, accent: "#C9A227", ink: "#222222", muted: "#6B6B6B", line: "#E3E3E3", title: "thin", titleInk: true },
   { id: "stripe", no: "19", name: "스트라이프 밴드", font: PLEX, accent: "#2E5E8C", ink: "#1D2733", muted: "#5A6573", line: "#DFE7EF", title: "plain" },
   { id: "photo", no: "20", name: "교회 사진 표지", font: SANS, accent: "#2F6F5E", ink: "#1F2328", muted: "#5C6560", line: "#E1E6E4", title: "thin" },
+  // 21(2026-11-27): 검은 선 표 위주, 큰 그림 표지. 광고·성경통독·설교·암송표를 표로 정리하는 교회용
+  { id: "table", no: "21", name: "표 정리형", font: SANS, accent: "#1A1A1A", ink: "#1A1A1A", muted: "#555555", line: "#BDBDBD", title: "under", titleInk: true },
 ];
 
 // 예전 저장값 "modern"(포인트 색 + 밑줄 제목)은 가장 비슷한 02 모던 네이비로 보여 줌

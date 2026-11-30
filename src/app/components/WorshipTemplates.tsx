@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { parseWorshipOrder } from "../../utils/worshipOrderParse";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { toast } from "sonner";
@@ -44,6 +45,7 @@ export function WorshipFormsManager({ currentSections, onApply }: { currentSecti
   const [dirty, setDirty] = useState(false);
   const [openRow, setOpenRow] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [bulk, setBulk] = useState<string | null>(null); // 텍스트로 한꺼번에 입력(2026-11-30). null이면 닫힘
 
   // 처음 열 때 첫 형식을 고름
   useEffect(() => {
@@ -179,10 +181,49 @@ export function WorshipFormsManager({ currentSections, onApply }: { currentSecti
                     )}
                   </div>
                 ))}
-                <button type="button" onClick={() => { setRows((r) => [...r, { label: "", value: "" }]); setDirty(true); }}
-                  className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-purple-100 py-3 text-[14px] font-bold text-purple-600 hover:bg-purple-50">
-                  <Plus className="w-4 h-4" /> 순서 추가
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => { setRows((r) => [...r, { label: "", value: "" }]); setDirty(true); }}
+                    className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-purple-100 py-3 text-[14px] font-bold text-purple-600 hover:bg-purple-50">
+                    <Plus className="w-4 h-4" /> 순서 추가
+                  </button>
+                  <button type="button" onClick={() => setBulk((v) => (v === null ? "" : null))}
+                    className={`flex items-center justify-center gap-1.5 rounded-2xl border-2 py-3 text-[14px] font-bold ${bulk === null ? "border-dashed border-purple-100 text-purple-600 hover:bg-purple-50" : "border-purple-300 bg-purple-50 text-purple-700"}`}>
+                    ≡ 텍스트로 한꺼번에 입력
+                  </button>
+                </div>
+                {/* 텍스트로 한꺼번에 입력: 한 줄에 순서 하나, 점선·콜론·빗금·넓은 띄어쓰기로 항목/담당을 자동으로 나눔 */}
+                {bulk !== null && (() => {
+                  const parsed = parseWorshipOrder(bulk);
+                  const hasRows = rows.some((x) => x.label.trim() || x.value.trim());
+                  const apply = (mode: "replace" | "append") => {
+                    const add = parsed.map((x) => ({ label: x.label, value: x.value }));
+                    setRows((r) => (mode === "replace" ? add : [...r.filter((x) => x.label.trim() || x.value.trim()), ...add]));
+                    setDirty(true); setBulk(null);
+                    toast.success(`순서 ${add.length}개를 넣었어요. 형식 저장을 눌러 주세요.`);
+                  };
+                  return (
+                    <div className="rounded-2xl border border-purple-200 bg-purple-50/40 p-3">
+                      <p className="text-[12.5px] leading-relaxed text-slate-600 break-keep">주보의 예배 순서를 그대로 붙여넣으세요. <b>한 줄에 순서 하나</b>이고, 점선(……) · 콜론(:) · 빗금(/) · 넓은 띄어쓰기로 <b>항목</b>과 <b>담당</b>을 자동으로 나눠요. 앞의 번호는 지워요.</p>
+                      <textarea value={bulk} onChange={(e) => setBulk(e.target.value)} rows={7}
+                        placeholder={"예배의 부름 ............ 인도자\n찬송 / 8장 / 다같이\n대표기도 : 홍길동 장로\n성경봉독  요한복음 3:16  인도자\n축도"}
+                        className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[14px] outline-none focus:border-purple-400" />
+                      {parsed.length > 0 && (
+                        <div className="mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                          <div className="grid grid-cols-[28px_minmax(0,3fr)_minmax(0,2fr)] gap-2 border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-500"><span>#</span><span>항목</span><span>담당</span></div>
+                          {parsed.map((x, i) => (
+                            <div key={i} className="grid grid-cols-[28px_minmax(0,3fr)_minmax(0,2fr)] gap-2 border-b border-slate-50 px-3 py-1.5 text-[13px] last:border-b-0">
+                              <span className="text-slate-400">{i + 1}</span><span className="truncate font-semibold text-slate-800">{x.label}</span><span className="truncate text-slate-600">{x.value || <span className="text-slate-300">—</span>}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-2 flex flex-wrap justify-end gap-2">
+                        {hasRows && <button type="button" disabled={!parsed.length} onClick={() => apply("append")} className="rounded-xl border border-purple-200 bg-white px-3 py-2 text-[13px] font-bold text-purple-700 disabled:opacity-40">지금 순서 뒤에 붙이기</button>}
+                        <button type="button" disabled={!parsed.length} onClick={() => apply("replace")} className="rounded-xl bg-purple-600 px-3 py-2 text-[13px] font-bold text-white disabled:opacity-40">{hasRows ? `이 ${parsed.length}개로 바꾸기` : `순서 ${parsed.length}개 넣기`}</button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">

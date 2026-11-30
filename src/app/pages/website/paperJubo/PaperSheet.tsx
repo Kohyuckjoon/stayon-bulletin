@@ -91,6 +91,12 @@ function Title({ ctx, title, subtitle }: { ctx: Ctx; title: string; subtitle?: s
           <span>{title}</span>{sub}
         </div>
       );
+    case "under": // 왼쪽 굵은 글씨 + 검은 밑줄(21 표 정리형)
+      return (
+        <div style={{ ...mb, display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "2mm", fontFamily: font, fontWeight: 900, fontSize: "11pt", color, borderBottom: `${px(1.5)} solid ${color}`, paddingBottom: px(3) }}>
+          <span>{title}</span>{sub}
+        </div>
+      );
     case "bar": // 포인트 색 글씨 + 굵은 밑줄(02 네이비)
     case "thin": // 가는 밑줄(11 차콜 · 20 사진)
     default:
@@ -115,6 +121,63 @@ function Block({ ctx, b }: { ctx: Ctx; b: PjBlock }) {
           <div key={i} style={{ display: "flex", gap: px(6), marginBottom: px(3) }}>
             {b.marker !== "none" && <span style={{ flexShrink: 0, minWidth: b.marker === "number" ? px(14) : undefined, fontWeight: 700, color: b.marker === "number" ? numColor : t.ink }}>{b.marker === "number" ? `${i + 1}.` : "·"}</span>}
             <span style={{ whiteSpace: "pre-wrap" }}>{it}</span>
+          </div>
+        ))}
+      </div>
+    );
+  } else if (b.type === "heading") {
+    // 면 맨 위 큰 제목: [작은 글씨] 큰 제목 + 굵은 밑줄
+    const c = t.titleInk ? t.ink : a;
+    return (
+      <div style={{ breakInside: "avoid", marginBottom: px(14), display: "flex", alignItems: "baseline", justifyContent: "center", gap: px(10), borderBottom: `${px(2)} solid ${c}`, paddingBottom: px(5), fontFamily: t.titleFont || t.font, color: c }}>
+        {b.subtitle && <span style={{ fontSize: "10pt", fontWeight: 500 }}>{b.subtitle}</span>}
+        <span style={{ fontSize: b.subtitle ? "18pt" : "13pt", fontWeight: 900, letterSpacing: px(b.subtitle ? 4 : 1) }}>{b.title}</span>
+      </div>
+    );
+  } else if (b.type === "table") {
+    const head = (b.head || []).some((x) => x.trim()) ? b.head! : [];
+    const rows = (b.trows || []).filter((r) => r.c.some((x) => x.trim()));
+    const n = Math.max(head.length, ...rows.map((r) => r.c.length), 1);
+    const bc = t.id === "table" ? "#333333" : t.line;
+    const cell: CSSProperties = { border: `${px(1)} solid ${bc}`, padding: `${px(4)} ${px(6)}`, textAlign: "center", verticalAlign: "middle", whiteSpace: "pre-wrap", wordBreak: "keep-all" };
+    // 칸 안에서 <제목>처럼 꺾쇠로 감싼 줄은 굵게(암송표의 소제목)
+    const txt = (v: string) => v.split("\n").map((line, i, all) => {
+      const em = /^<.+>$/.test(line.trim());
+      return <span key={i} style={em ? { fontWeight: 700, color: t.id === "table" ? "#B42318" : a } : undefined}>{line}{i < all.length - 1 ? "\n" : ""}</span>;
+    });
+    return (
+      <div style={wrap}>
+        {!b.titleInTable && <Title ctx={ctx} title={b.title} subtitle={b.subtitle} />}
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "8.3pt", lineHeight: 1.5 }}>
+          <tbody>
+            {b.titleInTable && (b.title || b.subtitle) && (
+              <tr><td colSpan={n} style={{ ...cell, padding: `${px(5)} ${px(6)}` }}>
+                <div style={{ fontWeight: 900, fontSize: "10.5pt" }}>{b.title}</div>
+                {b.subtitle && <div style={{ fontSize: "7.8pt", color: t.muted }}>{b.subtitle}</div>}
+              </td></tr>
+            )}
+            {head.length > 0 && <tr>{Array.from({ length: n }, (_, i) => <td key={i} style={{ ...cell, fontWeight: 700, background: t.id === "table" ? "#fff" : `${a}12` }}>{txt(head[i] || "")}</td>)}</tr>}
+            {rows.map((r, ri) => <tr key={ri}>{Array.from({ length: n }, (_, i) => <td key={i} style={{ ...cell, fontWeight: i === 0 && n > 1 ? 700 : 400 }}>{txt(r.c[i] || "")}</td>)}</tr>)}
+          </tbody>
+        </table>
+      </div>
+    );
+  } else if (b.type === "text" && t.id === "table") {
+    // 21 표 정리형: 제목은 네모 상자 안 가운데, 글은 가운데 정렬
+    return (
+      <div style={wrap}>
+        {b.title && <div style={{ border: `${px(1.5)} solid ${t.ink}`, padding: `${px(4)} ${px(8)}`, textAlign: "center", fontWeight: 900, fontSize: "10.5pt", letterSpacing: px(2), marginBottom: px(6) }}>{b.title}</div>}
+        <p style={{ margin: 0, whiteSpace: "pre-wrap", textAlign: "center", lineHeight: 1.7 }}>{b.text}</p>
+      </div>
+    );
+  } else if (b.type === "order" && t.id === "table") {
+    // 21 표 정리형: 점선 대신 줄마다 가는 밑줄
+    body = (
+      <div>
+        {b.note && <p style={{ textAlign: "right", margin: `0 0 ${px(5)}`, fontSize: "8pt", color: t.muted }}>{b.note}</p>}
+        {(b.rows || []).filter((r) => r.label || r.value).map((r, i) => (
+          <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: px(12), borderBottom: `${px(1)} solid ${t.line}`, padding: `${px(5)} ${px(2)}` }}>
+            <span style={{ fontWeight: 700 }}>{r.label}</span><span>{r.value}</span>
           </div>
         ))}
       </div>
@@ -308,6 +371,29 @@ function Cover({ ctx, c }: { ctx: Ctx; c: PjCover }) {
               <div style={{ fontSize: "9pt", color: muted, textAlign: "right", lineHeight: 1.6 }}>{c.pastor}{c.pastor && c.phone && <br />}{c.phone && `TEL ${c.phone}`}</div>
             </div>
           </div>
+        </div>
+      );
+
+    case "table": // 21: 오른쪽 위 교회 이름, 가운데 큰 그림, 아래 이달 주제 · 예배 시간 · 계좌 · 주소
+      return (
+        <div style={{ ...fill, padding: `${px(36)} ${px(40)} ${px(30)}` }}>
+          <div style={{ alignSelf: "flex-end", textAlign: "center" }}>
+            {c.denomination && <div style={{ fontSize: "8.5pt", fontWeight: 700 }}>{c.denomination}</div>}
+            <div style={{ fontSize: "27pt", fontWeight: 900, lineHeight: 1.1, letterSpacing: `-${px(0.5)}` }}>{c.churchName}</div>
+            {c.englishName && <div style={{ fontSize: "7.5pt", fontWeight: 700, letterSpacing: px(3) }}>{c.englishName}</div>}
+          </div>
+          {c.imageUrl
+            ? <div style={{ flex: 1, minHeight: 0, margin: `${px(16)} 0`, backgroundImage: `url('${c.imageUrl}')`, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }} />
+            : <PhotoBox ctx={ctx} url="" style={{ flex: 1, minHeight: 0, margin: `${px(16)} 0`, borderRadius: px(8) }} />}
+          {v.main && <div style={{ textAlign: "center", fontSize: "19pt", fontWeight: 500, letterSpacing: px(1) }}>{v.label ? `${v.label} : ` : ""}{v.main}</div>}
+          {v.slogan && <div style={{ textAlign: "center", fontSize: "10pt", marginTop: px(4) }}>{v.slogan}</div>}
+          {c.date && <div style={{ textAlign: "center", fontSize: "10.5pt", fontWeight: 900, marginTop: px(8) }}>{c.date}</div>}
+          {(v.lines.length > 0 || c.address || c.pastor || c.phone) && (
+            <div style={{ marginTop: px(12), borderTop: `${px(1)} solid ${t.ink}`, paddingTop: px(6), fontSize: "7.8pt", lineHeight: 1.6 }}>
+              {v.lines.map((l, i) => <div key={i}>{l}</div>)}
+              {[c.address, c.pastor, c.phone && `TEL ${c.phone}`].filter(Boolean).length > 0 && <div>{[c.address, c.pastor, c.phone && `TEL ${c.phone}`].filter(Boolean).join(" | ")}</div>}
+            </div>
+          )}
         </div>
       );
 

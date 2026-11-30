@@ -33,6 +33,8 @@ export const NO_DENOMINATION = "none";
 // 맥에서 만든 한글 파일명(NFD)은 브라우저 주소(NFC)와 달라 서버가 못 찾으므로, 영문 이름 복사본
 // (public/denomination-logos/{id}.png)을 쓴다. logo 값은 원본 파일이 무엇인지 기록용
 export const denominationLogoSrc = (id: string) => `/denomination-logos/${id}.png`;
+// 배경을 지운(투명) 교단 마크 — 교회 홈페이지 상단·탭 아이콘용(2026-11-27). 교단 14곳 모두 있음
+export const denominationMarkSrc = (id: string) => `/denomination-logos/${id}-Photoroom.png`;
 
 // 화면에 보일 교단 이름(2026-11-21): 기본은 괄호 앞부분만("대한예수교장로회"),
 // "교단 이름까지 표시"를 켜면 괄호까지("대한예수교장로회(합신)")

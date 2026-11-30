@@ -220,6 +220,13 @@ export function Landing() {
   const [isPausedByClick, setIsPausedByClick] = useState(false);
   const pauseTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  // 상단 메뉴 [더보기]에 넣을 항목을 화면 폭으로 정함(2026-12-01)
+  const [navVw, setNavVw] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
+  useEffect(() => {
+    const on = () => setNavVw(window.innerWidth);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
   const scrollToNotice = () => {
     noticeRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -598,7 +605,7 @@ export function Landing() {
           납작한 흰색 바 + 텍스트 위주 메뉴 스타일. 아래 container(px-4)의 바깥, 페이지 최상위
           div의 직계 자식으로 둬서 자연스럽게 풀폭으로 나온다 (transform breakout 불필요). */}
       <header className="w-full bg-white/95 backdrop-blur-md sticky top-0 z-50 border-b border-slate-100">
-        <nav className="max-w-7xl mx-auto flex justify-between items-center py-4 sm:py-5 px-4 sm:px-6">
+        <nav className="max-w-7xl 2xl:max-w-[1440px] mx-auto flex justify-between items-center py-4 sm:py-5 px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
               <div className="w-10 h-10 bg-slate-900 rounded-lg flex items-center justify-center cursor-pointer" onClick={() => navigate("/")}>
                 <Smartphone className="w-5 h-5 text-white" />
@@ -614,8 +621,10 @@ export function Landing() {
             </div>
             <div className="flex items-center gap-0.5 md:gap-1">
               {/* 데스크톱 전용 메뉴 - 납작한 텍스트 스타일 */}
-              <Button variant="ghost" onClick={scrollToNotice} className="text-slate-600 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 hidden md:flex">공지사항</Button>
-              <Button variant="ghost" onClick={() => navigate("/pricing")} className="text-slate-600 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 hidden md:flex">990원 요금 안내</Button>
+              {/* 반응형(2026-12-01): 화면 폭에 따라 중요한 메뉴부터 보이고, 안 들어가는 메뉴는 [더보기 ▾]로.
+                  768~: 더보기만 / 1024~: + 교회 홈페이지 제작·요금 안내 / 1280~: + 외부사역팀·함께한 이야기 / 1536~: 전부(더보기 없음) */}
+              <Button variant="ghost" onClick={scrollToNotice} className="text-slate-600 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 hidden 2xl:flex">공지사항</Button>
+              <Button variant="ghost" onClick={() => navigate("/pricing")} className="text-slate-600 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 hidden lg:flex">990원 요금 안내</Button>
 
               {/* 사역자 청빙 메뉴 임시 비활성화 (요청에 따라 숨김)
               {jobBoardEnabled ? (
@@ -643,7 +652,7 @@ export function Landing() {
               <Button
                 variant="ghost"
                 onClick={() => window.open("https://place.stayon-platform.com/teams", "_blank")}
-                className="text-indigo-600 font-bold hover:text-indigo-700 hover:bg-transparent rounded-md px-3 hidden md:flex items-center gap-1.5"
+                className="text-indigo-600 font-bold hover:text-indigo-700 hover:bg-transparent rounded-md px-3 hidden xl:flex items-center gap-1.5"
               >
                 <Users className="w-4 h-4 text-indigo-600" />
                 외부사역팀 섭외
@@ -656,7 +665,7 @@ export function Landing() {
                   setIsFadingOut(true);
                   setTimeout(() => { navigate("/story"); window.scrollTo(0, 0); }, 700);
                 }}
-                className="text-slate-700 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 hidden md:flex items-center gap-1.5"
+                className="text-slate-700 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 hidden xl:flex items-center gap-1.5"
               >
                 <BookOpen className="w-4 h-4 text-slate-500" />
                 함께한 이야기
@@ -668,7 +677,7 @@ export function Landing() {
                 // 바로 바뀌지 않고, 주보 관리자 버튼처럼 화면이 서서히 사라진 뒤 넘어감(/website는 서서히 나타남)
                 onPointerEnter={() => { if (isBulletinHost) prefetchWebsiteUrl(); }}
                 onClick={goWebsite}
-                className="text-slate-700 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 hidden md:flex items-center gap-1.5"
+                className="text-slate-700 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 hidden lg:flex items-center gap-1.5"
               >
                 <Building className="w-4 h-4 text-slate-500" />
                 교회 홈페이지 제작
@@ -688,13 +697,36 @@ export function Landing() {
               <Button
                 variant="ghost"
                 disabled
-                className="text-slate-700 font-bold rounded-md px-3 hidden md:flex items-center gap-1.5 opacity-40 cursor-not-allowed hover:bg-transparent disabled:pointer-events-auto"
+                className="text-slate-700 font-bold rounded-md px-3 hidden 2xl:flex items-center gap-1.5 opacity-40 cursor-not-allowed hover:bg-transparent disabled:pointer-events-auto"
                 title="교적부 프로그램은 준비 중이에요"
               >
                 <Users className="w-4 h-4 text-slate-500" />
                 교적부 프로그램
                 <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-black text-slate-500">준비중</span>
               </Button>
+
+              {/* 더보기(2026-12-01): 지금 화면 폭에서 위에 안 들어간 메뉴만 모아서 */}
+              {navVw >= 768 && navVw < 1536 && (
+                <QuickMenu
+                  width={230}
+                  button={(open) => (
+                    <button type="button" className={`h-9 rounded-md px-3 text-sm font-bold flex items-center gap-1 whitespace-nowrap ${open ? "text-slate-900" : "text-slate-600 hover:text-slate-900"}`}>
+                      더보기 <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
+                    </button>
+                  )}
+                  items={[
+                    ...(navVw < 1024 ? [
+                      { label: "교회 홈페이지 제작", icon: <Building className="w-4 h-4" />, tone: "dark" as const, onSelect: goWebsite },
+                      { label: "990원 요금 안내", icon: <CreditCard className="w-4 h-4" />, tone: "dark" as const, onSelect: () => navigate("/pricing") },
+                    ] : []),
+                    ...(navVw < 1280 ? [
+                      { label: "외부사역팀 섭외", icon: <Users className="w-4 h-4" />, tone: "blue" as const, onSelect: () => window.open("https://place.stayon-platform.com/teams", "_blank") },
+                      { label: "함께한 이야기", icon: <BookOpen className="w-4 h-4" />, tone: "dark" as const, onSelect: () => { setIsFadingOut(true); setTimeout(() => { navigate("/story"); window.scrollTo(0, 0); }, 700); } },
+                    ] : []),
+                    { label: "공지사항", icon: <Megaphone className="w-4 h-4" />, tone: "dark" as const, onSelect: scrollToNotice },
+                  ]}
+                />
+              )}
 
               <span className="hidden md:block w-px h-5 bg-slate-200 mx-1.5" />
 
@@ -705,7 +737,7 @@ export function Landing() {
                 button={(open) => (
                   <button
                     type="button"
-                    className={`font-bold rounded-full h-9 px-3 md:px-5 items-center gap-1.5 transition-all duration-200 text-xs md:text-sm flex border ${currentUser
+                    className={`font-bold rounded-full h-9 px-3 md:px-5 items-center gap-1.5 transition-all duration-200 text-xs md:text-sm flex border whitespace-nowrap shrink-0 ${currentUser
                       ? `bg-gray-900 text-white hover:bg-black border-transparent ${open ? "shadow-[0_10px_22px_rgba(0,0,0,0.22)]" : ""}`
                       : `border-slate-300 text-slate-700 hover:bg-slate-50 bg-white ${open ? "bg-slate-50" : ""}`
                       }`}
@@ -744,13 +776,14 @@ export function Landing() {
                     button={(open) => (
                       <button
                         type="button"
-                        className={`flex items-center gap-2 border h-9 px-3 md:px-5 rounded-full transition-all ${open ? "bg-blue-100/70 border-blue-200" : "bg-blue-50 border-blue-100 hover:bg-blue-100/50"}`}
+                        className={`flex items-center gap-2 border h-9 px-3 md:px-4 rounded-full transition-all whitespace-nowrap max-w-[220px] ${open ? "bg-blue-100/70 border-blue-200" : "bg-blue-50 border-blue-100 hover:bg-blue-100/50"}`}
                       >
-                        <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
-                        <span className="text-xs md:text-sm font-bold text-blue-900 hidden sm:inline">
+                        <span className="w-2 h-2 shrink-0 rounded-full bg-green-500 animate-pulse"></span>
+                        {/* 2026-11-30: 한 줄로(교회 이름이 길면 … 으로 줄임) — 두 줄로 꺾여 보였음 */}
+                        <span className="text-xs md:text-sm font-bold text-blue-900 hidden sm:inline truncate min-w-0">
                           {currentUser.churchName ? `${currentUser.churchName} 접속중` : `${currentUser.email} 접속중`}
                         </span>
-                        <ChevronDown className={`w-3.5 h-3.5 text-blue-900/60 transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
+                        <ChevronDown className={`w-3.5 h-3.5 shrink-0 text-blue-900/60 transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
                       </button>
                     )}
                   />

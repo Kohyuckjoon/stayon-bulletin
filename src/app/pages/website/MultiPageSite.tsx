@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { QRCodeSVG } from "qrcode.react";
 import { LayoutGrid, List as ListIcon, Search, HandHeart, Church, Youtube, Car } from "lucide-react";
 import { ChurchSite } from "../../../utils/churchSite";
-import { denominationLogoSrc, denominationDisplayName } from "../../../utils/denominations";
+import { denominationMarkSrc, denominationDisplayName } from "../../../utils/denominations";
 import { fetchOwnerData, buildSiteContent, OwnerData, SiteContent, fixedBulletinUrl, trimOwnerForCache } from "../../../utils/churchSiteContent";
 import { readSiteCache, writeSiteCache } from "../../../utils/siteLocalCache";
 import { homeCardText, homeCardHidden } from "../../../utils/homeCards";
@@ -157,19 +157,23 @@ interface Props {
   pathname: string;
   // BuilderPage 라이브 미리보기: 실제 주소 이동 대신 미리보기 안에서만 페이지를 바꾼다
   preview?: boolean;
+  // 빌더에서 지금 편집 중인 칸에 맞는 페이지(2026-11-27). 바뀌면 미리보기가 그 페이지로 이동
+  previewTo?: string;
+  previewNonce?: number;
 }
 
 // 주보 쪽 데이터도 페이지를 옮길 때마다 처음부터 다시 받지 않게 기억(깜빡임 방지, 최신 내용은 뒤에서 갱신)
 const ownerCache = new Map<string, OwnerData>();
 
-export function MultiPageSite({ site, pathname, preview }: Props) {
+export function MultiPageSite({ site, pathname, preview, previewTo, previewNonce }: Props) {
   const navigate = useNavigate();
   // 실제 교회 홈페이지에서는 이 브라우저에 저장해 둔 주보 데이터(지난 방문)로 바로 그림. 빌더 미리보기는 기존 그대로
   const [owner, setOwner] = useState<OwnerData | null>(() => {
     const oid = String(site.ownerId || "");
     return ownerCache.get(oid) ?? (!preview && oid ? readSiteCache<OwnerData>(`owner:${oid}`) : null);
   });
-  const [previewPath, setPreviewPath] = useState("/");
+  const [previewPath, setPreviewPath] = useState(previewTo || "/");
+  useEffect(() => { if (preview && previewTo) { setPreviewPath(previewTo); setMenuOpen(false); } }, [preview, previewTo, previewNonce]);
   const [menuOpen, setMenuOpen] = useState(false);
   // 휴대폰 메뉴가 열려 있는 동안 뒤 화면이 같이 스크롤되지 않게 막고, Esc로 닫기
   useEffect(() => {
@@ -326,7 +330,7 @@ export function MultiPageSite({ site, pathname, preview }: Props) {
               <span className="flex items-center gap-3 min-w-0">
                 {c.denominationWithLogo && c.denomination && (
                   <>
-                    <img src={denominationLogoSrc(c.denomination.id)} alt={c.denomination.name} className="h-9 w-9 sm:h-10 sm:w-10 object-contain shrink-0"
+                    <img src={denominationMarkSrc(c.denomination.id)} alt={c.denomination.name} className="h-9 w-9 sm:h-10 sm:w-10 object-contain shrink-0"
                       onError={(e) => { e.currentTarget.style.display = "none"; }} />
                     <span aria-hidden className="h-6 w-px bg-gray-200 shrink-0" />
                   </>
@@ -337,7 +341,7 @@ export function MultiPageSite({ site, pathname, preview }: Props) {
               // 직접 올린 로고가 없으면: 교단 마크 + 교회 이름 + 교단명(작게)
               <span className="flex items-center gap-2.5 min-w-0">
                 {c.denomination && (
-                  <img src={denominationLogoSrc(c.denomination.id)} alt={c.denomination.name} className="h-9 w-9 sm:h-10 sm:w-10 object-contain shrink-0"
+                  <img src={denominationMarkSrc(c.denomination.id)} alt={c.denomination.name} className="h-9 w-9 sm:h-10 sm:w-10 object-contain shrink-0"
                     onError={(e) => { e.currentTarget.style.display = "none"; }} />
                 )}
                 <span className="min-w-0 leading-tight">
@@ -439,8 +443,9 @@ export function MultiPageSite({ site, pathname, preview }: Props) {
           <main className="max-w-6xl mx-auto px-4 sm:px-8 py-8 sm:py-12">
             {/* 탭은 화면이 2개 이상인 메뉴에만. 앨범·게시판은 1개여도 탭 하나를 보여 줌(2026-11-24) — 주보 화면처럼
                 검색창 위가 비어 보이지 않게 */}
-            {group && group.en !== "EDUCATION" && ((groups.find((g) => g.en === group.en)?.pages.length || 0) > 1 || group.en === "ALBUM" || group.en === "GRACE") && (
-              <SubTabs pages={groups.find((g) => g.en === group.en)!.pages} activeKey={onlineBulletin ? "jubo" : key} color={color} A={A} shortBar={group.en === "BULLETIN" || group.en === "ALBUM" || group.en === "GRACE"} />
+            {/* 2026-11-30: 메뉴가 꺼진 그룹(예: 앨범 끔)이면 groups에 없어서 .pages에서 화면 전체가 멈췄음 → 그룹이 있을 때만 탭 */}
+            {group && group.en !== "EDUCATION" && groups.some((g) => g.en === group.en) && ((groups.find((g) => g.en === group.en)?.pages.length || 0) > 1 || group.en === "ALBUM" || group.en === "GRACE") && (
+              <SubTabs pages={groups.find((g) => g.en === group.en)?.pages || []} activeKey={onlineBulletin ? "jubo" : key} color={color} A={A} shortBar={group.en === "BULLETIN" || group.en === "ALBUM" || group.en === "GRACE"} />
             )}
             {visible
               ? <PageBody pageKey={key} id={id} c={c} site={site} color={color} A={A} />
@@ -488,6 +493,8 @@ function SnsButton({ label, url }: { label: string; url: string }) {
     <span className="flex h-5 w-5 items-center justify-center rounded-[5px] bg-[#03C75A] text-[11px] font-black text-white">b</span>
   ) : label === "스레드" ? (
     <span className="text-[17px] font-black leading-none text-[#111]">@</span>
+  ) : label === "네이버 밴드" ? (
+    <span className="flex h-5 w-5 items-center justify-center rounded-[6px] bg-[#06C755] text-[12px] font-black leading-none text-white">b</span>
   ) : (
     <span className="text-[13px] font-black text-gray-700">{label.slice(0, 1)}</span>
   );
@@ -1106,7 +1113,8 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
               {c.buildingImageUrl && (
                 <div className={`order-1 md:order-none md:col-start-2 md:sticky md:top-24 ${c.motto ? "md:row-start-2" : "md:row-start-1"}`}>
                   {/* 보일 부분은 편집 화면 > 교회소개에서 사진을 끌어서 정함(buildingImagePos) */}
-                  <img src={c.buildingImageUrl} alt={c.churchName} className="w-full aspect-[4/3] md:aspect-[4/5] object-cover rounded-3xl shadow-lg" style={{ objectPosition: c.buildingImagePos || "50% 50%" }} />
+                  {/* PC 틀 모양: 기본 세로(4:5), 편집 화면에서 가로형(4:3)을 고르면 가로(buildingImageShape, 2026-11-27) */}
+                  <img src={c.buildingImageUrl} alt={c.churchName} className={`w-full aspect-[4/3] ${c.buildingImageShape === "landscape" ? "" : "md:aspect-[4/5]"} object-cover rounded-3xl shadow-lg`} style={{ objectPosition: c.buildingImagePos || "50% 50%" }} />
                 </div>
               )}
             </section>
@@ -1435,7 +1443,7 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
         <SubTabs pages={deptPages} activeKey={(id ? `edu-${id}` : "edu-all") as PageKey} color={color} A={A} />
       );
       // 부서마다: 왼쪽 대표 사진 | 오른쪽 대상(알약) · 부서 이름 · 소개 · 회색 상자(예배 시간 · 장소) · 선 · 담당 교역자
-      // 사진은 잘라내지 않고 원래 비율 그대로(사진이 없으면 정사각형 자리 표시). 휴대폰에서는 사진이 위
+      // 사진은 잘라내지 않고 원래 비율 그대로(사진이 없으면 PC 520×300 비율 자리 표시(2026-11-30)). 휴대폰에서는 사진이 위
       return (
         <div>
         {deptTabs}
@@ -1443,7 +1451,7 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
           {shown.map((d, i) => (
             // id: 상단 메뉴 하위 항목(유초등부 …)을 누르면 이 위치로 스크롤(고정 헤더만큼 띄움)
             <section key={i} id={`edu-${i}`} className={`scroll-mt-24 grid gap-4 md:gap-12 md:grid-cols-2 items-start ${i ? "pt-7 md:pt-12" : ""} pb-7 md:pb-12`}>
-              <div className={`w-full overflow-hidden rounded-2xl md:rounded-[24px] bg-gray-100 ${d.photoUrl ? "" : "aspect-[16/10] md:aspect-square"}`}>
+              <div className={`w-full overflow-hidden rounded-2xl md:rounded-[24px] bg-gray-100 ${d.photoUrl ? "" : "aspect-[16/10] md:aspect-[26/15]"}`}>
                 {d.photoUrl ? (
                   <img src={d.photoUrl} alt={d.name} loading="lazy" className="block w-full h-auto" />
                 ) : (
@@ -1513,11 +1521,16 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
             // 주일예배가 아닌 구분(주중예배·새벽기도 등): 예배마다 작은 카드로 나란히(새벽기도 · 수요예배 · 금요예배 …)
             if (!g.title.includes("주일")) {
               const tagOf = (t: string) => (t.includes("새벽") ? "DAWN" : t.includes("수요") ? "WEDNESDAY" : t.includes("금요") ? "FRIDAY" : t.includes("토요") ? "SATURDAY" : "WEEKDAY");
+              // PC 한 줄 개수(2026-11-30): 한 줄 최대 4개, 줄마다 개수가 고르게 — 4개까지 한 줄, 5개 3+2, 6개 3+3, 7개 4+3, 8개 4+4, 9개 3+3+3
+              const n = g.items.length;
+              const rowsN = Math.max(1, Math.ceil(n / 4));
+              const cols = Math.max(2, Math.ceil(n / rowsN));
+              const lgCols = cols >= 4 ? "lg:grid-cols-4" : cols === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2";
               return (
                 <section key={g.title}>
                   <p className="text-xs font-black tracking-[0.2em] text-gray-700">{enOf(g.title)}</p>
                   <h2 className="mt-2 text-2xl sm:text-[28px] font-black text-gray-900">{g.title}</h2>
-                  <div className="mt-5 grid gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className={`mt-5 grid gap-3 sm:gap-4 sm:grid-cols-2 ${lgCols}`}>
                     {g.items.map((w, i) => (
                       <div key={i} className="flex flex-col rounded-2xl border border-gray-200 bg-white px-5 py-5 sm:px-6 sm:py-6">
                         <span className="self-start rounded-full px-2.5 py-1 text-[11px] font-black tracking-[0.12em]" style={{ background: `${color}14`, color }}>{tagOf(w.title)}</span>
@@ -1542,7 +1555,7 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
               );
             }
             return (
-              <section key={g.title} className="grid overflow-hidden rounded-[24px] border border-gray-200 bg-white md:grid-cols-2">
+              <section key={g.title} className="grid overflow-hidden rounded-2xl sm:rounded-[24px] border border-gray-200 bg-white md:grid-cols-2">
                 <div className="relative aspect-[16/10] md:aspect-auto md:min-h-[320px] bg-gray-100">
                   {photo ? (
                     <img src={photo} alt={`${g.title} 대표 사진`} loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
@@ -1553,24 +1566,25 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
                     </div>
                   )}
                 </div>
-                <div className="px-6 py-8 sm:px-12 sm:py-12">
-                  <p className="text-xs font-black tracking-[0.2em] text-gray-700">{enOf(g.title)}</p>
-                  <h2 className="mt-2 text-2xl sm:text-[28px] font-black text-gray-900">{g.title}</h2>
-                  <div className="mt-6 border-t border-gray-800">
+                {/* 모바일(2026-11-27): 여백을 줄이고 줄 간격을 좁혀 한눈에 읽히게. 이름은 진하게, 시간은 크게·검게 */}
+                <div className="px-4 py-5 sm:px-12 sm:py-12">
+                  <p className="hidden sm:block text-xs font-black tracking-[0.2em] text-gray-700">{enOf(g.title)}</p>
+                  <h2 className="sm:mt-2 text-xl sm:text-[28px] font-black text-gray-900">{g.title}</h2>
+                  <div className="mt-3 sm:mt-6 border-t-2 sm:border-t border-gray-900 sm:border-gray-800">
                     {g.items.map((w, i) => (
-                      <div key={i} className="flex items-start justify-between gap-4 border-b border-gray-200 py-5">
+                      <div key={i} className="flex items-center sm:items-start justify-between gap-3 sm:gap-4 border-b border-gray-100 sm:border-gray-200 py-3 sm:py-5 last:border-b-0 sm:last:border-b">
                         <div className="min-w-0">
-                          {/* 주일 예배 목록의 예배 이름·시간 글자색 #595959 (2026-11-12 요청) */}
-                          <p className="text-[15px] sm:text-base font-bold text-[#595959] break-keep">{w.title}</p>
-                          {!samePlace && w.place && <p className="mt-1 text-sm text-gray-500 break-keep">{w.place}</p>}
-                          {w.note && <p className="mt-1 text-xs sm:text-sm text-gray-500 break-keep">{w.note}</p>}
+                          {/* 주일 예배 목록의 예배 이름·시간 글자색 #595959 (2026-11-12 요청) — 모바일은 더 진하게 */}
+                          <p className="text-[15px] sm:text-base font-bold text-gray-900 sm:text-[#595959] break-keep">{w.title}</p>
+                          {!samePlace && w.place && <p className="mt-0.5 sm:mt-1 text-[13px] sm:text-sm text-gray-500 break-keep">{w.place}</p>}
+                          {w.note && <p className="mt-0.5 sm:mt-1 text-xs sm:text-sm text-gray-500 break-keep">{w.note}</p>}
                         </div>
-                        <p className="shrink-0 text-right text-lg sm:text-2xl font-black tabular-nums text-[#595959] break-keep whitespace-pre-line">{w.time}</p>
+                        <p className="shrink-0 text-right text-[17px] sm:text-2xl font-extrabold sm:font-black tabular-nums text-gray-900 sm:text-[#595959] break-keep whitespace-pre-line">{w.time}</p>
                       </div>
                     ))}
                   </div>
                   {samePlace && (
-                    <p className="mt-5 flex items-center gap-2 text-sm text-gray-500">
+                    <p className="mt-3 sm:mt-5 flex items-center gap-2 text-sm text-gray-500">
                       <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg>
                       {g.items.length > 1 ? "모든 예배 " : ""}{places[0]}
                     </p>
@@ -1735,6 +1749,11 @@ type YtVideo = { id: string; title: string; published: string; short?: boolean }
 const ytMemo = new Map<string, YtVideo[]>();
 // 가장 최근 것부터(2026-11-21): 올린 날짜 내림차순. 날짜를 모르는 영상(유튜브 화면에서 더 읽어 온 것)은 뒤에 원래 순서대로
 const newestFirst = (list: YtVideo[]) => [...list].sort((a, b) => (b.published || "").localeCompare(a.published || ""));
+// 고정 영상을 맨 앞에, 그 뒤로 자동 영상 — 같은 영상은 한 번만(2026-11-30)
+const pinFirst = (pinned: YtVideo[], rest: YtVideo[]) => {
+  const seen = new Set(pinned.map((v) => v.id));
+  return [...pinned, ...rest.filter((v) => !seen.has(v.id))];
+};
 const VIDEO_MAX = 24; // 지난 설교·최근 예배 영상: 최근 24개(주 1개면 약 6개월치)까지만, 그 이전은 유튜브 채널로
 type YtLive = { id: string; title: string } | null;
 const ytLiveMemo = new Map<string, { t: number; live: YtLive }>(); // 실시간 방송 여부(2분 동안 믿음)
@@ -1893,8 +1912,8 @@ function SermonVideoCards({ c, color, children }: { c: SiteContent; color: strin
   // 한 화면에 최대 12개, 넘으면 아래 번호로 넘김
   const [page, setPage] = useState(1);
   const manual: YtVideo[] = c.sermonVideos.map((v) => ({ id: v.youtubeVideoId, title: v.title, published: v.date || "" }));
-  // 편집 화면 "예배 영상 직접 넣기"를 켜고 영상을 넣었으면 그 영상, 껐으면(또는 비었으면) 유튜브 채널 영상
-  const all = (manual.length > 0 ? manual : (videos || [])).slice(0, VIDEO_MAX);
+  // 편집 화면 "맨 앞에 보여 줄 영상 고정"에 넣은 영상이 맨 앞, 그 뒤로 유튜브 채널 영상(2026-11-30)
+  const all = pinFirst(manual, videos || []).slice(0, VIDEO_MAX);
   const PER = 12;
   const pages = Math.max(1, Math.ceil(all.length / PER));
   const cur = Math.min(page, pages);
@@ -1970,10 +1989,11 @@ function SermonVideos({ c, color }: { c: SiteContent; color: string }) {
     loadYt(pl).then((d) => { if (!cancelled) setPlVideos(d.videos); });
     return () => { cancelled = true; };
   }, [pl]);
-  // "예배 영상 직접 넣기"를 켜고 영상을 넣었으면 그 영상 → 재생목록 → 채널 영상(쇼츠 제외)
-  const rows: YtVideo[] = (c.sermonVideos.length
-    ? c.sermonVideos.map((v) => ({ id: v.youtubeVideoId, title: v.title, published: v.date || "" }))
-    : newestFirst(pl && plVideos?.length ? plVideos : (chVideos || []).filter((v) => !v.short))).slice(0, VIDEO_MAX);
+  // 고정 영상(편집 화면에서 넣은 것)이 맨 앞 → 그 뒤로 재생목록 또는 채널 영상(쇼츠 제외)(2026-11-30)
+  const rows: YtVideo[] = pinFirst(
+    c.sermonVideos.map((v) => ({ id: v.youtubeVideoId, title: v.title, published: v.date || "" })),
+    newestFirst(pl && plVideos?.length ? plVideos : (chVideos || []).filter((v) => !v.short)),
+  ).slice(0, VIDEO_MAX);
   const moreLink = pl || ch;
   const [picked, setPicked] = useState<YtVideo | null>(null);
   const [page, setPage] = useState(1);
@@ -2003,9 +2023,15 @@ function SermonVideos({ c, color }: { c: SiteContent; color: string }) {
             <h2 className="mt-2 text-xl sm:text-2xl font-black text-gray-900">최근 예배 영상</h2>
           </div>
           {/* 최근 24개까지만 보여 주고, 그 이전 영상은 유튜브에서(재생목록을 넣었으면 그 재생목록) */}
-          {moreLink && <a href={moreLink} target="_blank" rel="noopener noreferrer" className="hidden sm:inline shrink-0 text-sm font-bold" style={{ color }}>Youtube 채널에서 더보기 →</a>}
+          {/* 모바일도 제목 오른쪽에(2026-11-27) — 휴대폰에선 짧게 "유튜브 더보기", 회색 알약으로 눌리는 곳임을 보이게 */}
+          {moreLink && (
+            <a href={moreLink} target="_blank" rel="noopener noreferrer"
+              className="shrink-0 inline-flex items-center gap-1 rounded-full bg-gray-100 px-3 py-1.5 text-[13px] font-bold text-gray-700 active:bg-gray-200 sm:bg-transparent sm:px-0 sm:py-0 sm:text-sm sm:text-[var(--c)]"
+              style={{ ["--c" as string]: color }}>
+              <span className="sm:hidden">유튜브 더보기</span><span className="hidden sm:inline">Youtube 채널에서 더보기</span> <span aria-hidden>›</span>
+            </a>
+          )}
         </div>
-        {moreLink && <a href={moreLink} target="_blank" rel="noopener noreferrer" className="sm:hidden mt-3 inline-block text-sm font-bold" style={{ color }}>Youtube 채널에서 더보기 →</a>}
         {/* 카드형: 한 줄에 3개(휴대폰 2개), 최대 2줄(최대 24개), 넘으면 아래 번호로 */}
         <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
           {rows.slice((cur - 1) * PER, cur * PER).map((v) => {
@@ -2045,7 +2071,7 @@ function SermonVideos({ c, color }: { c: SiteContent; color: string }) {
 }
 
 // 말씀/영상 화면의 "최근 예배 영상": 가장 최근 영상 하나를 큰 화면으로(왼쪽) + 제목·날짜·유튜브 버튼(오른쪽)
-// 영상 고르는 순서: 예배 영상 직접 넣기(켜고 넣은 영상) → 지난 예배 재생목록 → 채널 최신 영상(쇼츠 제외)
+// 영상 고르는 순서: 맨 앞 고정 영상(켜고 넣은 영상) → 지난 예배 재생목록 → 채널 최신 영상(쇼츠 제외)
 // 아래 카드에서 고르면 그 영상, 아니면 가장 최근 예배 영상
 function LatestVideo({ c, color, picked, anchorRef }: { c: SiteContent; color: string; picked?: YtVideo | null; anchorRef?: React.Ref<HTMLElement> }) {
   const src = c.sermonPlaylist || c.youtubeLink;

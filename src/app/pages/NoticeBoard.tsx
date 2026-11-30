@@ -206,37 +206,39 @@ export function NoticeBoard() {
         );
     };
 
+    // 2026-11-29: 운영자 화면(/super/notify)에서는 여백을 줄이고 공지 한 건을 한 줄로(교회 화면 /notify 는 그대로)
+    const compact = window.location.pathname.startsWith("/super");
     return (
-        <div className="container mx-auto px-4 py-6 sm:py-10 max-w-4xl font-sans">
-            <div className="flex items-center justify-between flex-wrap gap-3 mb-6 sm:mb-8">
+        <div className={compact ? "px-3 py-3 md:px-5 md:py-4 font-sans" : "container mx-auto px-4 py-6 sm:py-10 max-w-4xl font-sans"}>
+            <div className={`flex items-center justify-between flex-wrap gap-3 ${compact ? "mb-3" : "mb-6 sm:mb-8"}`}>
                 <div className="flex items-center gap-2.5 sm:gap-3">
-                    <Button
+                    {!compact && <Button
                         variant="ghost"
                         onClick={() => navigate(-1)}
                         className="rounded-full w-9 h-9 sm:w-10 sm:h-10 p-0 flex items-center justify-center bg-gray-100 hover:bg-gray-200 cursor-pointer shrink-0"
                     >
                         <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5 text-gray-700" />
-                    </Button>
-                    <div>
-                        <div className="flex items-center gap-1.5 text-blue-600 mb-0.5">
+                    </Button>}
+                    <div className={compact ? "flex items-baseline gap-2" : ""}>
+                        <div className={compact ? "hidden" : "flex items-center gap-1.5 text-blue-600 mb-0.5"}>
                             {/* <Sparkles className="w-4 h-4" /> */}
                             <span className="text-[10px] sm:text-[11px] font-black tracking-wider uppercase">STAYON NOTICE</span>
                         </div>
-                        <h1 className="text-xl sm:text-3xl font-black text-gray-900 tracking-tight">공지사항</h1>
+                        <h1 className={compact ? "text-lg font-black text-gray-900 tracking-tight" : "text-xl sm:text-3xl font-black text-gray-900 tracking-tight"}>공지사항</h1>{compact && <span className="text-xs font-medium text-gray-500">총 {filteredNotices.length}건</span>}
                     </div>
                 </div>
 
                 {isSuperUser && (
                     <Button
                         onClick={() => { setIsEditing(false); setTitle(""); setContent(""); setImageFiles([]); setImageUrls([]); setLinkUrl(""); setLinkLabel(""); setShowModal(true); }}
-                        className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold px-4 sm:px-5 py-2.5 sm:py-3 shadow-sm cursor-pointer flex items-center gap-2 text-sm sm:text-base"
+                        className={compact ? "bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold px-3 h-9 cursor-pointer flex items-center gap-1.5 text-sm" : "bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold px-4 sm:px-5 py-2.5 sm:py-3 shadow-sm cursor-pointer flex items-center gap-2 text-sm sm:text-base"}
                     >
                         <Plus className="w-4 h-4 sm:w-5 sm:h-5" /> 공지 만들기
                     </Button>
                 )}
             </div>
 
-            <div className="mb-6 relative">
+            <div className={`${compact ? "mb-3" : "mb-6"} relative`}>
                 <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
                     <Search className="w-5 h-5" />
                 </div>
@@ -245,7 +247,7 @@ export function NoticeBoard() {
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     placeholder="공지사항 제목 또는 내용을 검색하세요"
-                    className="w-full pl-11 pr-4 py-3.5 bg-white border border-gray-200 rounded-2xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
+                    className={compact ? "w-full pl-11 pr-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500" : "w-full pl-11 pr-4 py-3.5 bg-white border border-gray-200 rounded-2xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"}
                 />
             </div>
 
@@ -260,17 +262,17 @@ export function NoticeBoard() {
                     <p className="text-sm text-gray-500 font-medium">새로운 소식과 업데이트가 이곳에 등록됩니다.</p>
                 </Card>
             ) : (
-                <div className="space-y-3">
+                <div className={compact ? "rounded-xl border border-gray-200 bg-white divide-y divide-gray-100 overflow-hidden" : "space-y-3"}>
                     {filteredNotices.map((notice) => {
                         const isExpanded = expandedIds.includes(notice.id); 
                         return (
                             <Card 
                                 key={notice.id} 
                                 onClick={() => toggleExpand(notice.id)} 
-                                className="p-5 rounded-2xl border border-gray-100 bg-white shadow-sm hover:border-blue-200 transition-all cursor-pointer"
+                                className={compact ? "px-3 py-2 rounded-none border-0 bg-white shadow-none hover:bg-blue-50/40 transition-colors cursor-pointer gap-0" : "p-5 rounded-2xl border border-gray-100 bg-white shadow-sm hover:border-blue-200 transition-all cursor-pointer"}
                             >
                                 <div className="flex items-start justify-between gap-4">
-                                    <div className="space-y-1.5 flex-1">
+                                    <div className={compact ? "flex-1 min-w-0" : "space-y-1.5 flex-1"}>
                                         <div className="flex items-center gap-2">
                                             <span className="bg-blue-50 text-blue-600 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">공지</span>
                                             {/* 이미지가 포함된 공지일 경우 직관적인 아이콘 뱃지 표시 (구 데이터의 imageUrl 단일 필드도 호환) */}

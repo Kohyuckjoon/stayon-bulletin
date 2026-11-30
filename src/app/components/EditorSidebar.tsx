@@ -10,7 +10,9 @@ export const SIDEBAR_COLORS = { navy: "#1B3A6B", muted: "#6B7280", sky: "#3182F6
 export type SidebarTab = { key: string; label: string };
 
 // 화면 폭이 좁아 가로 탭이 두 줄로 접혀도 위치·크기를 실제 버튼에서 재서 맞춤
-export function SlidingTabs({ tabs, active, onChange, vertical }: { tabs: SidebarTab[]; active: string; onChange: (key: string) => void; vertical?: boolean }) {
+// look="line"(2026-11-28, 홈페이지 편집 사이드바): 회색 상자 대신 왼쪽 안내선, 선택은 주보 편집과 같은 남색 바탕·흰 글씨, 안 고른 메뉴 글씨는 진하게
+export function SlidingTabs({ tabs, active, onChange, vertical, look }: { tabs: SidebarTab[]; active: string; onChange: (key: string) => void; vertical?: boolean; look?: "line" }) {
+  const line = vertical && look === "line";
   const wrapRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [pill, setPill] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
@@ -28,11 +30,14 @@ export function SlidingTabs({ tabs, active, onChange, vertical }: { tabs: Sideba
 
   const ease = "0.32s cubic-bezier(0.22, 1, 0.36, 1)";
   return (
-    <div ref={wrapRef} style={{ position: "relative", display: "flex", flexDirection: vertical ? "column" : "row", gap: 4, flexWrap: vertical ? "nowrap" : "wrap", background: "#F3F4F6", borderRadius: 12, padding: 4, marginBottom: vertical ? 0 : 24 }}>
+    <div ref={wrapRef} style={line
+      ? { position: "relative", display: "flex", flexDirection: "column", gap: 2, marginLeft: 8, paddingLeft: 8, borderLeft: "2px solid #E5E7EB" }
+      : { position: "relative", display: "flex", flexDirection: vertical ? "column" : "row", gap: 4, flexWrap: vertical ? "nowrap" : "wrap", background: "#F3F4F6", borderRadius: 12, padding: 4, marginBottom: vertical ? 0 : 24 }}>
       {pill && (
         <span aria-hidden style={{
           position: "absolute", left: pill.left, top: pill.top, width: pill.width, height: pill.height,
-          background: SIDEBAR_COLORS.navy, borderRadius: 9, boxShadow: "0 4px 12px rgba(27,58,107,0.28)",
+          background: SIDEBAR_COLORS.navy, borderRadius: 9,
+          boxShadow: "0 4px 12px rgba(27,58,107,0.28)",
           transition: `left ${ease}, top ${ease}, width ${ease}, height ${ease}`,
         }} />
       )}
@@ -48,10 +53,10 @@ export function SlidingTabs({ tabs, active, onChange, vertical }: { tabs: Sideba
             style={{
               position: "relative", zIndex: 1, flex: vertical ? "none" : "1 1 100px",
               background: "transparent", border: "none", borderRadius: 9,
-              padding: vertical ? "12px 16px" : "10px 8px", fontFamily: "inherit", fontSize: vertical ? 14 : 13,
+              padding: line ? "9px 14px" : vertical ? "12px 16px" : "10px 8px", fontFamily: "inherit", fontSize: line ? 14.5 : vertical ? 14 : 13,
               textAlign: vertical ? "left" : "center",
               fontWeight: on ? 700 : 500,
-              color: on ? "white" : SIDEBAR_COLORS.muted,
+              color: on ? "white" : line ? "#374151" : SIDEBAR_COLORS.muted,
               cursor: "pointer",
               transition: "color 0.25s, transform 0.1s",
             }}
@@ -65,21 +70,22 @@ export function SlidingTabs({ tabs, active, onChange, vertical }: { tabs: Sideba
 }
 
 // locked: 회색·반투명 + 자물쇠 표시 / blocked: 눌러도 안 열림(운영자처럼 잠겨도 열 수 있으면 blocked=false)
-export function SidebarItem({ icon, label, sub, subColor, subTitle, on, locked, blocked, title, onClick }: {
+// strong(2026-11-28, 홈페이지 편집): 안 고른 메뉴 이름도 진한 글씨, 칸 높이 조금 줄임
+export function SidebarItem({ icon, label, sub, subColor, subTitle, on, locked, blocked, title, onClick, strong }: {
   icon: ReactNode; label: string; sub?: string; subColor?: string; subTitle?: string;
-  on: boolean; locked?: boolean; blocked?: boolean; title?: string; onClick: () => void;
+  on: boolean; locked?: boolean; blocked?: boolean; title?: string; onClick: () => void; strong?: boolean;
 }) {
   const dim = locked && !on;
   return (
     <button type="button" disabled={blocked} title={title} onClick={() => { if (!blocked) onClick(); }} className={blocked ? undefined : "active:scale-[0.98]"}
       style={{
-        width: "100%", display: "flex", alignItems: "center", gap: 8, textAlign: "left", border: "none", borderRadius: 12, padding: "12px 14px", fontFamily: "inherit",
+        width: "100%", display: "flex", alignItems: "center", gap: 8, textAlign: "left", border: "none", borderRadius: 12, padding: strong ? "10px 12px" : "12px 14px", fontFamily: "inherit",
         cursor: blocked ? "not-allowed" : "pointer", opacity: dim ? 0.45 : 1, filter: dim ? "grayscale(1)" : "none",
         background: on ? "white" : "transparent", boxShadow: on ? "0 1px 4px rgba(0,0,0,.08)" : "none", transition: "background 0.2s, box-shadow 0.2s, transform 0.1s",
       }}>
       <span style={{ fontSize: 17, display: "inline-flex", alignItems: "center" }}>{icon}</span>
       <span style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
-        <span style={{ fontSize: 14.5, fontWeight: 800, color: on ? SIDEBAR_COLORS.navy : SIDEBAR_COLORS.muted }}>{label}</span>
+        <span style={{ fontSize: strong ? 15 : 14.5, fontWeight: 800, color: on ? SIDEBAR_COLORS.navy : strong ? "#1F2937" : SIDEBAR_COLORS.muted }}>{label}</span>
         {sub && <span title={subTitle} style={{ fontSize: 11, fontWeight: subColor ? 700 : 600, color: subColor || SIDEBAR_COLORS.muted, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</span>}
       </span>
       {locked && (

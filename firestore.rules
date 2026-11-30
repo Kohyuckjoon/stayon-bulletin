@@ -33,14 +33,46 @@ service cloud.firestore {
     // }
     
     match /{collection}/{document=**} {
-      allow read: if !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals']);
+      allow read: if !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats']);
       allow write: if request.auth != null
-        && !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals']);
+        && !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats']);
     }
 
     match /users/{uid}/{rest=**} {
       allow read, write: if request.auth != null
         && (request.auth.uid == uid || isOperator());
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // 수련회(2026-11-30): retreats/{id} 안내 화면은 누구나 보기, 고치기는 만든 교회·공유받은 계정·운영자만.
+    // 신청서(applications)는 로그인 없이 누구나 "새로 내기"만 가능, 보기·고치기·지우기는 교회·공유받은 계정·운영자만
+    // 신청 인원(appCount)은 누구나 정확히 +1만(신청할 때 함께 저장)
+    // ─────────────────────────────────────────────────────────────
+    function canRunRetreat(ownerId) {
+      return request.auth != null && (
+        request.auth.uid == ownerId || isOperator()
+        || (('email' in request.auth.token)
+            && request.auth.token.email.lower() in get(/databases/$(database)/documents/users/$(ownerId)).data.get('sharedEditors', []))
+      );
+    }
+    match /retreats/{rid} {
+      allow read: if true;
+      allow create: if canRunRetreat(request.resource.data.ownerId);
+      allow delete: if canRunRetreat(resource.data.ownerId);
+      allow update: if (canRunRetreat(resource.data.ownerId) && request.resource.data.ownerId == resource.data.ownerId)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['appCount'])
+            && request.resource.data.appCount == resource.data.get('appCount', 0) + 1);
+
+      match /applications/{aid} {
+        allow create: if request.resource.data.paid == false;
+        allow read, update, delete: if canRunRetreat(get(/databases/$(database)/documents/retreats/$(rid)).data.ownerId);
+      }
+    }
+
+    // 주보 편집 공유(2026-11-29): 공유받은 계정(이메일)은 그 계정 문서를 읽기만 가능(요금제·교회 정보 확인용). 쓰기는 본인·운영자만
+    match /users/{uid} {
+      allow read: if request.auth != null && ('email' in request.auth.token)
+        && request.auth.token.email.lower() in resource.data.get('sharedEditors', []);
     }
 
     // ─────────────────────────────────────────────────────────────

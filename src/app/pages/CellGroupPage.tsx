@@ -13,7 +13,9 @@ import {
   DndContext, DragOverlay, MouseSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors,
   type DragEndEvent, type DragStartEvent,
 } from "@dnd-kit/core";
-import { AlertTriangle, ArrowLeft, Link2, Plus, Printer, ShieldCheck, Shuffle, Trash2, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ImageIcon, Link2, Plus, Printer, ShieldCheck, Shuffle, Trash2, Users, X } from "lucide-react";
+import { toast } from "sonner"; // 되돌리기 알림
+import { CellGroupImagesPanel, type PlanImageKey } from "../components/CellGroupImages"; // 편성표 이미지(2026-11-30)
 import { auth, db } from "../../firebase";
 import { setLoginReturnTo, type LoginReturnTarget } from "../../utils/loginReturn";
 
@@ -34,6 +36,9 @@ interface PlanData {
   ownerUid?: string; ownerEmail?: string;
   editorUids?: string[];                          // 편집 허락받은 사람(만든 사람이 허락)
   editorInfo?: Record<string, Member>;            // 그 사람들 이름·이메일(권한 관리 화면 표시용)
+  screenImage?: string;                           // 큰 화면용 가로 이미지(/cell-group/{id}/screen, 2026-11-30)
+  mobileImage?: string;                           // 휴대폰용 세로 이미지(성도 주보 반·셀 모임 화면)
+  mode?: "names" | "image";                       // 편성 방식(2026-11-30): 이름 넣어 편성 / 이미지로 올리기
   requests?: Record<string, Member & { at: number }>; // 편집 권한 요청(로그인한 사람만)
 }
 type Updates = Record<string, unknown>;
@@ -48,6 +53,10 @@ const COLORS = ["#3182F6", "#F04452", "#00B386", "#FF8A00", "#8B5CF6", "#E5487D"
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 const colorOf = (s: string) => COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
+// 편성 방식(2026-11-30). 예전 편성표(mode 없음)는 이름이 없고 이미지만 있으면 이미지 방식, 아니면 이름 방식
+export const planMode = (p: Pick<PlanData, "mode" | "people" | "screenImage" | "mobileImage">): "names" | "image" =>
+  p.mode ?? (Object.keys(p.people ?? {}).length === 0 && (p.screenImage || p.mobileImage) ? "image" : "names");
+
 const emptyPlan = (): PlanData => {
   const t = Date.now();
   return {
@@ -87,6 +96,21 @@ const myNick = (user: User | null) => {
 };
 
 const goLogin = (navigate: (to: string) => void, back: LoginReturnTarget) => { setLoginReturnTo(back); navigate("/login"); };
+
+// 뒤로 갈 곳(2026-12-01): 소그룹 편성에 들어오기 직전 화면(예: 주보 편집 /admin/editor/…). 없으면 메인(/)
+// 들어올 때 ?from=/경로 가 있으면 그것, 없으면 같은 사이트에서 넘어온 주소(referrer)를 이 탭에 기억해 둠
+const FROM_KEY = "stayon_cell_from";
+const safePath = (v: string | null | undefined) => (v && v.startsWith("/") && !v.startsWith("//") && !v.startsWith("/cell-group") ? v : "");
+function rememberCellFrom() {
+  try {
+    const q = safePath(new URLSearchParams(window.location.search).get("from"));
+    let ref = "";
+    try { const r = new URL(document.referrer); if (r.origin === window.location.origin) ref = safePath(r.pathname + r.search); } catch { /* referrer 없음 */ }
+    const v = q || ref;
+    if (v) sessionStorage.setItem(FROM_KEY, v);
+  } catch { /* 저장 못 하면 메인으로 */ }
+}
+const cellBackPath = () => { try { return safePath(sessionStorage.getItem(FROM_KEY)) || "/"; } catch { return "/"; } };
 
 // ─────────────────────────────────────────────────────────────
 // 실시간 마우스 위치 주고받기
@@ -233,7 +257,7 @@ function LazyInput({ value, onCommit, readOnly, className, placeholder }: { valu
 // ─────────────────────────────────────────────────────────────
 // 편성 화면(로그인 안 한 화면·공유 편성표 둘 다 씀)
 // ─────────────────────────────────────────────────────────────
-function Editor({ plan, write, mode, onBack, headerRight, banner, live, onDeletePlan }: {
+function Editor({ plan, write: rawWrite, mode, onBack, headerRight, banner, live, onDeletePlan, imageBody, modeSwitch }: {
   plan: PlanData;
   write: (u: Updates) => void;
   mode: "local" | "edit" | "view";
@@ -242,8 +266,62 @@ function Editor({ plan, write, mode, onBack, headerRight, banner, live, onDelete
   banner?: React.ReactNode;
   live?: ReturnType<typeof useLive>;
   onDeletePlan?: () => void;
+  imageBody?: React.ReactNode;  // 이미지 방식이면 이름·반 칸 대신 이것만
+  modeSwitch?: React.ReactNode; // 방식 바꾸기 링크
 }) {
   const readOnly = mode === "view";
+
+  // ── 되돌리기(2026-12-01): Ctrl+Z / ⌘Z 되돌리기, Ctrl+Shift+Z / ⌘⇧Z(또는 Ctrl+Y) 다시 하기 ──
+  // 내가 한 동작만 기억(같이 편집하는 분의 동작은 안 건드림). 동작 하나 = write 한 번.
+  // 고치기 전 값을 같은 칸 주소로 저장해 두었다가 그대로 다시 씀(원래 없던 칸이면 지움)
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  const undoStack = useRef<Updates[]>([]);
+  const redoStack = useRef<Updates[]>([]);
+  const valueAt = (path: string): unknown => path.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), planRef.current);
+  const inverseOf = (u: Updates): Updates =>
+    Object.fromEntries(Object.keys(u).map((k) => {
+      const v = valueAt(k);
+      return [k, v === undefined ? DEL : JSON.parse(JSON.stringify(v))];
+    }));
+  const write = (u: Updates) => {
+    if (readOnly) return;
+    undoStack.current.push(inverseOf(u));
+    if (undoStack.current.length > 100) undoStack.current.shift();
+    redoStack.current = [];
+    rawWrite(u);
+  };
+  const replay = (from: typeof undoStack, to: typeof undoStack, label: string) => {
+    const u = from.current.pop();
+    if (!u) { toast(label === "되돌렸어요" ? "더 되돌릴 동작이 없어요" : "다시 할 동작이 없어요"); return; }
+    // 그사이 다른 분이 지운 사람·반은 건너뜀(반쯤 살아나는 것 방지)
+    const safe = Object.fromEntries(Object.entries(u).filter(([k]) => {
+      const parts = k.split(".");
+      return parts.length <= 2 || valueAt(parts.slice(0, 2).join(".")) !== undefined;
+    }));
+    if (!Object.keys(safe).length) { replay(from, to, label); return; }
+    to.current.push(inverseOf(safe));
+    rawWrite(safe);
+    toast(label, { duration: 1200 });
+  };
+  useEffect(() => {
+    if (readOnly) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k !== "z" && k !== "y") return;
+      // 글자 칸 안에서는 브라우저 기본 되돌리기(글자 단위)
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      e.preventDefault();
+      if (k === "y" || e.shiftKey) replay(redoStack, undoStack, "다시 했어요");
+      else replay(undoStack, redoStack, "되돌렸어요");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOnly, rawWrite]);
+
   const [names, setNames] = useState("");
   const [asNew, setAsNew] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -361,6 +439,9 @@ function Editor({ plan, write, mode, onBack, headerRight, banner, live, onDelete
             )}
           </div>
 
+          {modeSwitch}
+
+          {imageBody ?? (<>
           {!readOnly && (
             <section data-zone="names" className="rounded-3xl bg-white p-5">
               <p className="text-[17px] font-bold text-[#191F28]"><span className="text-[#3182F6]">1</span> 이름 넣기</p>
@@ -402,7 +483,7 @@ function Editor({ plan, write, mode, onBack, headerRight, banner, live, onDelete
 
             <section>
               <div className="mb-3 flex items-center justify-between px-1">
-                <p className="text-[17px] font-bold text-[#191F28]">{!readOnly && <span className="text-[#3182F6]">3 </span>}반 <span className="text-[#8B95A1] font-semibold">{groups.length}개</span></p>
+                <p className="text-[17px] font-bold text-[#191F28]">{!readOnly && <span className="text-[#3182F6]">3 </span>}반 <span className="text-[#8B95A1] font-semibold">{groups.length}개</span>{/* 배치 인원(2026-12-01) */}<span className="ml-2 rounded-full bg-[#E8F3FF] px-2.5 py-1 align-middle text-[13px] font-bold text-[#1B64DA]">배치 {assignedCount}명{pool.length > 0 && <span className="font-semibold text-[#8B95A1]"> · 전체 {Object.keys(people).length}명</span>}</span></p>
                 {!readOnly && (
                   <button type="button" onClick={() => write({ [`groups.${newId()}`]: { name: `${groups.length + 1}반`, leader: "", order: Date.now() } })}
                     className="inline-flex h-10 items-center gap-1 rounded-xl bg-white border border-[#E5E8EB] px-3.5 text-[14px] font-semibold text-[#191F28] hover:bg-[#F2F4F6]">
@@ -439,6 +520,7 @@ function Editor({ plan, write, mode, onBack, headerRight, banner, live, onDelete
 
             <DragOverlay dropAnimation={null}>{dragging ? <ChipView p={dragging} overlay /> : null}</DragOverlay>
           </DndContext>
+          </>)}
         </main>
       </div>
 
@@ -494,7 +576,7 @@ function LocalEditor() {
   };
 
   return (
-    <Editor plan={plan} mode="local" write={(u) => setPlan((p) => applyUpdates(p, u))} onBack={() => navigate("/")}
+    <Editor plan={plan} mode="local" write={(u) => setPlan((p) => applyUpdates(p, u))} onBack={() => navigate(cellBackPath())}
       headerRight={<span className="hidden sm:inline text-[13px] font-semibold text-[#F04452]">저장 안 됨</span>}
       banner={
         <div className="flex flex-col gap-3 rounded-2xl border border-[#FFD8A8] bg-[#FFF8EE] p-4 sm:flex-row sm:items-center">
@@ -514,7 +596,7 @@ function LocalEditor() {
 // 로그인한 상태: 내 편성표 목록
 function PlanList({ user }: { user: User }) {
   const navigate = useNavigate();
-  const [list, setList] = useState<{ id: string; title: string; count: number; mine: boolean; canEdit: boolean; at: number }[] | null>(null);
+  const [list, setList] = useState<{ id: string; title: string; image: boolean; count: number; mine: boolean; canEdit: boolean; at: number }[] | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -530,15 +612,16 @@ function PlanList({ user }: { user: User }) {
       if (!alive) return;
       setList((snap?.docs ?? []).map((d) => {
         const v = d.data();
-        return { id: d.id, title: v.title || "제목 없음", count: Object.keys(v.people ?? {}).length, mine: v.ownerUid === user.uid, canEdit: v.ownerUid === user.uid || (v.editorUids ?? []).includes(user.uid), at: v.updatedAt?.toMillis?.() ?? 0 };
+        return { id: d.id, title: v.title || "제목 없음", image: planMode(v as PlanData) === "image", count: Object.keys(v.people ?? {}).length, mine: v.ownerUid === user.uid, canEdit: v.ownerUid === user.uid || (v.editorUids ?? []).includes(user.uid), at: v.updatedAt?.toMillis?.() ?? 0 };
       }).sort((a, b) => b.at - a.at));
     })();
     return () => { alive = false; };
   }, [user, navigate]);
 
-  const create = async () => {
+  // 새 편성표: 방식을 골라서 만듦(2026-11-30) — 이미지로 올리기 / 이름 넣어 편성하기
+  const create = async (mode: "names" | "image") => {
     setBusy(true);
-    try { navigate(`/cell-group/${await createPlan(user, emptyPlan())}`); } catch { alert("편성표를 만들지 못했어요. 잠시 후 다시 해 주세요."); setBusy(false); }
+    try { navigate(`/cell-group/${await createPlan(user, { ...emptyPlan(), mode })}`); } catch { alert("편성표를 만들지 못했어요. 잠시 후 다시 해 주세요."); setBusy(false); }
   };
 
   if (!list) return <Spinner />;
@@ -546,17 +629,26 @@ function PlanList({ user }: { user: User }) {
     <div className="min-h-screen bg-[#F9FAFB]">
       <header className="sticky top-0 z-20 border-b border-[#F2F4F6] bg-white/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-3xl items-center gap-2 px-4">
-          <button type="button" onClick={() => navigate("/")} aria-label="뒤로" className="flex h-10 w-10 items-center justify-center rounded-xl hover:bg-[#F2F4F6]"><ArrowLeft className="h-5 w-5 text-[#191F28]" /></button>
+          <button type="button" onClick={() => navigate(cellBackPath())} aria-label="뒤로" className="flex h-10 w-10 items-center justify-center rounded-xl hover:bg-[#F2F4F6]"><ArrowLeft className="h-5 w-5 text-[#191F28]" /></button>
           <p className="flex-1 text-[17px] font-bold text-[#191F28]">소그룹 편성</p>
         </div>
       </header>
       <main className="mx-auto max-w-3xl px-4 py-6">
         <p className="text-[22px] font-bold text-[#191F28]">내 편성표</p>
         <p className="mt-1 text-[15px] text-[#8B95A1] break-keep">편성표 주소를 보내면 다른 선생님과 실시간으로 함께 편성할 수 있어요</p>
-        <button type="button" onClick={create} disabled={busy}
-          className="mt-5 flex h-16 w-full items-center justify-center gap-2 rounded-2xl bg-[#3182F6] text-[17px] font-semibold text-white hover:bg-[#1B64DA] disabled:opacity-60">
-          <Plus className="h-5 w-5" />{busy ? "만드는 중…" : "새 편성표 만들기"}
-        </button>
+        <p className="mt-5 text-[15px] font-bold text-[#191F28]">{busy ? "만드는 중…" : "새 편성표 만들기 — 방식을 골라 주세요"}</p>
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          <button type="button" onClick={() => create("image")} disabled={busy}
+            className="flex items-center gap-3 rounded-2xl bg-[#3182F6] p-4 text-left text-white hover:bg-[#1B64DA] disabled:opacity-60">
+            <ImageIcon className="h-6 w-6 shrink-0" />
+            <span><span className="block text-[16px] font-bold">이미지로 올리기</span><span className="block text-[13px] text-white/80 break-keep">직접 만든 편성표 이미지(가로·세로)를 올려요</span></span>
+          </button>
+          <button type="button" onClick={() => create("names")} disabled={busy}
+            className="flex items-center gap-3 rounded-2xl bg-white p-4 text-left ring-1 ring-[#D1D6DB] hover:bg-[#F2F4F6] disabled:opacity-60">
+            <Plus className="h-6 w-6 shrink-0 text-[#3182F6]" />
+            <span><span className="block text-[16px] font-bold text-[#191F28]">이름 넣어 편성하기</span><span className="block text-[13px] text-[#8B95A1] break-keep">이름을 넣고 반으로 끌어다 놓아 편성해요</span></span>
+          </button>
+        </div>
         <div className="mt-4 space-y-2">
           {list.map((p) => (
             <button key={p.id} type="button" onClick={() => navigate(`/cell-group/${p.id}`)}
@@ -564,7 +656,7 @@ function PlanList({ user }: { user: User }) {
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#E8F3FF]"><Users className="h-5 w-5 text-[#3182F6]" /></span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[16px] font-bold text-[#191F28]">{p.title}</span>
-                <span className="block text-[13px] text-[#8B95A1]">{p.count}명{!p.mine && (p.canEdit ? " · 함께 편집 중" : " · 보기 전용")}</span>
+                <span className="block text-[13px] text-[#8B95A1]">{p.image ? "이미지 편성표" : `${p.count}명`}{!p.mine && (p.canEdit ? " · 함께 편집 중" : " · 보기 전용")}</span>
               </span>
             </button>
           ))}
@@ -674,6 +766,9 @@ function SharedEditor({ planId, user }: { planId: string; user: User | null }) {
   const isOwner = !!user && plan.ownerUid === user.uid;
   const canEdit = !!user && (isOwner || (plan.editorUids ?? []).includes(user.uid));
   const pending = !!user && !!plan.requests?.[user.uid];
+  const pmode = planMode(plan); // 편성 방식(이미지 / 이름)
+  const saveImage = (k: PlanImageKey, v: string | null) =>
+    updateDoc(ref, { [k]: v ?? deleteField(), updatedAt: serverTimestamp() }).then(() => setSaveErr(false)).catch((e) => { setSaveErr(true); throw e; });
   const reqCount = Object.keys(plan.requests ?? {}).length;
 
   const save = (u: Record<string, unknown>) =>
@@ -764,8 +859,24 @@ function SharedEditor({ planId, user }: { planId: string; user: User | null }) {
             </button>
           </>
         }
-        banner={banner} />
+        banner={banner}
+        imageBody={pmode === "image" ? (
+          <CellGroupImagesPanel inline planId={planId} screenImage={plan.screenImage} mobileImage={plan.mobileImage} canEdit={canEdit} onSave={saveImage} />
+        ) : undefined}
+        modeSwitch={canEdit ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white px-4 py-2.5 text-[13.5px]">
+            <span className="font-semibold text-[#4E5968]">편성 방식</span>
+            {(["image", "names"] as const).map((m) => (
+              <button key={m} type="button" onClick={() => { if (m !== pmode) save({ mode: m, updatedAt: serverTimestamp() }); }}
+                className={`h-8 rounded-full px-3 font-semibold ${pmode === m ? "bg-[#3182F6] text-white" : "bg-[#F2F4F6] text-[#4E5968] hover:bg-[#E5E8EB]"}`}>
+                {m === "image" ? "이미지로 올리기" : "이름 넣어 편성하기"}
+              </button>
+            ))}
+            <span className="text-[12px] text-[#8B95A1]">바꿔도 넣어 둔 내용은 지워지지 않아요</span>
+          </div>
+        ) : undefined} />
       {panel && isOwner && <AccessPanel plan={plan} onApprove={approve} onDeny={deny} onRemove={removeEditor} onClose={() => setPanel(false)} />}
+
     </>
   );
 }
@@ -774,6 +885,7 @@ export function CellGroupPage() {
   const { planId } = useParams();
   const [user, setUser] = useState<User | null | undefined>(undefined);
   useEffect(() => onAuthStateChanged(auth, setUser), []);
+  useEffect(() => { rememberCellFrom(); }, []); // 뒤로 갈 곳 기억
 
   if (user === undefined) return <Spinner />;
   if (planId) return <SharedEditor key={planId} planId={planId} user={user} />;

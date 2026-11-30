@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
+import { KakaoChannelButton } from '../../components/KakaoChannelButton';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
     Sparkles, CheckCircle2, ArrowRight, ShieldCheck, ChevronDown, ChevronUp, ChevronRight,
@@ -297,6 +298,72 @@ function HeroSlider() {
     );
 }
 
+// 스테이온과 함께 하는 교회 카드 슬라이드(2026-11-30)
+// 한 화면 3개(sm 2개 · 모바일 1개), 5초마다 한 칸씩 이동, 끝나면 처음으로 자연스럽게 이어짐. 마우스를 올리면 멈춤
+function PartnerCarousel({ sites }: { sites: { slug: string; churchName: string }[] }) {
+    const [perView, setPerView] = useState(3);
+    const [idx, setIdx] = useState(0);
+    const [anim, setAnim] = useState(true);
+    const [paused, setPaused] = useState(false);
+    useEffect(() => {
+        const calc = () => setPerView(window.innerWidth >= 1024 ? 3 : window.innerWidth >= 640 ? 2 : 1);
+        calc(); window.addEventListener("resize", calc);
+        return () => window.removeEventListener("resize", calc);
+    }, []);
+    const slide = sites.length > perView;
+    const list = slide ? [...sites, ...sites.slice(0, perView)] : sites; // 끝에 앞 카드를 이어 붙여 끊김 없이
+    useEffect(() => {
+        if (!slide || paused) return;
+        const t = setInterval(() => { setAnim(true); setIdx((i) => i + 1); }, 5000);
+        return () => clearInterval(t);
+    }, [slide, paused]);
+    useEffect(() => {
+        if (idx < sites.length) return;
+        // 이어 붙인 카드까지 간 뒤 → 애니메이션 없이 처음 위치로
+        const t = setTimeout(() => { setAnim(false); setIdx(0); }, 650);
+        return () => clearTimeout(t);
+    }, [idx, sites.length]);
+    useEffect(() => { setIdx(0); }, [perView]);
+    const card = (site: { slug: string; churchName: string }, key: string) => {
+        const denom = resolveDenomination((site as { denomination?: unknown }).denomination);
+        return (
+            <div key={key} className="shrink-0 px-1.5 sm:px-2" style={{ width: `${100 / perView}%` }}>
+                <a href={`https://${site.slug}.stayon-platform.com`} target="_blank" rel="noopener noreferrer"
+                    className="group flex h-full flex-col items-center rounded-2xl border border-gray-200 bg-white px-5 py-6 text-center transition hover:-translate-y-0.5 hover:border-[#3182F6] hover:shadow-lg hover:shadow-blue-500/10">
+                    <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl bg-gray-50">
+                        {denom ? (
+                            <img src={denominationLogoSrc(denom.id)} alt={denom.name} className="h-12 w-12 object-contain" loading="lazy"
+                                onError={(e) => { e.currentTarget.style.display = "none"; }} />
+                        ) : (
+                            <span className="text-2xl font-black text-gray-400">{site.churchName.slice(0, 1)}</span>
+                        )}
+                    </span>
+                    <span className="mt-3 block w-full truncate text-[17px] font-black text-gray-900 group-hover:text-[#3182F6]">{site.churchName}</span>
+                    <span className="mt-0.5 block w-full truncate text-xs text-gray-400">{denom ? denominationDisplayName(denom, (site as { denominationFullName?: unknown }).denominationFullName === true) : "\u00a0"}</span>
+                    <span className="mt-4 inline-flex items-center gap-1 text-[13px] font-bold text-[#3182F6]">홈페이지 보기 <ArrowRight className="h-3.5 w-3.5" /></span>
+                </a>
+            </div>
+        );
+    };
+    return (
+        <div onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+            <div className="-mx-1.5 overflow-hidden sm:-mx-2">
+                <div className="flex" style={{ transform: `translateX(-${(idx * 100) / perView}%)`, transition: anim ? "transform 0.6s cubic-bezier(0.22, 1, 0.36, 1)" : "none" }}>
+                    {list.map((site, i) => card(site, `${site.slug}-${i}`))}
+                </div>
+            </div>
+            {slide && (
+                <div className="mt-5 flex justify-center gap-1.5">
+                    {sites.map((s, i) => (
+                        <button key={s.slug} type="button" aria-label={`${i + 1}번째`} onClick={() => { setAnim(true); setIdx(i); }}
+                            className={`h-1.5 rounded-full transition-all ${idx % sites.length === i ? "w-5 bg-[#3182F6]" : "w-1.5 bg-gray-300"}`} />
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
 export function WebsiteMain() {
     const routerNavigate = useNavigate();
     // website.stayon-platform.com 에서는 첫 화면 외 주소(빌더·주보 관리자·로그인 등)를 bulletin 주소로 "바로" 이동.
@@ -489,6 +556,8 @@ export function WebsiteMain() {
     return (
         // 들어올 때 살짝 아래에서 올라오며 서서히 나타남(메인에서 "교회 홈페이지 제작"으로 넘어올 때 자연스럽게)
         <div data-website-root className="min-h-screen bg-[#F4F6F8] text-[#191F28] font-sans antialiased selection:bg-blue-100 selection:text-blue-900 pb-20 md:pb-0 animate-in fade-in slide-in-from-bottom-2 duration-700 ease-out">
+            {/* 1:1 카톡 문의 플로팅 버튼(2026-11-30, 주보 플랫폼과 같은 버튼) */}
+            <KakaoChannelButton />
 
             {/* 토스 스타일 상단 네비게이션바 (스크롤 시 배경/그림자 전환 + 시그니처 컬러톤 적용) */}
             <header className={`sticky top-0 z-50 transition-all duration-500 ${isScrolled
@@ -815,35 +884,8 @@ export function WebsiteMain() {
                                 스테이온과 함께 하고 있는 교회
                             </h2>
                         </div>
-                        {/* 가로로 긴 직사각형 카드: 교단 마크 | 교회 이름 · 교단 이름 (2026-11-10). 교단이 없으면 교회 이름 첫 글자 */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-                            {partnerSites.map((site) => {
-                                const denom = resolveDenomination((site as { denomination?: unknown }).denomination);
-                                return (
-                                    <a
-                                        key={site.slug}
-                                        href={`https://${site.slug}.stayon-platform.com`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="group flex items-center gap-4 bg-white border border-gray-200 hover:border-[#3182F6] rounded-lg px-5 py-4 transition-colors"
-                                    >
-                                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-gray-50 overflow-hidden">
-                                            {denom ? (
-                                                <img src={denominationLogoSrc(denom.id)} alt={denom.name} className="h-10 w-10 object-contain" loading="lazy"
-                                                    onError={(e) => { e.currentTarget.style.display = "none"; }} />
-                                            ) : (
-                                                <span className="text-lg font-black text-gray-400">{site.churchName.slice(0, 1)}</span>
-                                            )}
-                                        </span>
-                                        <span className="min-w-0 flex-1 text-left">
-                                            <span className="block font-bold text-gray-900 truncate group-hover:text-[#3182F6] transition-colors">{site.churchName}</span>
-                                            {denom && <span className="block text-xs text-gray-400 truncate">{denominationDisplayName(denom, (site as { denominationFullName?: unknown }).denominationFullName === true)}</span>}
-                                        </span>
-                                        <ArrowRight className="w-4 h-4 text-gray-300 group-hover:text-[#3182F6] shrink-0 transition-colors" />
-                                    </a>
-                                );
-                            })}
-                        </div>
+                        {/* 2026-11-30: 한 줄 카드 — 한 화면에 3개(태블릿 2개 · 휴대폰 1개), 5초마다 옆으로 넘어감. 링크는 모두 그대로 있어 검색엔진도 읽음 */}
+                        <PartnerCarousel sites={partnerSites} />
                     </div>
                 </section>
             )}

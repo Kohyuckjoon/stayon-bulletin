@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { RetreatBanner } from "../components/RetreatBanner";
 import { useParams, useNavigate, useLocation } from "react-router";
 import { db } from "../../firebase";
 import { doc, getDoc, collection, query, where, orderBy, limit, getDocs, updateDoc, increment } from "firebase/firestore";
@@ -80,6 +81,30 @@ export function BulletinView() {
       return next;
     });
   };
+
+  // 주보 편집 화면 오른쪽 폰 미리보기(2026-11-28): 편집기가 temp_bulletin을 고칠 때마다 다시 그림.
+  // embed=1이면 편집기 안에 들어간 것 → 위쪽 "미리보기 모드" 띠는 숨김
+  const isEmbedPreview = new URLSearchParams(location.search).get("embed") === "1";
+  // 편집기 폰 미리보기 안에서는 스크롤 막대만 숨김(휠·드래그로 내리는 건 그대로)
+  useEffect(() => {
+    if (!isEmbedPreview) return;
+    const s = document.createElement("style");
+    s.textContent = "html,body{scrollbar-width:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}";
+    document.head.appendChild(s);
+    return () => { s.remove(); };
+  }, [isEmbedPreview]);
+  useEffect(() => {
+    if (!isPreviewMode) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== "temp_bulletin" || !e.newValue) return;
+      const v = e.newValue;
+      clearTimeout(t);
+      t = setTimeout(() => { try { setBulletin(JSON.parse(v)); } catch { /* 깨진 값은 무시 */ } }, 200);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => { window.removeEventListener("storage", onStorage); clearTimeout(t); };
+  }, [isPreviewMode]);
 
   useEffect(() => {
     const fetchBulletin = async () => {
@@ -237,7 +262,8 @@ export function BulletinView() {
   // 미리 계산해둬야 아래 스크롤 감지 useEffect에서도, 아래쪽 렌더링에서도 동일하게 재사용할 수 있다.
   const shortcutItems = [
     bulletin?.sections && bulletin.sections.length > 0 && { id: "section-worship", label: "주일 예배" },
-    bulletin?.announcements && bulletin.announcements.length > 0 && { id: "section-news", label: "교회 소식" },
+    (bulletin?.announcementsIntro || (bulletin?.announcements && bulletin.announcements.length > 0)) && { id: "section-news", label: "교회 소식" },
+    Array.isArray(bulletin?.scheduleImages) && bulletin.scheduleImages.length > 0 && { id: "section-schedule", label: "일정표" },
   ].filter(Boolean) as { id: string; label: string }[];
   const SEGMENT_WIDTH = 78;
 
@@ -329,7 +355,7 @@ export function BulletinView() {
         />
       )}
       {/* 토스 스타일의 미리보기 알림 바 */}
-      {isPreviewMode && (
+      {isPreviewMode && !isEmbedPreview && (
         <div className="w-full bg-blue-600 text-white py-3 px-4 flex items-center justify-center gap-2 sticky top-0 z-[100] shadow-lg animate-in slide-in-from-top duration-500 font-medium text-sm">
           <AlertCircle className="w-4 h-4" />
           현재는 <b>미리보기 모드</b>입니다. (발행 전 상태)
@@ -458,7 +484,7 @@ export function BulletinView() {
             )}
 
             {bulletin.youtubeId && (
-              <div className="animate-in fade-in slide-in-from-bottom-4 duration-700">
+              <div data-pv="praise" className="animate-in fade-in slide-in-from-bottom-4 duration-700">
                 <div className="flex items-center gap-4 mb-4">
                   <div className="h-[1px] flex-1 bg-gray-100"></div>
                   <div className="flex items-center gap-2">
@@ -560,7 +586,7 @@ export function BulletinView() {
             {bulletin.sections && bulletin.sections.length > 0 && (
               <div className="space-y-9" id="section-worship">
                 {bulletin.sundayServices && bulletin.sundayServices.length > 0 && (
-                  <div className="animate-in fade-in duration-500">
+                  <div data-pv="time" className="animate-in fade-in duration-500">
                     <div className="flex items-center gap-4 mb-4">
                       <div className="h-[1px] flex-1 bg-gray-100"></div>
                       <div className="flex items-center gap-1.5">
@@ -627,7 +653,7 @@ export function BulletinView() {
                   </div>
                 )}
 
-                <div>
+                <div data-pv="order">
                   <div className="flex items-center gap-4 mb-3">
                     <div className="h-[1px] flex-1 bg-gray-100"></div>
                     <div className="flex items-center gap-1.5">
@@ -696,8 +722,11 @@ export function BulletinView() {
               </div>
             )}
 
-            {bulletin.announcements && bulletin.announcements.length > 0 && (
-              <div id="section-news">
+            {/* 수련회 신청 배너(2026-11-30): 공개 중 · 신청 받는 동안만 */}
+            <RetreatBanner ownerId={bulletin.authorId} />
+
+            {(bulletin.announcementsIntro || (bulletin.announcements && bulletin.announcements.length > 0)) && (
+              <div data-pv="news" id="section-news">
                 <div className="flex items-center gap-4 mb-4">
                   <div className="h-[1px] flex-1 bg-gray-100"></div>
                   <div className="flex items-center gap-2">
@@ -707,29 +736,64 @@ export function BulletinView() {
                   <div className="h-[1px] flex-1 bg-gray-100"></div>
                 </div>
 
+                {/* 상단 고정 문구(2026-11-29) */}
+                {bulletin.announcementsIntro && (
+                  <p className="mb-2.5 whitespace-pre-line rounded-[1.5rem] border border-orange-100 bg-orange-50/60 p-4 text-[14px] font-semibold leading-relaxed text-gray-700">{bulletin.announcementsIntro}</p>
+                )}
                 <div className="space-y-2.5">
-                  {bulletin.announcements.map((ann: any, index: number) => (
+                  {(bulletin.announcements || []).map((ann: any, index: number) => (
                     <div key={index} className="bg-gray-50/80 rounded-[1.5rem] p-4 border border-white shadow-sm">
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <div className="w-1.5 h-1.5 bg-orange-400 rounded-full shrink-0"></div>
-                        <h4 className="font-black text-gray-900 text-base tracking-tight leading-snug">
-                          {ann.title}
-                        </h4>
-                      </div>
+                      {/* 제목이 비어 있으면 제목 줄 없이 내용만(2026-11-29) */}
+                      {String(ann.title || "").trim() && (
+                        <div className="flex items-center gap-2 mb-1.5">
+                          <div className="w-1.5 h-1.5 bg-orange-400 rounded-full shrink-0"></div>
+                          <h4 className="font-black text-gray-900 text-base tracking-tight leading-snug">
+                            {ann.title}
+                          </h4>
+                        </div>
+                      )}
 
-                      {ann.content && (
+                      {ann.content && (String(ann.title || "").trim() ? (
                         <p className="text-gray-600 text-[13px] leading-relaxed whitespace-pre-wrap font-medium pl-3.5">
                           {ann.content}
                         </p>
-                      )}
+                      ) : (
+                        // 제목 없는 소식: 앞에 점을 붙여 소식마다 구분
+                        <div className="flex items-start gap-2">
+                          <div className="w-1.5 h-1.5 bg-orange-400 rounded-full shrink-0 mt-[7px]"></div>
+                          <p className="text-gray-700 text-[13px] leading-relaxed whitespace-pre-wrap font-medium">{ann.content}</p>
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
+            {/* 일정표 이미지(2026-11-30) — 누르면 크게(새 창) */}
+            {Array.isArray(bulletin.scheduleImages) && bulletin.scheduleImages.length > 0 && (
+              <div data-pv="schedule" id="section-schedule">
+                <div className="flex items-center gap-4 mb-4">
+                  <div className="h-[1px] flex-1 bg-gray-100"></div>
+                  <div className="flex items-center gap-2">
+                    <Calendar className="w-3.5 h-3.5 text-sky-500" />
+                    <h3 className="font-bold text-gray-400 text-[10px] tracking-[0.2em] uppercase">Schedule</h3>
+                  </div>
+                  <div className="h-[1px] flex-1 bg-gray-100"></div>
+                </div>
+                <div className="space-y-2.5">
+                  {bulletin.scheduleImages.map((url: string, i: number) => (
+                    <a key={i} href={url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-[1.25rem] border border-gray-100 bg-white shadow-sm">
+                      <img src={url} alt={`일정표 ${i + 1}`} className="w-full h-auto block" loading="lazy" />
+                    </a>
+                  ))}
+                  <p className="text-center text-[11px] text-gray-400">사진을 누르면 크게 볼 수 있어요</p>
+                </div>
+              </div>
+            )}
+
             {bulletin.sundayEveningService && bulletin.sundayEveningService.enabled !== false && (
-              <div className="animate-in fade-in duration-300">
+              <div data-pv="evening" className="animate-in fade-in duration-300">
                 <div className="flex items-center gap-4 mb-4">
                   <div className="h-[1px] flex-1 bg-slate-200/60"></div>
                   <div className="flex items-center gap-2">
@@ -839,7 +903,7 @@ export function BulletinView() {
             {/* 예배 순서와 교회 소식 사이 - 주중 예배 안내 섹션 */}
             {bulletin.midweekServices && bulletin.midweekServices.enabled !== false && (
               (bulletin.midweekServices.wednesday?.title || bulletin.midweekServices.wednesday?.dateTime || bulletin.midweekServices.friday?.title || bulletin.midweekServices.friday?.dateTime || bulletin.midweekServices.dawn?.title || bulletin.midweekServices.dawn?.dateTime) && (
-                <div className="animate-in fade-in duration-300">
+                <div data-pv="weekday" className="animate-in fade-in duration-300">
                   <div className="flex items-center gap-4 mb-4">
                     <div className="h-[1px] flex-1 bg-slate-200/60"></div>
                     <div className="flex items-center gap-2">
@@ -978,7 +1042,7 @@ export function BulletinView() {
             )}
 
             {(bulletin.offeringAccount || bulletin.accountNumber || bulletin.bankName) && (
-              <div>
+              <div data-pv="offering">
                 <div className="flex items-center gap-4 mb-4">
                   <div className="h-[1px] flex-1 bg-slate-200/60"></div>
                   <div className="flex items-center gap-2">
@@ -1049,7 +1113,7 @@ export function BulletinView() {
         </Card>
 
         {bulletin.sharingEnabled !== false && bulletin.sharingQuestions && bulletin.sharingQuestions.length > 0 && (
-          <div className="pt-4 mx-1.5">
+          <div data-pv="sharing" className="pt-4 mx-1.5">
             <div className="flex items-center justify-between mb-3 px-1">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-blue-400 inline-block"></span>

@@ -28,7 +28,13 @@ import {
   Pencil, GripVertical, Quote, MessagesSquare, Lock, Tent, Palette, ExternalLink, Search,
   Instagram, AtSign, Loader2, ListChecks
 } from "lucide-react";
+import { UsersRound } from "lucide-react"; // 반·셀 모임 탭(2026-11-30)
+import { CellGroupLink } from "../components/CellGroupLink";
 import { toast } from "sonner";
+import { isOperatorEmail } from "../../utils/operator"; // 설교 쇼츠 버튼(준비중) 운영자만 보이게
+import { NewsBulkDialog } from "../components/NewsBulkDialog";
+import { BandIcon } from "../components/BandIcon";
+import { actingUid } from "../../utils/actingAccount"; // 편집 공유: 공유받은 계정이면 그 계정 주보를 편집
 import { useFeatureUpdateNotice } from "../../hooks/useFeatureUpdateNotice";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
@@ -214,6 +220,7 @@ const ED_SECTIONS = [
   { key: "order", label: "예배 순서" },
   { key: "weekday", label: "주중 예배" },
   { key: "news", label: "교회 소식" },
+  { key: "schedule", label: "일정표" },
   { key: "offering", label: "헌금 · 후원" },
   { key: "paper", label: "종이 주보" },
 ];
@@ -235,7 +242,7 @@ export function AdminEditor() {
   // 발행된 주보에 "저장만 해 둔(아직 발행 안 한)" 고친 내용이 있는지
   const [hasPendingDraft, setHasPendingDraft] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<"content" | "forms" | "cover" | "church" | "sharing" | "design" | "retreat">("content");
+  const [activeTab, setActiveTab] = useState<"content" | "forms" | "cover" | "church" | "sharing" | "design" | "retreat" | "cells">("content");
   // 왼쪽 사이드바(넓은 화면, 2026-11-24): "주보 내용" 아래 칸 바로가기 + 지금 보고 있는 칸 표시(스크롤 따라감)
   const [activeSection, setActiveSection] = useState<string>(ED_SECTIONS[0].key);
   useEffect(() => {
@@ -258,9 +265,23 @@ export function AdminEditor() {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => { window.removeEventListener("scroll", onScroll); cancelAnimationFrame(raf); };
   }, [activeTab]);
+  // 오른쪽 폰 미리보기를 지금 고치는 칸으로 옮김(2026-11-28). 성도 화면 칸에는 data-pv="키"가 붙어 있음
+  //  (BulletinView 기본 디자인 · WarmIvory 두 디자인). 맨 위 칸(배경·설교 정보)은 화면 맨 위로, 성도 화면에 없는 칸(종이 주보)은 그대로
+  const previewFrameRef = useRef<HTMLIFrameElement>(null);
+  const previewGo = (key: string) => {
+    const win = previewFrameRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      if (key === "bg" || key === "info") { win.scrollTo({ top: 0, behavior: "smooth" }); return; }
+      const el = win.document.querySelector<HTMLElement>(`[data-pv~="${key}"]`);
+      // scrollIntoView는 바깥(편집 화면)까지 같이 스크롤해서 안 씀 — 미리보기 안에서만 이동
+      if (el) win.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + win.scrollY - 12), behavior: "smooth" });
+    } catch { /* 미리보기가 아직 안 열렸으면 무시 */ }
+  };
   const jumpToSection = (key: string) => {
     setActiveSection(key);
     document.getElementById(`ed-sec-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    previewGo(key);
   };
   const switchTab = (t: typeof activeTab) => {
     setActiveTab(t);
@@ -323,7 +344,7 @@ export function AdminEditor() {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) return;
       try {
-        const snap = await getDoc(doc(db, "users", user.uid));
+        const snap = await getDoc(doc(db, "users", actingUid()));
         if (snap.exists()) {
           const data = snap.data();
           if (typeof data.coverImage === "string") setCoverImage(data.coverImage);
@@ -450,7 +471,7 @@ export function AdminEditor() {
 
   const handleSaveCoverEditor = () => {
     if (!coverOriginal || !auth.currentUser) return;
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
     const img = new Image();
     img.onload = () => {
       const { sx, sy, sWidth, sHeight } = computeCoverCrop(img.width, img.height, coverOffsetX, coverOffsetY);
@@ -498,7 +519,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
     setBulletinSearchable(checked); // 낙관적 업데이트
     setBulletinSearchableSaving(true);
     try {
@@ -523,7 +544,7 @@ export function AdminEditor() {
     setChurchDenomination(value);
     setChurchDenominationSaving(true);
     try {
-      await setDoc(doc(db, "users", auth.currentUser.uid), { denomination: value }, { merge: true });
+      await setDoc(doc(db, "users", actingUid()), { denomination: value }, { merge: true });
       toast.success("교단을 저장했어요.");
     } catch (error) {
       console.error("교단 저장 실패:", error);
@@ -811,6 +832,51 @@ export function AdminEditor() {
   const [addressEnabled, setAddressEnabled] = useState(true);
   // 지도 API 키 없이도 실제 지도 느낌을 낼 수 있도록, 교회가 이미 갖고 있는 위치 안내 이미지
   // (또는 네이버 지도 등에서 직접 캡처한 이미지)를 업로드해서 보여주는 방식.
+  // 일정표 이미지(2026-11-30): 월간·연간 일정표를 사진으로 올림(여러 장). 성도 화면 교회 소식 아래에 보임
+  const [scheduleImages, setScheduleImages] = useState<string[]>([]);
+  // 반·셀 모임(2026-11-30): 이 주보에 연결한 소그룹 편성표(cellGroupPlans) id. 새 주보는 지난 주보 것을 이어받음
+  const [cellPlanId, setCellPlanId] = useState("");
+  const [cellView, setCellView] = useState<"" | "image" | "names">(""); // 성도 화면에 이미지로 / 반 편성으로(2026-12-01)
+  const [scheduleUploading, setScheduleUploading] = useState(false);
+  const scheduleInputRef = useRef<HTMLInputElement | null>(null);
+  const handleScheduleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).filter((f) => f.type.startsWith("image/"));
+    e.target.value = "";
+    if (!files.length) { toast.error("이미지 파일(jpg, png 등)만 올릴 수 있어요."); return; }
+    const room = 5 - scheduleImages.length;
+    if (room <= 0) { toast.error("일정표는 5장까지 올릴 수 있어요."); return; }
+    setScheduleUploading(true);
+    try {
+      const uid = actingUid();
+      const urls: string[] = [];
+      for (const file of files.slice(0, room)) {
+        // 글씨가 많은 표라 긴 쪽 1600px로 줄이고 화질은 넉넉하게
+        const blob = await new Promise<Blob | null>((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+            const c = document.createElement("canvas");
+            c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+            const g = c.getContext("2d"); if (g) { g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); }
+            c.toBlob(resolve, "image/jpeg", 0.88);
+            URL.revokeObjectURL(img.src);
+          };
+          img.onerror = () => resolve(null);
+          img.src = URL.createObjectURL(file);
+        });
+        if (!blob) continue;
+        const fileRef = storageRef(storage, `scheduleImages/${uid}/${Date.now()}-${urls.length}.jpg`);
+        await uploadBytes(fileRef, blob, { contentType: "image/jpeg" });
+        urls.push(await getDownloadURL(fileRef));
+      }
+      if (urls.length) { setScheduleImages((p) => [...p, ...urls].slice(0, 5)); toast.success(`일정표 ${urls.length}장을 올렸어요.`); }
+      else toast.error("이미지를 읽지 못했어요.");
+      if (files.length > room) toast.message(`5장까지만 올라가서 ${files.length - room}장은 빠졌어요.`);
+    } catch (err) {
+      console.error("일정표 업로드 실패:", err);
+      toast.error("업로드 중 오류가 발생했어요.");
+    } finally { setScheduleUploading(false); }
+  };
   const [locationImage, setLocationImage] = useState("");
   const [locationImageRatio, setLocationImageRatio] = useState<"4:3" | "1:1">("4:3");
   const locationImageInputRef = useRef<HTMLInputElement | null>(null);
@@ -823,6 +889,7 @@ export function AdminEditor() {
   const [snsNaverBlog, setSnsNaverBlog] = useState("");
   const [snsInstagram, setSnsInstagram] = useState("");
   const [snsThreads, setSnsThreads] = useState("");
+  const [snsBand, setSnsBand] = useState(""); // 네이버 밴드(2026-11-30)
   const [youtubeChannelUrl, setYoutubeChannelUrl] = useState("");
   const [youtubeChannelName, setYoutubeChannelName] = useState("");
   const [youtubeChannelThumbnail, setYoutubeChannelThumbnail] = useState("");
@@ -901,7 +968,7 @@ export function AdminEditor() {
   const [uploadingCustomBg, setUploadingCustomBg] = useState(false);
 
   useEffect(() => {
-    const uid = auth.currentUser?.uid;
+    const uid = actingUid();
     if (!uid) return;
     getDownloadURL(storageRef(storage, `bulletinBackgrounds/${uid}.jpg`))
       .then((url) => setCustomBgUrl(url))
@@ -922,7 +989,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
     setUploadingCustomBg(true);
 
     const reader = new FileReader();
@@ -995,7 +1062,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
 
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -1060,7 +1127,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
 
     const reader2 = new FileReader();
     reader2.onload = (event) => {
@@ -1149,7 +1216,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
     const reader = new FileReader();
     reader.onload = (event) => {
       const img = new Image();
@@ -1201,7 +1268,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
     const reader = new FileReader();
     reader.onload = (event) => {
       const img = new Image();
@@ -1309,10 +1376,13 @@ export function AdminEditor() {
       if (!user) return;
       try {
         const bulletinsRef = collection(db, "bulletins");
-        const q = query(bulletinsRef, where("authorId", "==", user.uid), orderBy("createdAt", "desc"), limit(1));
+        const q = query(bulletinsRef, where("authorId", "==", actingUid()), orderBy("createdAt", "desc"), limit(1));
         const snap = await getDocs(q);
         if (!snap.empty) {
           const data = snap.docs[0].data();
+          if (Array.isArray(data.scheduleImages)) setScheduleImages(data.scheduleImages.filter((u: unknown) => typeof u === "string" && u));
+          if (typeof data.cellPlanId === "string") setCellPlanId(data.cellPlanId);
+          if (data.cellView === "image" || data.cellView === "names") setCellView(data.cellView);
           if (data.churchAddress) {
             setChurchAddress(data.churchAddress);
             setChurchAddressDetail(data.churchAddressDetail || "");
@@ -1358,11 +1428,11 @@ export function AdminEditor() {
           }
           if (data.churchImage) setChurchImage(data.churchImage);
           // SNS·유튜브 채널도 표어·로고처럼 거의 안 바뀌므로 최근 값을 이어받는다.
-          if (data.snsNaverBlog || data.snsInstagram || data.snsThreads || data.youtubeChannelUrl) {
+          if (data.snsNaverBlog || data.snsInstagram || data.snsThreads || data.snsBand || data.youtubeChannelUrl) {
             setSnsEnabled(data.snsEnabled !== false);
             setSnsNaverBlog(data.snsNaverBlog || "");
             setSnsInstagram(data.snsInstagram || "");
-            setSnsThreads(data.snsThreads || "");
+            setSnsThreads(data.snsThreads || ""); setSnsBand(data.snsBand || "");
             setYoutubeChannelUrl(data.youtubeChannelUrl || "");
             setYoutubeChannelName(data.youtubeChannelName || "");
             setYoutubeChannelThumbnail(data.youtubeChannelThumbnail || "");
@@ -1396,7 +1466,7 @@ export function AdminEditor() {
           // 교회 정보·사진을 빈 주보 칸에 그대로 채워 준다(사진은 같은 주소를 그대로 씀).
           // 채우기만 하고 저장은 교회가 직접 — 홈페이지 데이터는 읽기만 하고 고치지 않음.
           // 이후로는 주보가 기준(홈페이지가 주보 내용을 읽어 감)
-          const siteSnap = await getDocs(query(collection(db, "churchSites"), where("ownerId", "==", user.uid), limit(1)));
+          const siteSnap = await getDocs(query(collection(db, "churchSites"), where("ownerId", "==", actingUid()), limit(1)));
           if (!siteSnap.empty) prefillFromChurchSite(siteSnap.docs[0].data());
         }
       } catch (error) {
@@ -1443,7 +1513,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
 
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -1575,7 +1645,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
     const reader = new FileReader();
     reader.onload = (event) => {
       const img = new Image();
@@ -1628,7 +1698,7 @@ export function AdminEditor() {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) { setColumnsLoading(false); return; }
       try {
-        const list = await fetchPastoralColumns(user.uid);
+        const list = await fetchPastoralColumns(actingUid());
         setColumns(list);
       } catch (error) {
         console.error("목회 칼럼 목록 조회 실패:", error);
@@ -1661,7 +1731,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
     const colId = editingColumnId || `new-${Date.now()}`;
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -1705,7 +1775,7 @@ export function AdminEditor() {
     setSavingColumn(true);
     try {
       const payload = {
-        authorId: auth.currentUser.uid,
+        authorId: actingUid(),
         date: columnDraft.date,
         title: columnDraft.title.trim(),
         content: columnDraft.content.trim(),
@@ -1755,7 +1825,7 @@ export function AdminEditor() {
       toast.error("로그인이 필요합니다");
       return;
     }
-    const uid = auth.currentUser.uid;
+    const uid = actingUid();
     const reader = new FileReader();
     reader.onload = (event) => {
       const img = new Image();
@@ -1797,6 +1867,9 @@ export function AdminEditor() {
   const [announcements, setAnnouncements] = useState<Announcement[]>([
     { id: "a1", title: "새가족 환영", content: "우리 교회에 처음 오신 분들을 진심으로 환영합니다." }
   ]);
+  // 교회 소식 맨 위 고정 문구(환영 인사 등) · 일괄 입력 창(2026-11-29)
+  const [announcementsIntro, setAnnouncementsIntro] = useState("");
+  const [newsBulkOpen, setNewsBulkOpen] = useState(false);
 
   // 새 주보 만들 때: 교회 홈페이지에 같은 날짜로 적어 둔 교회 소식·이번 주 말씀이 있으면 미리 채움.
   // 비어 있는 칸만 채우고(교회 소식은 비었거나 처음 기본 문구 그대로일 때만), 날짜마다 한 번만
@@ -1817,7 +1890,7 @@ export function AdminEditor() {
     if (!date || sitePrefilled.current === date) return;
     sitePrefilled.current = date;
     auth.authStateReady().then(() => {
-      const uid = auth.currentUser?.uid;
+      const uid = actingUid();
       return uid ? siteWeeklyForDate(uid, date) : null;
     }).then((w) => {
       // 그사이 날짜를 또 바꿨으면 이 결과는 버림
@@ -1872,6 +1945,7 @@ export function AdminEditor() {
       titleFontSize: titleFontSizeEnabled ? bulletinData.titleFontSize : null,
       sections,
       announcements,
+      announcementsIntro,
       midweekServices,
       sundayServices,
       ministers,
@@ -1889,10 +1963,14 @@ export function AdminEditor() {
       addressEnabled,
       locationImage,
       locationImageRatio,
+      scheduleImages,
+      cellPlanId,
+      cellView,
       snsEnabled,
       snsNaverBlog,
       snsInstagram,
       snsThreads,
+      snsBand,
       youtubeChannelUrl,
       youtubeChannelName,
       youtubeChannelThumbnail,
@@ -1924,7 +2002,7 @@ export function AdminEditor() {
       isPreview: true // 미리보기 모드임을 알림
     };
     localStorage.setItem("temp_bulletin", JSON.stringify(tempData));
-  }, [bulletinData, titleFontSizeEnabled, sections, announcements, midweekServices, sundayServices, ministers, ministersEnabled, officers, officersEnabled, extraHymns, extraHymnsEnabled, seniorPastor, seniorPastorEnabled, sharingQuestions, sharingEnabled, churchAddress, churchAddressDetail, addressEnabled, locationImage, locationImageRatio, snsEnabled, snsNaverBlog, snsInstagram, snsThreads, youtubeChannelUrl, youtubeChannelName, youtubeChannelThumbnail, mottoEnabled, mottoLabelType, mottoCustomLabel, mottoText, mottoReference, churchVisionEnabled, churchVision, churchMissionEnabled, churchMission, churchIntroLabelEnabled, churchIntroLabel, churchVisionLabelEnabled, churchVisionLabel, churchMissionLabelEnabled, churchMissionLabel, pastorGreetingEnabled, pastorGreeting, pastoralColumnsEnabled, bulletinTemplate, accountData, customDesignConfig, churchLogo, churchLogoEnabled, churchLogoSize, churchIntro, churchIntroEnabled, churchImage]);
+  }, [bulletinData, titleFontSizeEnabled, sections, announcements, announcementsIntro, midweekServices, sundayServices, ministers, ministersEnabled, officers, officersEnabled, extraHymns, extraHymnsEnabled, seniorPastor, seniorPastorEnabled, sharingQuestions, sharingEnabled, churchAddress, churchAddressDetail, addressEnabled, locationImage, locationImageRatio, scheduleImages, cellPlanId, cellView, snsEnabled, snsNaverBlog, snsInstagram, snsThreads, snsBand, youtubeChannelUrl, youtubeChannelName, youtubeChannelThumbnail, mottoEnabled, mottoLabelType, mottoCustomLabel, mottoText, mottoReference, churchVisionEnabled, churchVision, churchMissionEnabled, churchMission, churchIntroLabelEnabled, churchIntroLabel, churchVisionLabelEnabled, churchVisionLabel, churchMissionLabelEnabled, churchMissionLabel, pastorGreetingEnabled, pastorGreeting, pastoralColumnsEnabled, bulletinTemplate, accountData, customDesignConfig, churchLogo, churchLogoEnabled, churchLogoSize, churchIntro, churchIntroEnabled, churchImage]);
 
   useEffect(() => {
     if (isEditing && id) {
@@ -1963,6 +2041,7 @@ export function AdminEditor() {
             setTitleFontSizeEnabled(!!data.titleFontSize);
             setSections(data.sections || []);
             setAnnouncements(data.announcements || []);
+            setAnnouncementsIntro(String(data.announcementsIntro || ""));
 
             if (data.sharingQuestions && Array.isArray(data.sharingQuestions)) {
               setSharingQuestions(data.sharingQuestions);
@@ -2010,10 +2089,13 @@ export function AdminEditor() {
             setAddressEnabled(data.addressEnabled !== false);
             setLocationImage(data.locationImage || "");
             setLocationImageRatio(data.locationImageRatio === "1:1" ? "1:1" : "4:3");
+            setScheduleImages(Array.isArray(data.scheduleImages) ? data.scheduleImages.filter((u: unknown) => typeof u === "string" && u) : []);
+            setCellPlanId(typeof data.cellPlanId === "string" ? data.cellPlanId : "");
+            setCellView(data.cellView === "image" || data.cellView === "names" ? data.cellView : "");
             setSnsEnabled(data.snsEnabled !== false);
             setSnsNaverBlog(data.snsNaverBlog || "");
             setSnsInstagram(data.snsInstagram || "");
-            setSnsThreads(data.snsThreads || "");
+            setSnsThreads(data.snsThreads || ""); setSnsBand(data.snsBand || "");
             setYoutubeChannelUrl(data.youtubeChannelUrl || "");
             setYoutubeChannelName(data.youtubeChannelName || "");
             setYoutubeChannelThumbnail(data.youtubeChannelThumbnail || "");
@@ -2186,7 +2268,7 @@ export function AdminEditor() {
 
     setLoading(true);
     try {
-      const uid = auth.currentUser.uid;
+      const uid = actingUid();
       const batch = writeBatch(db);
       const bulletinsRef = collection(db, "bulletins");
       const q = query(bulletinsRef, where("authorId", "==", uid), where("status", "==", "published"));
@@ -2350,6 +2432,7 @@ export function AdminEditor() {
         titleFontSize: titleFontSizeEnabled ? Math.min(32, Math.max(18, Number(bulletinData.titleFontSize) || 24)) : null,
         sections: sanitizedSections,
         announcements: sanitizedAnnouncements,
+        announcementsIntro: String(announcementsIntro || "").trim(),
         midweekServices: sanitizedMidweekServices,
         sundayEveningService: sanitizedEveningService,
         sundayServices: formattedSundayServices,
@@ -2365,11 +2448,15 @@ export function AdminEditor() {
         churchAddressDetail: String(churchAddressDetail || ""),
         addressEnabled,
         locationImage: String(locationImage || ""),
+        scheduleImages: scheduleImages.filter(Boolean).slice(0, 5),
+        cellPlanId: String(cellPlanId || ""),
+        cellView,
         locationImageRatio,
         snsEnabled,
         snsNaverBlog: String(snsNaverBlog || ""),
         snsInstagram: String(snsInstagram || ""),
         snsThreads: String(snsThreads || ""),
+        snsBand: String(snsBand || ""),
         youtubeChannelUrl: String(youtubeChannelUrl || ""),
         youtubeChannelName: String(youtubeChannelName || ""),
         youtubeChannelThumbnail: String(youtubeChannelThumbnail || ""),
@@ -2475,6 +2562,25 @@ export function AdminEditor() {
     }
   };
 
+  const livePreviewOn = activeTab === "content" || activeTab === "church" || activeTab === "sharing";
+  // 왼쪽 편집 칸을 누르거나(입력 칸에 들어가거나) 하면 그 칸(ed-sec-키)으로 미리보기 이동
+  useEffect(() => {
+    if (!livePreviewOn) return;
+    const onPick = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || t.closest("aside")) return; // 사이드바·미리보기 자체를 누른 건 제외
+      const sec = t.closest<HTMLElement>('[id^="ed-sec-"]');
+      if (sec) previewGo(sec.id.slice(7));
+    };
+    document.addEventListener("pointerdown", onPick, true);
+    document.addEventListener("focusin", onPick, true);
+    return () => { document.removeEventListener("pointerdown", onPick, true); document.removeEventListener("focusin", onPick, true); };
+  }, [livePreviewOn]);
+  // 탭을 바꾸면: 나눔 설정 → 말씀 적용 질문, 교회 소개 → 표어(있는 디자인만), 주보 내용 → 맨 위
+  useEffect(() => {
+    const key = activeTab === "sharing" ? "sharing" : activeTab === "church" ? "motto" : activeTab === "content" ? "bg" : "";
+    if (key) { const t = setTimeout(() => previewGo(key), 400); return () => clearTimeout(t); }
+  }, [activeTab]);
   const handlePreview = () => {
     // 미리보기 페이지로 이동 (ID가 없으면 'preview'라는 키워드 전달)
     const previewUrl = isEditing ? `/view/${id}?mode=preview` : `/view/new?mode=preview`;
@@ -2482,7 +2588,7 @@ export function AdminEditor() {
   };
 
   return (
-    <div className="ae-root min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 font-sans pb-20">
+    <div className={`ae-root min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 font-sans pb-20 ${livePreviewOn ? "ae-with-phone" : ""}`}>
       {/* 가운데 확인 팝업 */}
       {confirmBox && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px] animate-in fade-in duration-150"
@@ -2525,6 +2631,18 @@ export function AdminEditor() {
         @media (min-width: 1280px) and (max-width: 1479px) {
           .ae-root .container.max-w-4xl, .ae-root .container.max-w-5xl { margin-left: 248px !important; margin-right: auto !important; }
           .ae-root .ae-sidebar { left: 28px !important; }
+        }
+        /* 오른쪽 폰 미리보기가 있을 때(2026-11-28, 가로 1280px 이상 · 주보 내용/교회 소개/나눔 설정):
+           사이드바와 폰을 양 끝(넓은 화면에선 가운데 쪽으로 모음)에 두고, 내용 칸은 그 사이를 씀 */
+        @media (min-width: 1280px) {
+          .ae-root.ae-with-phone .ae-sidebar { left: max(24px, calc(50% - 780px)) !important; }
+          /* width:auto — container는 원래 width:100%라 오른쪽 여백이 무시돼 폰 밑으로 겹쳤음(2026-11-28) */
+          .ae-root.ae-with-phone .container.max-w-4xl { width: auto !important; max-width: 900px !important;
+            margin-left: calc(max(24px, calc(50% - 780px)) + 220px) !important;
+            margin-right: calc(max(24px, calc(50% - 780px)) + 324px) !important; }
+        }
+        @media (min-width: 1280px) and (min-width: 1790px) {
+          .ae-root.ae-with-phone .container.max-w-4xl { margin-left: auto !important; margin-right: auto !important; }
         }
       `}</style>
       <div className="bg-white/80 backdrop-blur-md border-b sticky top-0 z-50 shadow-sm">
@@ -2571,6 +2689,13 @@ export function AdminEditor() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("cells")}
+            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "cells" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}
+          >
+            <UsersRound className="w-4 h-4" /> 반 · 셀 모임
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("cover")}
             className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "cover" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}
           >
@@ -2597,17 +2722,14 @@ export function AdminEditor() {
           >
             <Palette className="w-4 h-4" /> 커스텀 디자인
           </button>
-          {/* 수련회 설정(준비중, 2026-11-24): 눌러서 준비중 안내 화면을 볼 수 있음 */}
+          {/* 수련회 설정(2026-11-30 오픈): 빨간 OPEN 표시 */}
           <button
             type="button"
             onClick={() => setActiveTab("retreat")}
-            title="준비 중인 기능이에요"
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "retreat" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-300 hover:text-slate-500"}`}
+            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "retreat" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-500 hover:text-slate-700"}`}
           >
             <Tent className="w-4 h-4" /> 수련회 설정
-            <span className="flex items-center gap-0.5 text-[9px] font-black tracking-wider text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-full">
-              <Lock className="w-2.5 h-2.5" /> COMING SOON
-            </span>
+            <span className="text-[9px] font-black tracking-wider text-white bg-red-500 px-1.5 py-0.5 rounded-full">OPEN</span>
           </button>
         </div>
       </div>
@@ -2631,6 +2753,8 @@ export function AdminEditor() {
             // 예배 형식(2026-11-25): 주보 내용과 커스텀 디자인 사이 — 예배 순서를 형식(템플릿)으로 만들어 두는 별도 화면
             ["forms", <ListChecks key="i" className="w-[17px] h-[17px]" />, "예배 형식"],
             ["design", <Palette key="i" className="w-[17px] h-[17px]" />, "커스텀 디자인"],
+            // 반·셀 모임(2026-11-30): 공유 이미지 설정 바로 위 — 교육부서 반 모임 · 청년부 셀 모임 편성표 연결
+            ["cells", <UsersRound key="i" className="w-[17px] h-[17px]" />, "반 · 셀 모임"],
             ["cover", <Share2 key="i" className="w-[17px] h-[17px]" />, "공유 이미지 설정"],
             ["church", <Users key="i" className="w-[17px] h-[17px]" />, "교회 소개"],
             ["sharing", <MessagesSquare key="i" className="w-[17px] h-[17px]" />, "나눔 설정"],
@@ -2638,7 +2762,7 @@ export function AdminEditor() {
             <div key={k}>
               {/* 커스텀 디자인은 프로 요금제부터 — 이름 아래 작은 글씨로 */}
               <SidebarItem icon={icon} label={label} on={activeTab === k} onClick={() => switchTab(k)}
-                {...(k === "design" ? { sub: "프로 요금제부터 사용 가능", subColor: "#7C3AED" } : {})} />
+                {...(k === "design" ? { sub: "프로 요금제부터 사용 가능", subColor: "#7C3AED" } : k === "cells" ? { sub: "교육부서 반 · 셀 편성에 적합", subColor: "#64748B" } : {})} />
               {k === "content" && (
                 <SidebarCollapse open={activeTab === "content"}>
                   <SlidingTabs vertical tabs={ED_SECTIONS} active={activeSection} onChange={jumpToSection} />
@@ -2646,14 +2770,38 @@ export function AdminEditor() {
               )}
             </div>
           ))}
-          <SidebarItem icon={<Tent className="w-[17px] h-[17px]" />} label="수련회 설정" sub="COMING SOON" on={activeTab === "retreat"} locked title="준비 중인 기능이에요" onClick={() => switchTab("retreat")} />
+          <SidebarItem icon={<Tent className="w-[17px] h-[17px]" />} label="수련회 설정" sub="● OPEN · 새로 열렸어요" subColor="#EF4444" on={activeTab === "retreat"} onClick={() => switchTab("retreat")} />
         </div>
       </aside>
 
+      {/* 오른쪽 폰 미리보기(2026-11-28): 고치는 내용이 바로 보이는 성도 화면. 편집기가 저장하는 임시 내용(temp_bulletin)을
+          /view/...?mode=preview 화면이 실시간으로 다시 읽음. 가로 1280px 이상, 주보 내용·교회 소개·나눔 설정 탭에서만 */}
+      {livePreviewOn && (
+        <aside className="hidden min-[1280px]:block" style={{ position: "fixed", top: 84, right: "max(24px, calc(50% - 780px))", width: 300, zIndex: 40 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8, padding: "0 4px" }}>
+            <span style={{ fontSize: 13, fontWeight: 800, color: "#1E293B" }}>실시간 미리보기</span>
+            <button type="button" onClick={handlePreview} className="text-blue-600 hover:text-blue-700" style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 12, fontWeight: 700, background: "none", border: "none", cursor: "pointer" }}>
+              새 탭으로 <ExternalLink className="w-3 h-3" />
+            </button>
+          </div>
+          <div style={{ borderRadius: 36, background: "#0F172A", padding: 8, boxShadow: "0 20px 40px rgba(15,23,42,.18)" }}>
+            <div style={{ borderRadius: 29, overflow: "hidden", background: "white", height: "min(640px, calc(100vh - 150px))" }}>
+              {/* 실제 휴대폰 폭(390px) 그대로 그린 뒤 줄여서 넣음 → 글자·간격 비율이 실제와 같음 */}
+              <iframe ref={previewFrameRef} src={`/view/${isEditing && id ? id : "new"}?mode=preview&embed=1`} title="주보 실시간 미리보기"
+                style={{ display: "block", border: 0, width: 390, height: "calc(min(640px, calc(100vh - 150px)) / 0.729)", zoom: 0.729 }} />
+            </div>
+          </div>
+          <p style={{ marginTop: 8, fontSize: 11, color: "#94A3B8", textAlign: "center", fontWeight: 600 }}>저장 전 내용이에요 · 발행해야 성도에게 보여요</p>
+        </aside>
+      )}
+
       {/* 수련회 설정(2026-11-24): 수련회 안내 페이지(/retreat/{id}) · 자체 신청서 · 신청자 목록 */}
       {/* 준비중(2026-11-24): 화면은 보이되 흐리게 + 손댈 수 없게 + "만드는 중" 안내(운영자는 "운영자로 계속 편집"). 열 때는 locked={false} */}
+      {/* 반·셀 모임(2026-11-30) */}
+      {activeTab === "cells" && <CellGroupLink value={cellPlanId} onChange={setCellPlanId} view={cellView} onViewChange={setCellView} bulletinId={isEditing ? id : undefined} />}
+
       {activeTab === "retreat" && (
-        <ComingSoonGate locked desc={<>곧 수련회 안내 페이지를 만들고<br />신청서까지 바로 받을 수 있어요.</>}>
+        <ComingSoonGate locked={false} desc={<>곧 수련회 안내 페이지를 만들고<br />신청서까지 바로 받을 수 있어요.</>}>
           <RetreatAdmin />
         </ComingSoonGate>
       )}
@@ -2674,7 +2822,7 @@ export function AdminEditor() {
         )}
 
         {/* 기존 카드 디자인 코드 동일... (생략하지 않고 유지) */}
-        <Card id="ed-sec-bg" className="scroll-mt-24 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card id="ed-sec-bg" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <h2 className="text-xl font-bold mb-4 flex items-center gap-3 text-gray-800">
             <div className="w-2.5 h-8 bg-indigo-500 rounded-full"></div> 주보 배경 선택
           </h2>
@@ -2778,7 +2926,7 @@ export function AdminEditor() {
           </div>
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <h2 className="text-xl font-bold mb-1.5 flex items-center gap-3 text-gray-800">
             <div className="w-2.5 h-8 bg-indigo-500 rounded-full"></div> 주보 화면 배경색
           </h2>
@@ -2814,7 +2962,7 @@ export function AdminEditor() {
           </div>
         </Card>
 
-        <Card id="ed-sec-info" className="scroll-mt-24 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card id="ed-sec-info" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <h2 className="text-xl font-bold mb-4 flex items-center gap-3 text-gray-800">
             <div className="w-2.5 h-8 bg-blue-500 rounded-full"></div> 예배 및 봉사 정보
           </h2>
@@ -2898,6 +3046,14 @@ export function AdminEditor() {
               <Input placeholder="예: 홍길동 목사" value={bulletinData.subtitle} onChange={(e) => setBulletinData({ ...bulletinData, subtitle: e.target.value })} className="rounded-2xl h-12 border-gray-200 bg-white text-sm" />
             </div>
           </div>
+          {/* 설교 쇼츠 만들기(2026-11-29, 준비중): 지금은 운영자에게만 보임. 설교 제목·본문·설교자를 넘겨 새 탭으로 */}
+          {isOperatorEmail(auth.currentUser?.email) && (
+            <button type="button"
+              onClick={() => { const q = new URLSearchParams({ title: bulletinData.title || "", scripture: bulletinData.scripture || "", preacher: bulletinData.subtitle || "" }); window.open(`/admin/shorts?${q}`, "_blank"); }}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-[13px] font-bold text-slate-700 hover:bg-slate-50">
+              🎬 이 설교로 쇼츠 만들기 <span className="text-[11px] font-semibold text-amber-500">준비중 · 운영자만 보여요</span>
+            </button>
+          )}
           <div className="mt-5 pt-5 border-t border-gray-100 grid md:grid-cols-2 gap-5">
             <div className="space-y-2">
               <Label className="font-semibold flex items-center gap-2"><UserCheck className="w-4 h-4 text-blue-500" /> 금주 기도자</Label>
@@ -2912,7 +3068,7 @@ export function AdminEditor() {
           </div>
         </Card>
 
-        <Card id="ed-sec-time" className="scroll-mt-24 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card id="ed-sec-time" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div className="min-w-0">
               <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
@@ -2966,7 +3122,7 @@ export function AdminEditor() {
         </Card>
 
         {/* 🟢 [수정 후 코드] 주일 오후 / 저녁 예배 설정 카드 */}
-        <Card id="ed-sec-evening" className="scroll-mt-24 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-indigo-500/5">
+        <Card id="ed-sec-evening" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-indigo-500/5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
             <div className="min-w-0">
               <h2 className="text-xl font-bold flex items-center gap-3 text-gray-900 tracking-tight">
@@ -3174,7 +3330,7 @@ export function AdminEditor() {
           )}
         </Card>
 
-        <Card id="ed-sec-praise" className="scroll-mt-24 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-red-500/5 overflow-hidden relative">
+        <Card id="ed-sec-praise" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-red-500/5 overflow-hidden relative">
           <div className="absolute top-0 right-0 p-6 opacity-5">
             <Youtube className="w-32 h-32 text-red-600" />
           </div>
@@ -3200,7 +3356,7 @@ export function AdminEditor() {
 
         {/* 찬양 "더보기" - 위 금주의 찬양(youtubeId)과 별개로, 최대 8개까지 추가 영상을
             카드뷰로 보여주는 신규 기능. 켜고 끌 수 있는 토글. */}
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-red-500/5 relative overflow-hidden">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-red-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
               <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
@@ -3299,7 +3455,7 @@ export function AdminEditor() {
           )}
         </Card>
 
-        <Card id="ed-sec-order" className="scroll-mt-24 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-purple-500/5">
+        <Card id="ed-sec-order" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-purple-500/5">
           <div className="flex justify-between items-center mb-4">
             <h2 className="text-xl font-bold flex items-center gap-3">
               <div className="w-2.5 h-8 bg-purple-500 rounded-full"></div> 예배 순서
@@ -3394,7 +3550,7 @@ export function AdminEditor() {
           </div>
         </Card>
 
-        <Card id="ed-sec-weekday" className="scroll-mt-24 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-slate-500/5">
+        <Card id="ed-sec-weekday" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-slate-500/5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
             <div className="min-w-0">
               <h2 className="text-xl font-bold flex items-center gap-3 text-gray-900 tracking-tight">
@@ -3703,14 +3859,31 @@ export function AdminEditor() {
           )}
         </Card>
 
-        <Card id="ed-sec-news" className="scroll-mt-24 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-orange-500/5">
+        <Card id="ed-sec-news" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-orange-500/5">
           <div className="flex justify-between items-center mb-4">
             <h2 className="text-xl font-bold flex items-center gap-3">
               <div className="w-2.5 h-8 bg-orange-500 rounded-full"></div> 교회 소식
             </h2>
-            <Button onClick={addAnnouncement} variant="outline" className="rounded-full border-dashed border-2 px-6 border-orange-100 text-orange-600 hover:bg-orange-50">
-              <Plus className="w-4 h-4 mr-2" /> 소식 추가
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button onClick={() => setNewsBulkOpen(true)} variant="outline" className="rounded-full border-2 px-5 border-orange-200 text-orange-600 hover:bg-orange-50">
+                교회 소식 일괄 입력
+              </Button>
+              <Button onClick={addAnnouncement} variant="outline" className="rounded-full border-dashed border-2 px-6 border-orange-100 text-orange-600 hover:bg-orange-50">
+                <Plus className="w-4 h-4 mr-2" /> 소식 추가
+              </Button>
+            </div>
+          </div>
+          <NewsBulkDialog open={newsBulkOpen} onOpenChange={setNewsBulkOpen}
+            hasExisting={announcements.some((a) => a.title.trim() || a.content.trim()) || !!announcementsIntro.trim()}
+            onApply={(r) => {
+              setAnnouncementsIntro(r.intro);
+              setAnnouncements(r.items.map((it, i) => ({ id: `${Date.now()}-${i}`, title: it.title, content: it.content })));
+              toast.success(`교회 소식 ${r.items.length}개를 채웠어요.`);
+            }} />
+          {/* 상단 고정 문구: 성도 화면 교회 소식 맨 위에 보임. 비우면 안 보임 */}
+          <div className="mb-3 p-4 bg-blue-50/40 rounded-[1.5rem] border border-blue-100">
+            <Label className="text-xs font-semibold text-blue-700 mb-1.5 block">상단 고정 문구 <span className="font-medium text-gray-400">(환영 인사 등 · 비우면 안 보여요)</span></Label>
+            <Textarea value={announcementsIntro} onChange={(e) => setAnnouncementsIntro(e.target.value)} className="rounded-xl border-gray-200 bg-white min-h-[70px] resize-none text-sm" placeholder="예) 우리 교회를 찾아 주신 모든 분들을 진심으로 환영합니다." />
           </div>
           <div className="space-y-3">
             {announcements.map((ann, index) => (
@@ -3735,7 +3908,7 @@ export function AdminEditor() {
           </div>
         </Card>
 
-        {/* <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-green-500/5">
+        {/* <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-green-500/5">
           <h2 className="text-xl font-bold mb-4 flex items-center gap-3 text-gray-800">
             <div className="w-2.5 h-8 bg-green-500 rounded-full"></div> 헌금 및 후원 안내
           </h2>
@@ -3755,7 +3928,41 @@ export function AdminEditor() {
           </div>
         </Card> */}
 
-        <Card id="ed-sec-offering" className="scroll-mt-24 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-green-500/5">
+        {/* 일정표(2026-11-30): 월간·연간 일정표 사진. 성도 화면 교회 소식 아래에 보임. 새 주보를 만들면 지난 주보 일정표가 이어서 채워짐 */}
+        <Card id="ed-sec-schedule" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-sky-500/5">
+          <div className="flex justify-between items-center mb-2">
+            <h2 className="text-xl font-bold flex items-center gap-3">
+              <div className="w-2.5 h-8 bg-sky-500 rounded-full"></div> 일정표
+            </h2>
+            <Button onClick={() => scheduleInputRef.current?.click()} disabled={scheduleUploading || scheduleImages.length >= 5} variant="outline" className="rounded-full border-dashed border-2 px-6 border-sky-100 text-sky-600 hover:bg-sky-50">
+              <Plus className="w-4 h-4 mr-2" /> {scheduleUploading ? "올리는 중…" : "이미지 올리기"}
+            </Button>
+          </div>
+          <p className="text-xs text-gray-500 mb-4">월간·연간 일정표를 사진(jpg, png)으로 올려 주세요. 5장까지 올릴 수 있고, 성도 화면에서는 교회 소식 아래에 보여요. 새 주보를 만들면 지난 주보의 일정표가 그대로 이어져요.</p>
+          <input ref={scheduleInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleScheduleUpload} />
+          {scheduleImages.length === 0 ? (
+            <button type="button" onClick={() => scheduleInputRef.current?.click()} disabled={scheduleUploading}
+              className="w-full rounded-[1.5rem] border-2 border-dashed border-gray-200 bg-gray-50/50 py-10 text-sm font-semibold text-gray-400 hover:border-sky-200 hover:text-sky-600">
+              {scheduleUploading ? "올리는 중…" : "눌러서 일정표 이미지 올리기"}
+            </button>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {scheduleImages.map((url, i) => (
+                <div key={url} className="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
+                  <img src={url} alt={`일정표 ${i + 1}`} className="w-full aspect-[3/4] object-contain bg-white" />
+                  <div className="absolute top-1.5 right-1.5 flex gap-1">
+                    <button type="button" disabled={i === 0} onClick={() => setScheduleImages((p) => { const n = [...p]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; return n; })}
+                      className="h-7 w-7 rounded-lg bg-white/90 border shadow-sm flex items-center justify-center disabled:opacity-30" title="앞으로"><ChevronUp className="w-4 h-4 -rotate-90" /></button>
+                    <button type="button" onClick={() => setScheduleImages((p) => p.filter((_, j) => j !== i))}
+                      className="h-7 w-7 rounded-lg bg-white/90 border shadow-sm flex items-center justify-center text-gray-400 hover:text-red-500" title="지우기"><Trash2 className="w-4 h-4" /></button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card id="ed-sec-offering" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-green-500/5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
               <div className="w-2.5 h-8 bg-green-500 rounded-full"></div> 헌금 및 후원 안내
@@ -3847,7 +4054,7 @@ export function AdminEditor() {
 
       {activeTab === "church" && (
       <div className="container mx-auto px-4 py-6 max-w-4xl space-y-5">
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
             <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
               <div className="w-2.5 h-8 bg-teal-500 rounded-full shrink-0" /> 교회 로고
@@ -3939,7 +4146,7 @@ export function AdminEditor() {
         </Card>
 
         {/* 교회 소개 */}
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
             <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
               <div className="w-2.5 h-8 bg-sky-500 rounded-full shrink-0" /> 교회 소개
@@ -4028,7 +4235,7 @@ export function AdminEditor() {
           <p className="text-[11px] text-slate-400 font-medium text-right mt-1">{churchIntro.length} / 300자</p>
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
             <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
               <div className="w-2.5 h-8 bg-indigo-500 rounded-full shrink-0" /> 표어 / 주제 성구
@@ -4113,7 +4320,7 @@ export function AdminEditor() {
         </Card>
 
         {/* 교회 비전 - 선택 입력, 표어와 같은 톤으로 노출 토글 포함 */}
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
             <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
               <div className="w-2.5 h-8 bg-indigo-500 rounded-full shrink-0" /> 교회 비전
@@ -4160,7 +4367,7 @@ export function AdminEditor() {
         </Card>
 
         {/* 교회 사명 - 선택 입력. 비전 바로 다음, 섬기시는분 안내 설정 바로 전 */}
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
             <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
               <div className="w-2.5 h-8 bg-indigo-500 rounded-full shrink-0" /> 교회 사명
@@ -4206,7 +4413,7 @@ export function AdminEditor() {
           <p className="text-[11px] text-slate-400 font-medium text-right mt-1">{churchMission.length} / 300자</p>
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
               <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
@@ -4480,7 +4687,7 @@ export function AdminEditor() {
 
         {/* 담임목사 인사말(스탠다드 요금제 이상). 이름/사진은 위 "담임 목사" 자리를 그대로
             재사용한다 - 여기서는 인사말 문구/내용/연락처/이메일만 별도로 관리. */}
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
               <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
@@ -4600,7 +4807,7 @@ export function AdminEditor() {
 
         {/* 중직자(장로/권사/안수집사 등) 소개 - 부교역자와 별개 리스트. 연락처/소개글 없이
             사진·직위·이름·담당만 관리한다. 메뉴 > 섬기시는 분 > 중직자 화면에 표시. */}
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
               <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
@@ -4724,7 +4931,7 @@ export function AdminEditor() {
           )}
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0 flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -4875,7 +5082,7 @@ export function AdminEditor() {
         {/* 교회 SNS · 유튜브 - 메뉴 > 교회 SNS·유튜브 화면에 쓰인다. 각 링크는 비워두면
             그 항목만 안 보이고, 유튜브는 oEmbed로 채널 썸네일을 못 가져오기 때문에
             썸네일만 관리자가 직접 올리고 채널명은 서버에서 자동으로 가져온다. */}
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
               <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
@@ -4951,6 +5158,18 @@ export function AdminEditor() {
                     value={snsThreads}
                     onChange={(e) => setSnsThreads(e.target.value)}
                     placeholder="쓰레드 주소 (예: https://threads.net/...)"
+                    className="rounded-xl h-11 border-slate-200 bg-white text-sm font-bold"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-green-50">
+                    <BandIcon className="w-5 h-5" />
+                  </div>
+                  <Input
+                    value={snsBand}
+                    onChange={(e) => setSnsBand(e.target.value)}
+                    placeholder="네이버 밴드 주소 (예: https://band.us/band/...)"
                     className="rounded-xl h-11 border-slate-200 bg-white text-sm font-bold"
                   />
                 </div>
@@ -5034,7 +5253,7 @@ export function AdminEditor() {
 
       {activeTab === "sharing" && (
       <div className="container mx-auto px-4 py-6 max-w-4xl space-y-5">
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
             <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
               <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0" /> 말씀 적용 질문
@@ -5209,7 +5428,7 @@ export function AdminEditor() {
         {/* 목회 칼럼(프로 요금제 이상, 이미지는 올인원 이상) - 주보와 무관하게 authorId별로
             누적되는 별도 컬렉션(pastoralColumns). 여기서 추가/수정/삭제는 "저장하기"/"발행하기"
             버튼과 무관하게 즉시 Firestore에 반영된다. */}
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
             <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
               <div className="w-2.5 h-8 bg-emerald-500 rounded-full shrink-0" /> 목회 칼럼
@@ -5356,7 +5575,7 @@ export function AdminEditor() {
       <div className="container mx-auto px-4 py-6 max-w-5xl">
         <div className="flex flex-col lg:flex-row gap-5 lg:items-start">
           {/* 왼쪽: 템플릿 선택 */}
-          <Card className="flex-1 min-w-0 p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+          <Card className="flex-1 min-w-0 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
                 <div className="w-2.5 h-8 bg-purple-500 rounded-full shrink-0" /> 커스텀 디자인
@@ -5520,7 +5739,7 @@ export function AdminEditor() {
 
       {activeTab === "cover" && (
       <div className="container mx-auto px-4 py-6 max-w-4xl">
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
@@ -5558,7 +5777,7 @@ export function AdminEditor() {
           </div>
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border-0 bg-white shadow-xl shadow-blue-500/5 mt-4">
+        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 mt-4">
           <div className="mb-4">
             <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
               <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0" /> 카카오톡 공유 이미지

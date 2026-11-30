@@ -22,6 +22,7 @@ const NAV_ITEMS = [
   { label: "결제 · 정산", path: "/super/payments", match: (p: string) => p.includes("/super/payments") },
   // 신청 관리(2026-11-25): 1년 결제 신청 · 1년 완납 환급 요청 · 1개월 무료 쿠폰 — 처리 대기 건수를 옆에 숫자로
   { label: "신청 관리", path: "/super/requests", match: (p: string) => p.includes("/super/requests") },
+  { label: "편집 공유 현황", path: "/super/shares", match: (p: string) => p.includes("/super/shares") },
 ];
 
 export const AdminSidebar = () => {
@@ -48,14 +49,15 @@ export const AdminSidebar = () => {
   return (
     <>
       {/* 데스크톱: 기존 그대로 좌측 고정 사이드바 */}
-      <aside className="w-64 bg-[#0f172a] min-h-screen p-5 text-white hidden md:block flex-shrink-0">
-        <div className="mb-10 text-lg font-bold px-3 tracking-tight">StayOn Admin</div>
-        <nav className="space-y-1.5">
+      <aside className="w-48 bg-[#0f172a] min-h-screen p-3 text-white hidden md:block flex-shrink-0">
+        <div className="mb-4 mt-1 text-[15px] font-bold px-3 tracking-tight">StayOn Admin</div>
+        {/* 2026-11-29: 여백 줄여 한 화면에 메뉴가 다 보이게 */}
+        <nav className="sticky top-3 space-y-0.5">
           {NAV_ITEMS.map((item) => (
             <div
               key={item.path}
               onClick={() => navigate(item.path)}
-              className={`block px-4 py-3 rounded-xl font-medium cursor-pointer transition-colors ${item.match(currentPath)
+              className={`block px-3 py-2 rounded-lg text-[13.5px] font-medium cursor-pointer transition-colors ${item.match(currentPath)
                 ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
                 : "text-slate-400 hover:bg-white/5 hover:text-white"
                 }`}

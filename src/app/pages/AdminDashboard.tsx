@@ -12,11 +12,15 @@ import { onAuthStateChanged } from "firebase/auth";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { QuickMenu } from "../components/QuickMenu";
+import { isOperatorEmail } from "../../utils/operator"; // 운영자 대신 편집(2026-11-30)
+import { actingUid, isActingShared, setActingUid, fetchSharedWithMe, type SharedAccount } from "../../utils/actingAccount"; // 편집 공유(2026-11-29)
+import { ShareEditorsDialog } from "../components/ShareEditorsDialog";
 import { SidebarItem } from "../components/EditorSidebar"; // 교회 이름에 마우스 올리면 로그아웃 메뉴
 import {
   Plus, FileText, History as HistoryIcon, LogOut, Calendar, Eye, Smartphone, Download, Send,
   CheckCircle2, BookOpen, Globe, Copy, Zap, ChevronRight, ShieldCheck, Lock, Megaphone,
-  X, Sparkles, Youtube, ExternalLink, ChevronLeft, Briefcase, ChevronDown, MapPin, Music2
+  X, Sparkles, Youtube, ExternalLink, ChevronLeft, Briefcase, ChevronDown, MapPin, Music2,
+  Clapperboard, Users,
 } from "lucide-react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
@@ -65,7 +69,34 @@ export function AdminDashboard() {
   const bannerTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const isExpired = daysLeft !== null && daysLeft <= 0;
-  const fixedViewUrl = auth.currentUser ? `${window.location.origin}/view/${auth.currentUser.uid}` : "";
+  // 왼쪽 사이드바가 맨 아래 푸터와 겹치지 않게(2026-11-29): 푸터가 화면에 올라오면 사이드바 높이를 푸터 위까지로 줄임(안은 스크롤)
+  const [sideMaxH, setSideMaxH] = useState<number | null>(null);
+  useEffect(() => {
+    const calc = () => {
+      const f = document.querySelector("footer");
+      const top = f ? f.getBoundingClientRect().top : Infinity;
+      setSideMaxH(Math.max(120, Math.min(window.innerHeight - 100, top - 84 - 16)));
+    };
+    calc();
+    window.addEventListener("scroll", calc, { passive: true });
+    window.addEventListener("resize", calc);
+    return () => { window.removeEventListener("scroll", calc); window.removeEventListener("resize", calc); };
+  }, []);
+  // 주보 편집 공유(2026-11-29): 나에게 공유된 부서 목록 · 공유 설정 창
+  const [sharedWithMe, setSharedWithMe] = useState<SharedAccount[]>([]);
+  const [shareOpen, setShareOpen] = useState(false);
+  const actingShared = isActingShared();
+  useEffect(() => onAuthStateChanged(auth, (u) => {
+    if (!u) return;
+    fetchSharedWithMe().then((list) => {
+      setSharedWithMe(list);
+      // 공유가 해제된 부서를 아직 보고 있으면 내 계정으로 되돌림
+      // 운영자는 공유 없이도 /super 회원 목록에서 교회 주보로 들어올 수 있어서 되돌리지 않음(2026-11-30)
+      if (isActingShared() && !isOperatorEmail(u.email) && !list.some((x) => x.ownerUid === actingUid())) { setActingUid(null); window.location.reload(); }
+    }).catch((e) => { console.warn("[편집 공유] 공유 목록을 못 불러옴", e); setSharedWithMe([]); });
+  }), []);
+  const switchAccount = (owner: string | null) => { setActingUid(owner); window.location.reload(); };
+  const fixedViewUrl = auth.currentUser ? `${window.location.origin}/view/${actingUid()}` : "";
 
   const bannerSlides = [
     {
@@ -271,8 +302,10 @@ export function AdminDashboard() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
-        const userRef = doc(db, "users", user.uid);
-        const userDoc = await getDoc(userRef);
+        const userRef = doc(db, "users", actingUid());
+        // 공유받은 계정인데 계정 정보를 못 읽어도(보안 규칙) 주보 목록은 불러오게
+        const userDoc = await getDoc(userRef).catch((e) => { console.warn("[편집 공유] 계정 정보를 못 읽음", e); return null; });
+        if (!userDoc) { fetchBulletinsData(actingUid()); return; }
 
         if (userDoc.exists()) {
           const data = userDoc.data();
@@ -289,17 +322,17 @@ export function AdminDashboard() {
           }
           else {
             const now = new Date().toISOString();
-            await updateDoc(userRef, { createdAt: now });
+            if (!isActingShared()) await updateDoc(userRef, { createdAt: now });
             calculated = 30;
           }
 
           setDaysLeft(calculated);
 
-          if (data.isTrialUsed !== true) {
+          if (data.isTrialUsed !== true && !isActingShared()) {
             setShowTrialDialog(true);
           }
         }
-        fetchBulletinsData(user.uid);
+        fetchBulletinsData(actingUid());
       } else {
         navigate("/login");
       }
@@ -349,13 +382,13 @@ export function AdminDashboard() {
   const handlePublish = async (bulletin: { id: string; date?: string }) => {
     const bulletinId = bulletin.id;
     if (isExpired) {
-      toast.error("기간이 만료되었습니다. 결제 후 이용 가능합니다.");
-      navigate("/admin/pricing");
+      toast.error(actingShared ? "원래 계정의 이용 기간이 만료되었습니다. 결제는 원래 계정에서 할 수 있어요." : "기간이 만료되었습니다. 결제 후 이용 가능합니다.");
+      if (!actingShared) navigate("/admin/pricing");
       return;
     }
     if (!auth.currentUser) return;
     try {
-      const uid = auth.currentUser.uid;
+      const uid = actingUid();
       const batch = writeBatch(db);
       const bulletinsRef = collection(db, "bulletins");
       const q = query(bulletinsRef, where("authorId", "==", uid), where("status", "==", "published"));
@@ -506,7 +539,16 @@ export function AdminDashboard() {
             <QuickMenu
               align="left"
               width={200}
-              items={[{ label: "로그아웃", icon: <LogOut className="w-4 h-4" />, tone: "red", onSelect: () => { void auth.signOut(); } }]}
+              items={[
+                // 편집 공유(2026-11-29): 내 계정이면 [편집 공유 설정], 공유받은 부서가 있으면 그 부서로 전환
+                ...(actingShared
+                  ? [{ label: "내 계정으로 돌아가기", desc: "내 부서 주보로 돌아가요", icon: <Users className="w-4 h-4" />, tone: "blue" as const, onSelect: () => switchAccount(null) }]
+                  : [{ label: "편집 공유 설정", desc: "다른 계정도 이 주보를 편집", icon: <Users className="w-4 h-4" />, tone: "blue" as const, onSelect: () => setShareOpen(true) }]),
+                ...sharedWithMe.filter((x) => x.ownerUid !== actingUid()).map((x) => ({
+                  label: `${[x.churchName, x.department].filter(Boolean).join(" ") || "공유받은 주보"}`, desc: "공유받은 주보 편집하기", icon: <Smartphone className="w-4 h-4" />, tone: "dark" as const, onSelect: () => switchAccount(x.ownerUid),
+                })),
+                { label: "로그아웃", icon: <LogOut className="w-4 h-4" />, tone: "red", onSelect: () => { setActingUid(null); void auth.signOut(); } },
+              ]}
               button={(open) => (
             <div className={`flex items-center gap-3 rounded-2xl -m-1.5 p-1.5 pr-3 cursor-pointer transition-colors ${open ? "bg-slate-100/80" : "hover:bg-slate-50"}`}>
               <div className="w-10 h-10 rounded-2xl bg-blue-600 flex items-center justify-center shadow-md shadow-blue-500/20 text-white">
@@ -677,18 +719,30 @@ export function AdminDashboard() {
         </div>
       </div>
 
+      {/* 주보 편집 공유(2026-11-29): 공유 설정 창 · 공유받은 부서를 편집 중일 때 안내 띠 */}
+      <ShareEditorsDialog open={shareOpen} onOpenChange={setShareOpen} churchName={String(userData?.churchName || "")} department={String(userData?.department || "")} />
+      {actingShared && (
+        <div className="container mx-auto max-w-5xl px-4 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-100 bg-blue-50 px-4 py-2.5">
+            <p className="text-[13px] font-bold text-blue-800">{isOperatorEmail(auth.currentUser?.email) && !sharedWithMe.some((x) => x.ownerUid === actingUid()) ? "운영자로 " : "공유받은 "}<span className="text-blue-600">{[userData?.churchName, userData?.department].filter(Boolean).join(" ") || "부서"}</span> 주보를 편집하고 있어요.</p>
+            <button type="button" onClick={() => switchAccount(null)} className="rounded-full bg-white px-3 py-1 text-[12px] font-bold text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100">내 계정으로 돌아가기</button>
+          </div>
+        </div>
+      )}
+
       {/* 왼쪽 사이드바(가로 1280px 이상, 2026-11-25): 주보 편집·홈페이지 편집 화면과 같은 모양.
           위: 자주 쓰는 메뉴 / 아래: 바로가기(예전 오른쪽 위 "바로가기" 메뉴). 휴대폰·좁은 화면은 지금 화면 그대로 */}
-      <aside className="ad-sidebar hidden min-[1280px]:block" style={{ position: "fixed", top: 84, left: "calc(50% - 736px)", width: 196, zIndex: 20, maxHeight: "calc(100vh - 100px)", overflowY: "auto", scrollbarWidth: "none" }}>
+      <aside className="ad-sidebar hidden min-[1280px]:block" style={{ position: "fixed", top: 84, left: "calc(50% - 736px)", width: 196, zIndex: 20, maxHeight: sideMaxH ?? "calc(100vh - 100px)", overflowY: "auto", scrollbarWidth: "none" }}>
         {/* 메뉴판처럼 보이게(2026-11-25): 회색 판 위에 메뉴, 지금 화면은 흰 칸 + 그림자, 마우스를 올리면 옅게 밝아짐 */}
         <style>{`.ad-sidebar .ad-panel > button:not(:disabled):hover, .ad-sidebar .ad-panel > div > button:not(:disabled):hover { background: rgba(255,255,255,.7); }`}</style>
         <p style={{ margin: "0 6px 8px", fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", color: "#94A3B8" }}>주보 관리</p>
         <div className="ad-panel" style={{ display: "flex", flexDirection: "column", gap: 4, background: "#EEF1F5", borderRadius: 18, padding: 6, border: "1px solid #E2E8F0" }}>
           <SidebarItem icon={<Smartphone className="w-[17px] h-[17px]" />} label="대시보드" sub="이번 주 주보 · QR" on onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} />
-          <SidebarItem icon={isExpired ? <Lock className="w-[17px] h-[17px]" /> : <Plus className="w-[17px] h-[17px]" />} label="주보 만들기" sub={isExpired ? "결제 후 사용할 수 있어요" : undefined} on={false} onClick={() => navigate(isExpired ? "/admin/pricing" : "/admin/editor")} />
+          <SidebarItem icon={isExpired ? <Lock className="w-[17px] h-[17px]" /> : <Plus className="w-[17px] h-[17px]" />} label="주보 만들기" sub={isExpired ? "결제 후 사용할 수 있어요" : undefined} on={false} onClick={() => { if (isExpired && actingShared) { toast.error("원래 계정의 이용 기간이 만료되었습니다."); return; } navigate(isExpired ? "/admin/pricing" : "/admin/editor"); }} />
           <SidebarItem icon={<HistoryIcon className="w-[17px] h-[17px]" />} label="지난 주보" on={false} locked={isExpired} blocked={isExpired} onClick={() => navigate("/admin/history")} />
           <SidebarItem icon={<Megaphone className="w-[17px] h-[17px]" />} label="교회 소식" on={false} locked={isExpired} blocked={isExpired} onClick={() => navigate("/admin/church-news")} />
-          <SidebarItem icon={<Zap className="w-[17px] h-[17px]" />} label="결제 관리" sub="요금제 · 카드 · 정기결제" on={false} onClick={() => navigate("/admin/billing")} />
+          {/* 공유받은 부서를 편집 중이면 결제 관리 숨김(결제는 원래 계정에서) */}
+          {!actingShared && <SidebarItem icon={<Zap className="w-[17px] h-[17px]" />} label="결제 관리" sub="요금제 · 카드 · 정기결제" on={false} onClick={() => navigate("/admin/billing")} />}
         </div>
 
         <p style={{ margin: "18px 6px 8px", fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", color: "#94A3B8" }}>바로가기</p>
@@ -698,6 +752,8 @@ export function AdminDashboard() {
             { icon: <Globe className="w-4 h-4" />, label: "교회 홈페이지 편집", sub: "새 탭으로 열려요 ↗", go: () => openBuilder("/website-builder") },
             // 종이 주보 만들기 → 홈페이지 편집 화면의 "교회 주보"(올린 종이 주보 목록 + 종이 주보 디자인)로 바로(2026-11-25)
             { icon: <FileText className="w-4 h-4" />, label: "종이 주보 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/website-builder?mode=paper") },
+            // 설교 쇼츠 만들기(2026-11-29): 유튜브 설교로 1분 쇼츠. 지금은 준비중(운영자만 풀어서 사용)
+            { icon: <Clapperboard className="w-4 h-4" />, label: "설교 쇼츠 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/admin/shorts") },
             { icon: <MapPin className="w-4 h-4" />, label: "수련회 장소 찾기", sub: "새 창으로 열려요 ↗", go: () => window.open("https://place.stayon-platform.com/venues", "_blank", "noopener,noreferrer") },
             { icon: <Briefcase className="w-4 h-4" />, label: "외부사역팀 섭외", sub: "새 창으로 열려요 ↗", go: () => window.open("https://place.stayon-platform.com/teams", "_blank", "noopener,noreferrer") },
             // 청빙 게시판: 잠시 숨김(2026-11-25). 다시 보이려면 아래 줄 주석 해제
@@ -939,6 +995,10 @@ export function AdminDashboard() {
               </p>
             </div>
 
+            {/* 공유받은 부서를 편집 중이면 결제 버튼 대신 안내(결제는 그 부서 계정에서) — 2026-11-29 */}
+            {actingShared ? (
+              <p className="pt-2 border-t border-slate-100 text-[11px] sm:text-xs font-bold text-slate-500">결제·연장은 원래 계정에서 할 수 있어요.</p>
+            ) : (
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
               <button
                 onClick={() => navigate("/admin/pricing")}
@@ -955,6 +1015,7 @@ export function AdminDashboard() {
                 <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
               </button>
             </div>
+            )}
           </div>
 
         </Card>
@@ -1089,12 +1150,12 @@ export function AdminDashboard() {
                   <>
                     <Lock className="w-16 h-16 text-gray-300 mx-auto mb-4" />
                     <p className="text-gray-500 font-medium mb-4">이용 기간이 만료되어 주보를 이용할 수 없습니다</p>
-                    <Button
+                    {actingShared ? <p className="text-sm font-bold text-slate-500">결제·연장은 원래 계정에서 할 수 있어요.</p> : <Button
                       onClick={() => navigate("/admin/pricing")}
                       className="rounded-full bg-blue-600 text-white font-bold hover:bg-blue-700 px-6"
                     >
                       연장 및 결제하기
-                    </Button>
+                    </Button>}
                   </>
                 ) : (
                   <>

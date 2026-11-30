@@ -6,6 +6,7 @@
 //  - 예배 안내(수요/금요/새벽/오후)는 화면 폭을 꽉 채우는 전체폭 짙은 네이비 섹션.
 // 사역자 상세/순서 상세 모달은 BulletinView.tsx가 공통으로 계속 관리한다.
 import { useState } from "react";
+import { RetreatBanner } from "../../components/RetreatBanner";
 import {
   Clock,
   Megaphone,
@@ -267,7 +268,7 @@ export function WarmIvoryOpenTemplate({
 
         {/* 찬양 영상 */}
         {bulletin.youtubeId && (
-          <div className="border-b-2" style={{ borderColor: SECTION_LINE }}>
+          <div data-pv="praise" className="border-b-2" style={{ borderColor: SECTION_LINE }}>
             <a
               href={bulletin.youtubeId.startsWith("http") ? bulletin.youtubeId : `https://www.youtube.com/results?search_query=${bulletin.youtubeId}`}
               target="_blank"
@@ -352,7 +353,7 @@ export function WarmIvoryOpenTemplate({
 
         {/* 예배 시간표 */}
         {bulletin.sundayServices && bulletin.sundayServices.length > 0 && (
-          <div className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
+          <div data-pv="time" className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
             <SectionHead label="WORSHIP TIMES" title="예배 시간 안내" />
             <div className="divide-y" style={{ borderColor: DIVIDER }}>
               {bulletin.sundayServices.map((service: any, index: number) => {
@@ -384,7 +385,7 @@ export function WarmIvoryOpenTemplate({
 
         {/* 예배 순서 - 이 템플릿의 시그니처 영역: 번호 매긴 리스트 */}
         {bulletin.sections && bulletin.sections.length > 0 && (
-          <div className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
+          <div data-pv="order" className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
             <SectionHead label="ORDER OF WORSHIP" title="예배 순서" right={bulletin.specialSunday || undefined} />
             <div className="divide-y" style={{ borderColor: DIVIDER }}>
               {bulletin.sections.filter((section: any) => !section.hidden).map((section: any, index: number) => {
@@ -423,21 +424,50 @@ export function WarmIvoryOpenTemplate({
         )}
 
         {/* 교회소식 - 예배 순서 바로 다음, 예배 안내(네이비) 앞에 온다. 배경 톤을 기본보다 살짝 진하게. */}
-        {bulletin.announcements && bulletin.announcements.length > 0 && (
-          <div className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE, backgroundColor: NEWS_BG }}>
+        {/* 수련회 신청 배너(2026-11-30): 공개 중 · 신청 받는 동안만 */}
+        {bulletin.authorId && <div className="px-6 pt-6 empty:hidden"><RetreatBanner ownerId={bulletin.authorId} tone="ivory" /></div>}
+
+        {(bulletin.announcementsIntro || (bulletin.announcements && bulletin.announcements.length > 0)) && (
+          <div data-pv="news" className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE, backgroundColor: NEWS_BG }}>
             <SectionHead label="CHURCH NEWS" title="교회 소식" />
+            {/* 상단 고정 문구(2026-11-29) */}
+            {bulletin.announcementsIntro && <p className="pb-4 whitespace-pre-line text-[14px] font-semibold leading-relaxed" style={{ borderBottom: `1px solid ${DIVIDER}` }}>{bulletin.announcementsIntro}</p>}
             <div className="divide-y" style={{ borderColor: DIVIDER }}>
-              {bulletin.announcements.map((ann: any, index: number) => (
+              {(bulletin.announcements || []).map((ann: any, index: number) => (
                 <div key={index} className="py-4" style={{ borderColor: DIVIDER }}>
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <Megaphone className="w-3.5 h-3.5 shrink-0" style={{ color: ACCENT }} />
-                    <h4 className="font-black text-sm" style={{ color: INK }}>{ann.title}</h4>
-                  </div>
-                  {ann.content && (
-                    <p className="text-[13px] leading-relaxed whitespace-pre-wrap font-medium pl-[22px]" style={{ color: "#5c5748" }}>{ann.content}</p>
+                  {/* 제목이 비어 있으면 제목 줄 없이 내용만(2026-11-29) */}
+                  {String(ann.title || "").trim() && (
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <Megaphone className="w-3.5 h-3.5 shrink-0" style={{ color: ACCENT }} />
+                      <h4 className="font-black text-sm" style={{ color: INK }}>{ann.title}</h4>
+                    </div>
                   )}
+                  {ann.content && (String(ann.title || "").trim() ? (
+                    <p className="text-[13px] leading-relaxed whitespace-pre-wrap font-medium pl-[22px]" style={{ color: "#5c5748" }}>{ann.content}</p>
+                  ) : (
+                    // 제목 없는 소식: 앞에 아이콘을 붙여 소식마다 구분
+                    <div className="flex items-start gap-2">
+                      <Megaphone className="w-3.5 h-3.5 shrink-0 mt-[3px]" style={{ color: ACCENT }} />
+                      <p className="text-[13px] leading-relaxed whitespace-pre-wrap font-medium" style={{ color: INK }}>{ann.content}</p>
+                    </div>
+                  ))}
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {/* 일정표 이미지(2026-11-30) — 교회 소식 바로 아래, 누르면 크게(새 창) */}
+        {Array.isArray(bulletin.scheduleImages) && bulletin.scheduleImages.length > 0 && (
+          <div data-pv="schedule" className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
+            <SectionHead label="SCHEDULE" title="일정표" />
+            <div className="space-y-2.5">
+              {bulletin.scheduleImages.map((url: string, i: number) => (
+                <a key={i} href={url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border bg-white" style={{ borderColor: DIVIDER }}>
+                  <img src={url} alt={`일정표 ${i + 1}`} className="w-full h-auto block" loading="lazy" />
+                </a>
+              ))}
+              <p className="text-center text-[11px]" style={{ color: "#9a9384" }}>사진을 누르면 크게 볼 수 있어요</p>
             </div>
           </div>
         )}
@@ -445,7 +475,7 @@ export function WarmIvoryOpenTemplate({
 
       {/* 주일 오후예배 / 수요 / 금요 / 새벽 - 전체폭 짙은 네이비 섹션 (둥근 카드 아님) */}
       {navyServices.length > 0 && (
-        <div className="px-6 py-8" style={{ background: "linear-gradient(135deg, #141E33, #0B1220)" }}>
+        <div data-pv="evening weekday" className="px-6 py-8" style={{ background: "linear-gradient(135deg, #141E33, #0B1220)" }}>
           {navyServices}
         </div>
       )}
@@ -453,7 +483,7 @@ export function WarmIvoryOpenTemplate({
       <div>
         {/* 헌금 안내 - 복사 대상인 계좌번호는 살짝 들어간 인셋 박스로 초점을 준다. */}
         {(bulletin.offeringAccount || bulletin.accountNumber || bulletin.bankName) && (
-          <div className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
+          <div data-pv="offering" className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
             <SectionHead label="OFFERING" title="온라인 헌금 안내" />
             <div className="space-y-3">
               <div className="flex items-center gap-2 flex-wrap">
@@ -482,7 +512,7 @@ export function WarmIvoryOpenTemplate({
 
         {/* 말씀 적용 질문 */}
         {bulletin.sharingEnabled !== false && bulletin.sharingQuestions && bulletin.sharingQuestions.length > 0 && (
-          <div className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
+          <div data-pv="sharing" className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
             <div className="flex items-center justify-between mb-1">
               <p className="text-[10px] font-black tracking-[0.25em] uppercase" style={{ color: ACCENT }}>SHARING</p>
               {(() => {
@@ -535,7 +565,7 @@ export function WarmIvoryOpenTemplate({
 
         {/* 표어 / 주제 성구 */}
         {bulletin.mottoEnabled !== false && bulletin.mottoText && (
-          <div className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
+          <div data-pv="motto" className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
             <SectionHead
               label={bulletin.mottoLabelType === "motto" ? "CHURCH MOTTO" : bulletin.mottoLabelType === "custom" ? (bulletin.mottoCustomLabel || "MOTTO") : "THEME VERSE"}
               title={bulletin.mottoLabelType === "motto" ? "표어" : bulletin.mottoLabelType === "custom" ? (bulletin.mottoCustomLabel || "표어") : "주제 성구"}

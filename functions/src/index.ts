@@ -992,7 +992,11 @@ const ytLiveNow = async (channelId: string) => {
     const id = (html.match(
       /<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})"/ // eslint-disable-line max-len
     ) || [])[1];
-    if (id && /"isLiveNow":true/.test(html)) {
+    // 2026-11-29: /live 화면에 "isLiveNow" 대신 "isLive":true만 나오는 경우가 있어
+    // 둘 다 인정. 예약만 된 방송(isUpcoming)은 제외
+    const onAir = /"isLive(Now)?":true/.test(html) &&
+      !/"isUpcoming":true/.test(html);
+    if (id && onAir) {
       const title = (html.match(/<meta name="title" content="([^"]*)"/) ||
         [])[1] || "";
       live = {id, title};
@@ -1703,6 +1707,66 @@ export const giveOG = functions.https.onRequest(async (req, res) => {
   const ogUrl = `https://${host}${req.path}`;
   const imgTag = cover ?
     `<meta property="og:image" content="${escapeHtml(cover)}" />` +
+    "<meta name=\"twitter:card\" content=\"summary_large_image\" />" : "";
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.status(200).send(`<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8" />
+<meta name="robots" content="noindex" />
+<title>${escapeHtml(ogTitle)}</title>
+<meta property="og:type" content="website" />
+<meta property="og:title" content="${escapeHtml(ogTitle)}" />
+<meta property="og:description" content="${escapeHtml(ogDesc)}" />
+<meta property="og:url" content="${escapeHtml(ogUrl)}" />
+${imgTag}
+</head><body><h1>${escapeHtml(ogTitle)}</h1>
+<p>${escapeHtml(ogDesc)}</p></body></html>`);
+});
+
+// 수련회 /retreat/** (2026-11-30) — giveOG와 같은 방식. 카카오톡 등 미리보기 봇에게는
+// 수련회 제목·날짜·장소·커버 사진(없으면 포스터)으로 OG를 주고, 사람에게는 SPA 껍데기 그대로.
+export const retreatOG = functions.https.onRequest(async (req, res) => {
+  const userAgent = String(req.headers["user-agent"] || "");
+  const segs = (req.path || "/").split("/").filter(Boolean); // retreat/{id}
+  const retreatId = segs[0] === "retreat" ? (segs[1] || "") : "";
+  if (!BOT_AGENT_REGEX.test(userAgent)) {
+    if (fs.existsSync(SHELL_HTML_PATH)) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.status(200).send(fs.readFileSync(SHELL_HTML_PATH, "utf8"));
+    } else {
+      res.status(200).send("");
+    }
+    return;
+  }
+  let title = "수련회";
+  let churchName = "";
+  let desc = "";
+  let image = "";
+  try {
+    if (retreatId) {
+      const snap = await db.collection("retreats").doc(retreatId).get();
+      const d = (snap.data() || {}) as Record<string, unknown>;
+      const str = (k: string) =>
+        (typeof d[k] === "string" ? d[k] as string : "");
+      if (str("title")) title = str("title");
+      churchName = str("churchName");
+      const date = str("dateText") ||
+        [str("startDate"), str("endDate")].filter(Boolean).join(" ~ ");
+      desc = [date, str("location"), str("theme")].filter(Boolean).join(" · ");
+      const pick = [str("coverUrl"), str("posterUrl")]
+        .find((u) => /^https?:\/\//.test(u));
+      if (pick) image = pick;
+    }
+  } catch (e) {
+    console.error("[retreatOG] 조회 실패:", e);
+  }
+  const host = (req.headers["x-forwarded-host"] as string | undefined) ||
+    req.headers.host || "bulletin.stayon-platform.com";
+  const ogTitle = churchName && !title.includes(churchName) ?
+    `${churchName} ${title}` : title;
+  const ogDesc = desc || "수련회 안내와 신청을 한 곳에서 확인하세요";
+  const ogUrl = `https://${host}${req.path}`;
+  const imgTag = image ?
+    `<meta property="og:image" content="${escapeHtml(image)}" />` +
     "<meta name=\"twitter:card\" content=\"summary_large_image\" />" : "";
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.status(200).send(`<!DOCTYPE html>
@@ -2624,3 +2688,8 @@ export {onSiteDeployTrigger} from "./siteDeployNotify";
 export {onRefundRequest} from "./refundRequestNotify";
 // 종이 주보 올림 알림 메일(여러 장은 한 통으로 묶음) — paperJuboNotify.ts
 export {onPaperJuboUpload} from "./paperJuboNotify";
+
+// 설교 쇼츠 훅 구간 추천(2026-11-29)
+export {suggestShortsHooks} from "./shortsHooks";
+// 수련회 신청자 → 구글 시트 자동 추가(2026-11-30)
+export {onRetreatApplication, retreatSheetCheck} from "./retreatSheet";

@@ -5,6 +5,7 @@
 // import { AdminSidebar } from "../components/layout/Sidebar";
 
 // import { onAuthStateChanged } from "firebase/auth";
+import { setActingUid } from "../../utils/actingAccount"; // 운영자 대신 주보 편집(2026-11-30)
 
 // export const AdminJuboManagement = () => {
 //   const [users, setUsers] = useState<any[]>([]);
@@ -239,6 +240,15 @@ export const AdminJuboManagement = () => {
   };
 
   // 만료일 연장/수정 핸들러 함수 구현 (Firestore lastPaymentDate 업데이트)
+  // 운영자가 그 교회 계정으로 주보 플랫폼 열기(2026-11-30) — 편집 공유와 같은 방식(이 브라우저에 "편집 중인 계정"을 기억).
+  // 같은 브라우저의 /admin 탭도 모두 그 교회로 바뀌므로, 끝나면 대시보드 위 띠의 [내 계정으로 돌아가기]
+  const openAsChurch = (user: any, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!window.confirm(`${user.churchName || "이 교회"} 주보 플랫폼을 그 교회 계정으로 열까요?\n\n저장·발행하면 실제 그 교회 주보에 반영돼요. 끝나면 대시보드 위의 [내 계정으로 돌아가기]를 눌러 주세요.`)) return;
+    setActingUid(user.id);
+    window.open("/admin", "_blank");
+  };
+
   const handleExtendExpiry = async (user: any, e: React.MouseEvent) => {
     e.stopPropagation(); // 행 클릭 이벤트 전파 방지
     const userId = user.id;
@@ -303,7 +313,7 @@ export const AdminJuboManagement = () => {
     const Icon = meta.icon;
     const isSm = size === "sm";
     const leftPad = Icon ? (isSm ? "pl-7" : "pl-8") : (isSm ? "pl-2.5" : "pl-3");
-    const sizeClass = isSm ? "py-1 text-[10px]" : "py-1.5 text-[11px]";
+    const sizeClass = isSm ? "py-1 text-[10px]" : "py-1 text-[11px]";
     return (
       <div className={`relative inline-flex items-center rounded-full ${meta.chipClass}`}>
         {Icon && (
@@ -330,7 +340,7 @@ export const AdminJuboManagement = () => {
     const expired = daysLeft <= 0;
     const soon = !expired && daysLeft <= 7;
     return (
-      <div className="flex flex-col gap-0.5">
+      <div className="flex items-baseline gap-1.5">
         <span className="font-mono text-gray-700 text-sm">{formatDate(date)}</span>
         <span className={`text-[10px] font-bold ${expired ? "text-red-500" : soon ? "text-orange-500" : "text-emerald-500"}`}>
           {expired ? "만료됨" : `D-${daysLeft}`}{isTrial ? " · 체험 예상" : ""}
@@ -341,14 +351,15 @@ export const AdminJuboManagement = () => {
 
   return (
     // 사이드바 레이아웃 분리에 따라 메인 패딩 영역만 깔끔하게 유지
-    <div className="p-4 sm:p-8 md:p-12">
-      <div className="max-w-6xl mx-auto">
-        <div className="mb-6 md:mb-10">
-          <h1 className="text-xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">운영자 통합 관리</h1>
-          <p className="text-gray-500 mt-1.5 md:mt-2 text-xs sm:text-base font-medium">총 {users.length}개의 교회가 스테이온 서비스를 이용 중입니다.</p>
+    // 2026-11-29: 여백을 줄이고 표를 화면 폭 전체로 — 한 화면에 더 많은 교회가 보이게
+    <div className="p-3 md:px-5 md:py-4">
+      <div>
+        <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <h1 className="text-lg font-extrabold text-gray-900 tracking-tight">운영자 통합 관리</h1>
+          <p className="text-gray-500 text-xs font-medium">총 {users.length}개 교회 이용 중</p>
         </div>
 
-        <div className="bg-white rounded-2xl md:rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-gray-100 overflow-hidden">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
           {/* 모바일: 카드형 목록 (표의 편집 기능을 그대로 유지) */}
           <div className="md:hidden divide-y divide-gray-100">
             {users.map((user) => (
@@ -402,6 +413,12 @@ export const AdminJuboManagement = () => {
                 </div>
                 <div className="flex items-center gap-2">
                   <button
+                    onClick={(e) => openAsChurch(user, e)}
+                    className="flex-1 px-3 py-2 bg-gray-50 text-gray-700 active:bg-gray-800 active:text-white text-xs font-bold rounded-xl transition-all border border-gray-200"
+                  >
+                    주보 편집
+                  </button>
+                  <button
                     onClick={(e) => handleExtendExpiry(user, e)}
                     className="flex-1 px-3 py-2 bg-blue-50 text-blue-600 active:bg-blue-600 active:text-white text-xs font-bold rounded-xl transition-all border border-blue-100"
                   >
@@ -421,26 +438,26 @@ export const AdminJuboManagement = () => {
           {/* 데스크톱: 기존 표 */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
-              <thead className="bg-gray-50/80 backdrop-blur sticky top-0 z-10">
+              <thead className="bg-gray-50 border-b border-gray-200 sticky top-0 z-10">
                 <tr>
-                  <th className="p-3.5 text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap">교회명</th>
-                  <th className="p-3.5 text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap">담임목사</th>
-                  <th className="p-3.5 text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap">신청자</th>
-                  <th className="p-3.5 text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap">성도 수</th>
-                  <th className="p-3.5 text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap">연락처</th>
-                  <th className="p-3.5 text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap">상태</th>
-                  <th className="p-3.5 text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap">가입일</th>
-                  <th className="p-3.5 text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap">만료일</th>
-                  <th className="p-3.5 pr-10 text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap text-right">관리</th>
+                  <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">교회명</th>
+                  <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">담임목사</th>
+                  <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">신청자</th>
+                  <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">성도 수</th>
+                  <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">연락처</th>
+                  <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">상태</th>
+                  <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">가입일</th>
+                  <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">만료일</th>
+                  <th className="px-2.5 py-2 pr-4 text-[11px] font-bold text-gray-500 whitespace-nowrap text-right">관리</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {users.map((user) => (
                   // 호버시 부드러운 배경색 변화 및 시각적 간격 조정
                   <tr key={user.id} className="hover:bg-blue-50/30 transition-colors group">
-                    <td className="p-3.5 whitespace-nowrap"><ChurchNameEditor name={user.churchName} onSave={(v) => handleUpdateUserField(user.id, "churchName", v)} /></td>
-                    <td className="p-3.5 text-gray-600 whitespace-nowrap text-sm">{user.seniorPastorName || '-'}</td>
-                    <td className="p-3.5 whitespace-nowrap">
+                    <td className="px-2.5 py-1.5 whitespace-nowrap"><ChurchNameEditor name={user.churchName} onSave={(v) => handleUpdateUserField(user.id, "churchName", v)} /></td>
+                    <td className="px-2.5 py-1.5 text-gray-600 whitespace-nowrap text-sm">{user.seniorPastorName || '-'}</td>
+                    <td className="px-2.5 py-1.5 whitespace-nowrap">
                       <input
                         type="text"
                         defaultValue={user.userName || ''}
@@ -454,7 +471,7 @@ export const AdminJuboManagement = () => {
                         className="w-full min-w-[100px] bg-transparent text-gray-600 text-sm rounded-lg px-2 py-1 -mx-2 hover:bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-400 transition-colors"
                       />
                     </td>
-                    <td className="p-3.5 whitespace-nowrap">
+                    <td className="px-2.5 py-1.5 whitespace-nowrap">
                       <select
                         value={user.congregationSize || ''}
                         onChange={(e) => handleUpdateUserField(user.id, 'congregationSize', e.target.value)}
@@ -466,24 +483,30 @@ export const AdminJuboManagement = () => {
                         ))}
                       </select>
                     </td>
-                    <td className="p-3.5 text-gray-600 font-mono text-sm tracking-tight whitespace-nowrap">{user.phone}</td>
-                    <td className="p-3.5 whitespace-nowrap">
+                    <td className="px-2.5 py-1.5 text-gray-600 font-mono text-sm tracking-tight whitespace-nowrap">{user.phone}</td>
+                    <td className="px-2.5 py-1.5 whitespace-nowrap">
                       <StatusSelect user={user} />
                     </td>
-                    <td className="p-3.5 text-gray-500 font-mono text-sm whitespace-nowrap">{formatDate(user.createdAt)}</td>
-                    <td className="p-3.5 whitespace-nowrap"><ExpiryCell user={user} /></td>
-                    <td className="p-3.5 pr-10 text-right whitespace-nowrap">
+                    <td className="px-2.5 py-1.5 text-gray-500 font-mono text-sm whitespace-nowrap">{formatDate(user.createdAt)}</td>
+                    <td className="px-2.5 py-1.5 whitespace-nowrap"><ExpiryCell user={user} /></td>
+                    <td className="px-2.5 py-1.5 pr-4 text-right whitespace-nowrap">
                       {/* 만료일 연장 버튼과 회원 탈퇴 버튼을 함께 배치 */}
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          onClick={(e) => openAsChurch(user, e)}
+                          className="px-2 py-1 bg-gray-50 text-gray-700 hover:bg-gray-800 hover:text-white text-[11px] font-bold rounded-lg transition-all border border-gray-200"
+                        >
+                          주보 편집
+                        </button>
                         <button
                           onClick={(e) => handleExtendExpiry(user, e)}
-                          className="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white text-xs font-bold rounded-xl transition-all shadow-2xs border border-blue-100"
+                          className="px-2 py-1 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white text-[11px] font-bold rounded-lg transition-all border border-blue-100"
                         >
                           만료일 연장
                         </button>
                         <button
                           onClick={(e) => handleDeleteUser(user.id, user.churchName, e)}
-                          className="px-3 py-1.5 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white text-xs font-bold rounded-xl transition-all shadow-2xs border border-red-100"
+                          className="px-2 py-1 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white text-[11px] font-bold rounded-lg transition-all border border-red-100"
                         >
                           회원 탈퇴
                         </button>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router";
-import { Menu, X, Home, Church, Users, Clock, Share2, MapPin, Network, Lock, ChevronRight, Landmark, MessageCircleHeart, Newspaper, Megaphone } from "lucide-react";
+import { Menu, X, Home, Church, Users, Clock, Share2, MapPin, Network, Lock, ChevronRight, Landmark, MessageCircleHeart, Newspaper, Megaphone, UsersRound } from "lucide-react";
+import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
 import { toast } from "sonner";
 
 // 성도 화면(및 그 하위 메뉴 화면) 우측 상단의 메뉴 버튼 + 우측 슬라이드 시트.
@@ -17,6 +18,18 @@ interface BulletinMenuProps {
   officersEnabled?: boolean; // false면 "중직자" 메뉴 항목 자체를 목록에서 뺀다
   snsEnabled?: boolean; // false면 "교회 SNS·유튜브" 메뉴 항목 자체를 목록에서 뺀다
 }
+
+// 주보 id → 메뉴에 보일지(2026-12-01): 반·셀 모임 연결 / 교회 소개 / 담임목사 인사말 — 주보 편집에서 "사용 안 함"이거나 내용이 없으면 메뉴에서 뺌
+type MenuFlags = { cells: boolean; about: boolean; pastor: boolean };
+const flagsCache = new Map<string, MenuFlags>();
+const filled = (on: unknown, v: unknown) => on !== false && String(v ?? "").trim() !== "";
+const flagsOf = (b: any): MenuFlags => ({
+  cells: !!b?.cellPlanId,
+  // AboutPage.tsx와 같은 기준: 교회 소개·비전·사명 중 하나라도 켜져 있고 내용이 있어야
+  about: filled(b?.churchIntroEnabled, b?.churchIntro) || filled(b?.churchVisionEnabled, b?.churchVision) || filled(b?.churchMissionEnabled, b?.churchMission),
+  // PastorGreetingPage.tsx와 같은 기준: 인사말 켜짐 + 인사말 글이 있어야
+  pastor: b?.pastorGreetingEnabled !== false && (String(b?.pastorGreeting?.greetingText ?? "").trim() !== "" || String(b?.pastorGreeting?.content ?? "").trim() !== ""),
+});
 
 export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", accent = "#2563eb", pastoralColumnsEnabled = false, officersEnabled = true, snsEnabled = true }: BulletinMenuProps) {
   const [open, setOpen] = useState(false); // 사용자 의도(열림/닫힘)
@@ -58,6 +71,22 @@ export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", ac
   }, [mounted]);
 
   const base = `/view/${bulletinId}`;
+  // 반·셀 모임(2026-11-30): 주보에 편성표를 연결했을 때만 메뉴에 보임. 화면마다 props를 늘리지 않으려고 메뉴가 직접 확인(주보 id별로 한 번만 읽음)
+  // 아직 못 읽었으면 반·셀 모임만 숨기고 나머지는 보임(읽고 나면 바로 맞춰짐)
+  const [flags, setFlags] = useState<MenuFlags>(() => flagsCache.get(bulletinId) ?? { cells: false, about: true, pastor: true });
+  useEffect(() => {
+    if (!bulletinId) return;
+    const hit = flagsCache.get(bulletinId);
+    if (hit) { setFlags(hit); return; }
+    let dead = false;
+    fetchPublishedBulletin(bulletinId).then((b) => {
+      if (!b) return;
+      const f = flagsOf(b);
+      flagsCache.set(bulletinId, f);
+      if (!dead) setFlags(f);
+    }).catch(() => {});
+    return () => { dead = true; };
+  }, [bulletinId]);
 
   const items: {
     key: string;
@@ -75,11 +104,12 @@ export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", ac
     { key: "officers", label: "중직자", sub: "장로 · 권사 · 안수집사", icon: Landmark, to: `${base}/officers`, ready: true, active: pathname === `${base}/officers` },
     { key: "column", label: "목회 칼럼", sub: "지난 칼럼 모아보기", icon: Newspaper, to: `${base}/column`, ready: true, active: pathname === `${base}/column` },
     { key: "church-news", label: "지난 교회 소식", sub: "교회 소식 모아보기", icon: Megaphone, to: `${base}/church-news`, ready: true, active: pathname === `${base}/church-news` },
+    { key: "groups", label: "반 · 셀 모임", sub: "이름으로 내 반 찾기", icon: UsersRound, to: `${base}/groups`, ready: true, active: pathname === `${base}/groups` },
     { key: "location", label: "오시는 길", sub: "약도 · 주소 · 길찾기", icon: MapPin, to: `${base}/location`, ready: true, active: pathname === `${base}/location` },
     // { key: "history", label: "교회 연혁", icon: Clock, ready: false }, // 준비중이라 메뉴에서 임시로 숨김
     { key: "sns", label: "교회 SNS · 유튜브", sub: "블로그 · 인스타그램 · 쓰레드", icon: Share2, to: `${base}/sns`, ready: true, active: pathname === `${base}/sns` },
     // { key: "org", label: "부서 · 기관 조직도", icon: Network, ready: false }, // 준비중이라 메뉴에서 임시로 숨김
-  ].filter((item) => (item.key !== "column" || pastoralColumnsEnabled) && (item.key !== "officers" || officersEnabled) && (item.key !== "sns" || snsEnabled));
+  ].filter((item) => (item.key !== "column" || pastoralColumnsEnabled) && (item.key !== "officers" || officersEnabled) && (item.key !== "sns" || snsEnabled) && (item.key !== "groups" || flags.cells) && (item.key !== "about" || flags.about) && (item.key !== "pastor-greeting" || flags.pastor));
 
   const go = (item: (typeof items)[number]) => {
     if (!item.ready) {

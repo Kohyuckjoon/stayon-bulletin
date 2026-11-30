@@ -64,6 +64,10 @@
         "function": "giveOG"
       },
       {
+        "source": "/retreat/**",
+        "function": "retreatOG"
+      },
+      {
         "source": "**",
         "destination": "/app.html"
       }

@@ -62,6 +62,7 @@ export interface ChurchSite {
   galleryImages?: string[]; // 홈 화면 "이번 주 예배 시간" 바로 위에 화면 꽉 채워 표시되는 사진(최대 10장, 여러 장이면 슬라이드)
   buildingImageUrl?: string; // 교회 전경(건물) 사진. 교회 소개 섹션 상단에 표시
   buildingImagePos?: string; // 그 사진에서 틀 안에 보일 부분(CSS object-position, 예 "50% 30%"). 없으면 가운데
+  buildingImageShape?: "portrait" | "landscape"; // PC 사진 틀 모양. 없으면 세로(4:5)
 
   primaryColor?: string;
   activeMenus?: string[];
@@ -69,6 +70,7 @@ export interface ChurchSite {
   youtubeLink?: string;
   sermonPlaylistUrl?: string; // "지난 설교"에 쓸 유튜브 재생목록 주소(없으면 채널 영상)
   instagramLink?: string;
+  bandLink?: string; // 네이버 밴드(2026-11-30)
   metaTitle?: string;
   metaDesc?: string;
 
@@ -251,6 +253,7 @@ export async function getPublishedChurchSites(max = 8): Promise<ChurchSite[]> {
 export function extractYoutubeId(input: string): string {
   const trimmed = input.trim();
   if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed; // 이미 순수 ID면 그대로
-  const match = trimmed.match(/(?:v=|\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  // 2026-11-30: 라이브(/live/ID)·쇼츠(/shorts/ID) 주소도 — 예전엔 주소 전체가 ID로 저장돼 썸네일·재생이 안 됐음
+  const match = trimmed.match(/(?:v=|\/embed\/|youtu\.be\/|\/live\/|\/shorts\/)([a-zA-Z0-9_-]{11})/);
   return match ? match[1] : trimmed;
 }

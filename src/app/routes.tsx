@@ -15,6 +15,7 @@ import { ChurchNewsListPage } from "./pages/bulletin/ChurchNewsListPage"; // 성
 import { ChurchNewsDetailPage } from "./pages/bulletin/ChurchNewsDetailPage"; // 지난 교회 소식 상세
 import { LocationPage } from "./pages/bulletin/LocationPage"; // 성도 화면 메뉴 > 오시는 길
 import { SnsPage } from "./pages/bulletin/SnsPage"; // 성도 화면 메뉴 > 교회 SNS·유튜브
+import { CellGroupsPage } from "./pages/bulletin/CellGroupsPage"; // 성도 화면 메뉴 > 반·셀 모임(2026-11-30)
 import { Billing } from "./pages/Billing"; // 결제 관리(정기결제) 화면
 import { Pricing } from "./pages/Pricing";
 import { SuccessPage } from "./pages/Success";
@@ -41,6 +42,9 @@ const AdminJuboManagement = lazyPage(() => import("./pages/AdminJuboManagement")
 const AdminBulletinList = lazyPage(() => import("./pages/AdminBulletinList"), "AdminBulletinList");
 const AdminAuthUsers = lazyPage(() => import("./pages/admin/AdminAuthUsers"), "AdminAuthUsers");
 const AdminRequests = lazyPage(() => import("./pages/admin/AdminRequests"), "AdminRequests"); // /super 신청 관리
+const TermsPage = lazyPage(() => import("./pages/PolicyPage"), "TermsPage");
+const PrivacyPage = lazyPage(() => import("./pages/PolicyPage"), "PrivacyPage");
+const AdminShares = lazyPage(() => import("./pages/admin/AdminShares"), "AdminShares"); // /super 편집 공유 현황(2026-11-29)
 const AdminFundraisers = lazyPage(() => import("./pages/admin/AdminFundraisers"), "AdminFundraisers"); // 모금 프로젝트(러브링 등) 운영자 화면
 // 모금 프로젝트 교회 관리자 화면(필요할 때만 불러옴). 기존 /admin 묶음(대시보드·결제 등)과 따로 둠
 const FundraisingAdmin = lazyPage(() => import("./pages/fundraising/FundraisingAdmin"), "FundraisingAdmin");
@@ -51,6 +55,7 @@ const GiveDisplay = lazyPage(() => import("./pages/fundraising/Give"), "GiveDisp
 const RetreatPage = lazyPage(() => import("./pages/retreat/RetreatPage"), "RetreatPage"); // 수련회 성도 화면(2026-11-24)
 const PaperJuboPage = lazyPage(() => import("./pages/PaperJuboPage"), "PaperJuboPage"); // 종이 주보 만들기(주보 관리자, 2026-11-24)
 const PaperFilesPage = lazyPage(() => import("./pages/PaperFilesPage"), "PaperFilesPage"); // 올린 종이 주보 전체 보기(카드/표, 2026-11-25)
+const ShortsPage = lazyPage(() => import("./pages/shorts/ShortsPage"), "ShortsPage"); // 설교 쇼츠 만들기(2026-11-29, 준비중)
 // "함께한 이야기"(/story) 공개 카드 화면 · 운영자 관리 화면 — 필요할 때만 불러옴
 const StoryPage = lazyPage(() => import("./pages/story/StoryPage"), "StoryPage");
 const AdminStories = lazyPage(() => import("./pages/admin/AdminStories"), "AdminStories");
@@ -72,6 +77,7 @@ const JobDetail = lazyPage(() => import("./pages/JobDetail"), "JobDetail");
 const JobEdit = lazyPage(() => import("./pages/JobEdit"), "JobEdit");
 const BuilderPage = lazyPage(() => import("./pages/website/BuilderPage"), "default");
 const CellGroupPage = lazyPage(() => import("./pages/CellGroupPage"), "CellGroupPage"); // 소그룹(셀그룹) 편성
+const CellGroupScreen = lazyPage(() => import("./pages/CellGroupScreen"), "CellGroupScreen"); // 편성표 큰 화면
 
 const SEOManager = () => {
   const location = useLocation();
@@ -329,6 +335,7 @@ export const router = createBrowserRouter([
       { path: "view/:id/church-news/:newsId", Component: ChurchNewsDetailPage }, // 지난 교회 소식 상세
       { path: "view/:id/location", Component: LocationPage }, // 성도 화면 메뉴 > 오시는 길
       { path: "view/:id/sns", Component: SnsPage }, // 성도 화면 메뉴 > 교회 SNS·유튜브
+      { path: "view/:id/groups", Component: CellGroupsPage }, // 성도 화면 메뉴 > 반·셀 모임(2026-11-30)
       { path: "pricing", Component: Pricing },
       { path: "success", Component: SuccessPage }, // 모바일/성공 페이지 대응
       {
@@ -375,6 +382,7 @@ export const router = createBrowserRouter([
           { path: "notify", Component: NoticeBoard }, // 운영자용 공지사항 관리(CRUD) 라우터 추가
           { path: "auth-users", Component: AdminAuthUsers }, // 전체 가입자 현황 라우터 연결
           { path: "church-sites", Component: AdminChurchSites }, // 교회 사이트 제작 플랫폼 발행 관리 라우터 연결
+          { path: "shares", Component: AdminShares }, // 주보 편집 공유 현황 · 해제
           { path: "requests", Component: AdminRequests }, // 신청 관리(1년 결제 신청 · 환급 요청 · 1개월 무료 쿠폰, 2026-11-25)
           { path: "fundraisers", Component: AdminFundraisers }, // 모금 프로젝트(러브링 등) 생성·교회 계정 연결·열기/닫기
           { path: "stories", Component: AdminStories }, // 메인 화면 "함께한 이야기"(/story) 카드 관리
@@ -388,6 +396,9 @@ export const router = createBrowserRouter([
       },
     ],
   },
+  // 이용약관 · 개인정보처리방침 공개 페이지(2026-11-30, 구글 OAuth 앱 브랜딩에 넣을 주소)
+  { path: "/terms", Component: TermsPage },
+  { path: "/privacy", Component: PrivacyPage },
   {
     path: "/signup",
     element: (
@@ -409,9 +420,11 @@ export const router = createBrowserRouter([
   // 모금 프로젝트(러브링 등) 교회 관리자 화면 — /admin 묶음 밖에 따로(/admin/editor 처럼). 기존 /admin 화면엔 영향 없음
   // 소그룹(셀그룹) 편성 — 인쇄할 때 공통 Footer가 같이 찍히지 않게 RootLayout 밖에 둠
   { path: "/cell-group", element: (<><SEOManager /><CellGroupPage /></>) },
-  { path: "/cell-group/:planId", element: (<><SEOManager /><CellGroupPage /></>) }, // 공유 편성표(실시간 함께 편집)
+  { path: "/cell-group/:planId", element: (<><SEOManager /><CellGroupPage /></>) },
+  { path: "/cell-group/:planId/screen", Component: CellGroupScreen }, // 편성표 큰 화면(가로 이미지, 2026-11-30) // 공유 편성표(실시간 함께 편집)
   { path: "/admin/paper-jubo", Component: PaperJuboPage },
   { path: "/admin/paper-files", Component: PaperFilesPage },
+  { path: "/admin/shorts", Component: ShortsPage },
   { path: "/admin/fundraising", Component: FundraisingList },
   { path: "/admin/fundraising/:projectId", Component: FundraisingAdmin },
   { path: "/give/:projectId", Component: GivePage },

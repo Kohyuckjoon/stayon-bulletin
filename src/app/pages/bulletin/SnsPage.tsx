@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router";
 import { ArrowLeft, BookOpen, Instagram, AtSign, Youtube, ChevronRight, Share2 } from "lucide-react";
 import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
 import { BulletinMenu } from "./BulletinMenu";
+import { BandIcon } from "../../components/BandIcon";
 
 // 메뉴 > 교회 SNS · 유튜브. LocationPage.tsx와 동일한 패턴(독립 라우트, 자체 데이터
 // 로딩, 템플릿별 테마)으로 만들었다. 각 SNS 링크는 비워두면 그 항목만 안 보이고,
@@ -47,6 +48,7 @@ export function SnsPage() {
     { key: "naverBlog", label: "네이버 블로그", url: normalizeLink(bulletin?.snsNaverBlog || ""), icon: BookOpen, color: "#03C75A" },
     { key: "instagram", label: "인스타그램", url: normalizeLink(bulletin?.snsInstagram || ""), icon: Instagram, color: "#E1306C" },
     { key: "threads", label: "쓰레드", url: normalizeLink(bulletin?.snsThreads || ""), icon: AtSign, color: "#111111" },
+    { key: "band", label: "네이버 밴드", url: normalizeLink(bulletin?.snsBand || ""), icon: BandIcon, color: "#06C755" },
   ].filter((l) => l.url);
   const youtubeUrl = normalizeLink(bulletin?.youtubeChannelUrl || "");
   const hasAny = links.length > 0 || !!youtubeUrl;

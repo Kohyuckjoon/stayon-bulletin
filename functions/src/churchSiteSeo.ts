@@ -706,7 +706,8 @@ export function churchSitePage(
     str(site.heroImageUrl) : "");
   const denom = str(site.denomination);
   const mark = denom && denom !== "none" ?
-    `<img class="mark" src="/denomination-logos/${esc(denom)}.png" alt="" />` :
+    "<img class=\"mark\" src=\"/denomination-logos/" + esc(denom) +
+      "-Photoroom.png\" alt=\"\" />" :
     "";
   // 로고 영역: 실제 화면과 같게 — 직접 올린 로고가 있으면 로고(+교단 마크 같이 표시 옵션),
   // 없으면 교단 마크 + 교회 이름 + 교단명(작게)

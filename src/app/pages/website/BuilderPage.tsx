@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { onAuthStateChanged } from 'firebase/auth'
+import { KakaoChannelButton } from '../../components/KakaoChannelButton'
 import { Timestamp, doc, getDoc, setDoc, addDoc, collection, serverTimestamp } from 'firebase/firestore'
 import { useNavigate } from 'react-router'
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage'
@@ -8,7 +9,7 @@ import { getExpiryInfo, getPlanTierMeta, type ExpiryInfo } from '../../../utils/
 import { getChurchSite, getChurchSitesByOwner, createChurchSite, updateChurchSite, publishChurchSite, extendChurchSiteAccess, extractYoutubeId, MENU_ITEMS as menuItems, ChurchSite } from '../../../utils/churchSite'
 import { checkSlugFormat, isSlugTaken, confirmPermanentAddress } from '../../../utils/slugValidation'
 import { DEFAULT_DENOMINATION, NO_DENOMINATION, resolveDenomination, hasDenominationBranch } from '../../../utils/denominations'
-import { fetchOwnerData, builderDefaultsFromBulletin, BuilderDefaults } from '../../../utils/churchSiteContent'
+import { fetchOwnerData, builderDefaultsFromBulletin, BuilderDefaults, presetSrc } from '../../../utils/churchSiteContent'
 import { isOperatorEmail } from '../../../utils/operator'
 import { MANAGED_PLANS, PRICING_MATRIX, SELF_PLAN_REFUND } from '../../../utils/pricingMatrix'
 import { isWebsiteHost, bulletinUrlWithLogin, prefetchLoginToken } from '../../../utils/websiteHost'
@@ -583,6 +584,38 @@ const LAY_LEADER_ROLES = ['시무장로', '원로장로', '은퇴장로', '권�
 
 // 예배 구분(그룹)을 따로 안 적은 예배가 속하는 기본 칸 이름. WebsiteRenderer.tsx의 기본값과 동일하게 맞춤
 const WORSHIP_DEFAULT_GROUP = '예배 시간'
+// 미리보기 따라가기: 편집 칸 제목(앞부분) → 홈페이지 페이지 주소. 위에서부터 먼저 맞는 것
+const PREVIEW_BY_HEADING: [string, string][] = [
+  ['담임 목사', '/about/pastor'], ['교회 연혁', '/about/history'], ['섬기는 사람들', '/about/staff'], ['중직자', '/about/staff'],
+  ['새가족', '/about/newcomer'], ['오시는 길', '/location'], ['교회 전경', '/about'], ['교회 소개 영상', '/'], ['교회 소개', '/about'],
+  ['예배 안내', '/worship'], ['유튜브', '/sermons'], ['예배 영상', '/sermons'], ['다음 주 말씀', '/sermons'], ['이번 주 말씀', '/'],
+  ['교회 주보', '/bulletins'], ['온라인 주보', '/jubo'], ['교회 소식', '/news'], ['앨범', '/album'], ['교회 일정', '/schedule'],
+  ['주일학교', '/education'], ['찬양팀', '/praise'], ['나눔', '/grace'], ['은혜', '/grace'],
+  ['화면', '/'], ['홈 화면', '/'], ['비전', '/'], ['메인', '/'], ['교회 기본 정보', '/'], ['메뉴 구성', '/'], ['SNS', '/'],
+]
+// 탭을 바꿨을 때 처음 보여 줄 페이지
+const PREVIEW_BY_TAB: Record<string, string> = { settings: '/', weekly: '/', home: '/', about: '/about', worship: '/worship', edu: '/education', board: '/grace' }
+
+// 주일예배 기본 디자인 10종(public/worship-presets, 1600×1200). 홈페이지 사진 칸은 https 주소만 받아서 전체 주소로 저장
+const WORSHIP_PRESETS = Array.from({ length: 10 }, (_, i) => ({
+  id: i + 1,
+  url: `https://website.stayon-platform.com/worship-presets/preset_${i + 1}.jpg`,
+  thumb: presetSrc(`/worship-presets/thumb_${i + 1}.jpg`),
+}))
+
+// 주일학교 기본 디자인 7종 × 5개(public/edu-presets, 520×300, 2026-11-30). 예배 기본 디자인처럼 전체 주소로 저장
+const EDU_PRESET_KINDS = [
+  { key: 'toddler', label: '유아부' }, { key: 'kids', label: '유초등부' }, { key: 'elementary', label: '초등부' },
+  { key: 'youth', label: '중고등부' }, { key: 'young_adults', label: '청년부' }, { key: 'university', label: '대학부' },
+  { key: 'college_young_adults', label: '대학청년부' },
+]
+const eduPresetUrl = (kind: string, n: number) => `https://website.stayon-platform.com/edu-presets/${kind}_${n}.png`
+// 부서 이름에 맞는 종류를 먼저 펼침(긴 이름부터: "대학청년부"가 "청년부"보다 먼저)
+const guessEduKind = (name: string) => {
+  const t = name.replace(/\s/g, '')
+  const hit = [...EDU_PRESET_KINDS].sort((a, b) => b.label.length - a.label.length).find(k => t.includes(k.label.replace(/부$/, '')))
+  return hit?.key || 'kids'
+}
 
 // AdminEditor.tsx의 사역자 연락처 입력과 동일한 방식: 숫자만 입력받아 000-0000-0000 형태로 자동 하이픈 처리
 const formatPhoneInput = (raw: string) => {
@@ -611,9 +644,9 @@ const colorPresets = [
 
 const emptyForm = {
   churchName: '', pastor: '', pastorRole: '담임목사', pastorMessage: '', pastorTagline: '', pastorPhotoUrl: '',
-  phone: '', email: '', address: '', locationDetail: '', shuttleInfo: '', naverMapLink: '', kakaoMapLink: '', intro: '', mottoText: '', mottoReference: '', vision: '', mission: '', logoUrl: '', heroImageUrl: '', buildingImageUrl: '', buildingImagePos: '50% 50%',
+  phone: '', email: '', address: '', locationDetail: '', shuttleInfo: '', naverMapLink: '', kakaoMapLink: '', intro: '', mottoText: '', mottoReference: '', vision: '', mission: '', logoUrl: '', heroImageUrl: '', buildingImageUrl: '', buildingImagePos: '50% 50%', buildingImageShape: 'portrait' as 'portrait' | 'landscape',
   metaTitle: '', metaDesc: '',
-  kakaoLink: '', youtubeLink: '', sermonPlaylistUrl: '', instagramLink: '',
+  kakaoLink: '', youtubeLink: '', sermonPlaylistUrl: '', instagramLink: '', bandLink: '',
   youtubeVideoId: '', latestSermonTitle: '', latestSermonSpeaker: '', sermonExcerpt: '',
 }
 
@@ -853,6 +886,8 @@ export default function BuilderPage({ onBack }: Props) {
   const [mainWorshipGroup, setMainWorshipGroup] = useState<string>('')
   const [worshipGroupPhotos, setWorshipGroupPhotos] = useState<Record<string, string>>({}) // 예배 구분별 대표 사진
   const [uploadingWorshipGroup, setUploadingWorshipGroup] = useState<string | null>(null)
+  const [eduPresetPick, setEduPresetPick] = useState<{ i: number; kind: string } | null>(null) // 주일학교 기본 디자인 펼친 부서
+  const [presetPickGroup, setPresetPickGroup] = useState<string | null>(null) // 주일예배 기본 디자인 고르기 펼친 구분
   const [introVideoEnabled, setIntroVideoEnabled] = useState<boolean>(true)
   const [sermonDisplayMode, setSermonDisplayMode] = useState<'video' | 'text'>('video')
 
@@ -923,6 +958,9 @@ export default function BuilderPage({ onBack }: Props) {
   // 이미 받아 둔 운영자 주보(스테이온교회)를 "그 교회 주보"로 착각해 로고·표어 등이 채워졌음(2026-11-19). 이때는 언제나 주보 없음
   const bulletinReady = !currentPending && !!bulletinDefaults && bulletinDefaultsOwner === currentOwnerId
   const effectiveSource: 'bulletin' | 'custom' | 'website' = dataSource ?? (bulletinReady ? 'bulletin' : 'website')
+  // 교회 소개 사진: 빌더에 올린 사진 → 없으면 "주보 연동"일 때 주보의 교회 사진(홈페이지에 실제로 나오는 것과 같게)
+  const buildingFallback = bulletinReady && effectiveSource === 'bulletin' ? (bulletinDefaults?.churchImage || '') : ''
+  const buildingSrc = form.buildingImageUrl || buildingFallback
 
   // 주보 내용을 편집 칸에 채움. overwrite=true면 지금 칸 값을 주보 내용으로 바꿈(연동 선택 시),
   // false면 빈 칸만 채움. 편집 칸은 언제나 수정 가능
@@ -1554,12 +1592,14 @@ export default function BuilderPage({ onBack }: Props) {
       heroImageUrl: site.heroImageUrl || '',
       buildingImageUrl: site.buildingImageUrl || '',
       buildingImagePos: site.buildingImagePos || '50% 50%',
+      buildingImageShape: site.buildingImageShape === 'landscape' ? 'landscape' : 'portrait',
       metaTitle: site.metaTitle || '',
       metaDesc: site.metaDesc || '',
       kakaoLink: site.kakaoLink || '',
       youtubeLink: site.youtubeLink || '',
       sermonPlaylistUrl: site.sermonPlaylistUrl || '',
       instagramLink: site.instagramLink || '',
+      bandLink: site.bandLink || '',
       youtubeVideoId: site.youtubeVideoId || '',
       latestSermonTitle: site.latestSermonTitle || '',
       latestSermonSpeaker: site.latestSermonSpeaker || '',
@@ -1725,12 +1765,14 @@ export default function BuilderPage({ onBack }: Props) {
     hideLogo,
     buildingImageUrl: form.buildingImageUrl,
     buildingImagePos: form.buildingImagePos,
+    buildingImageShape: form.buildingImageShape,
     metaTitle: form.metaTitle,
     metaDesc: form.metaDesc,
     kakaoLink: form.kakaoLink,
     youtubeLink: form.youtubeLink,
     sermonPlaylistUrl: form.sermonPlaylistUrl.trim(),
     instagramLink: form.instagramLink,
+    bandLink: form.bandLink,
     youtubeVideoId: form.youtubeVideoId ? extractYoutubeId(form.youtubeVideoId) : '',
     introVideoEnabled,
     sermonDisplayMode,
@@ -1909,6 +1951,41 @@ export default function BuilderPage({ onBack }: Props) {
   }
 
   const previewContainerRef = useRef<HTMLDivElement>(null)
+  // 미리보기 따라가기(2026-11-27): 왼쪽에서 탭을 바꾸거나 어떤 칸을 누르면/입력하면 오른쪽 미리보기가 그 칸이 보이는 페이지로 이동.
+  // 칸 구분은 그 칸의 제목(h3) 글자로 함 — 새 칸을 만들면 아래 표에 제목만 추가하면 됨
+  // n: 같은 페이지를 다시 눌러도(미리보기 안에서 다른 메뉴로 옮겨 간 뒤) 다시 돌아오게 하는 번호
+  const [previewTo, setPreviewTo] = useState({ path: '/', n: 0 })
+  const goPreview = (path: string) => {
+    setPreviewTo(prev => ({ path, n: prev.n + 1 }))
+  }
+  // 페이지가 바뀔 때 부드럽게(2026-11-27): 맨 위로 스르륵 올리고, 새 페이지는 살짝 아래에서 떠오르며 나타남
+  const previewFxRef = useRef<HTMLDivElement>(null)
+  const lastPreviewPath = useRef('/')
+  useEffect(() => {
+    if (lastPreviewPath.current === previewTo.path) return
+    lastPreviewPath.current = previewTo.path
+    previewContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    previewFxRef.current?.animate(
+      [{ opacity: 0, transform: 'translateY(20px)', filter: 'blur(3px)' }, { opacity: 1, transform: 'none', filter: 'none' }],
+      { duration: 700, easing: 'cubic-bezier(0.22, 0.8, 0.24, 1)' },
+    )
+  }, [previewTo])
+  useEffect(() => { goPreview(PREVIEW_BY_TAB[activeTab] || '/') }, [activeTab]) // eslint-disable-line react-hooks/exhaustive-deps
+  const followPreviewFrom = (target: EventTarget | null) => {
+    let el = target as HTMLElement | null
+    const root = el?.closest('[data-pv-root]')
+    while (el && el !== root) {
+      const h = el.querySelector('h3')
+      if (h) {
+        const t = (h.textContent || '').trim()
+        const hit = PREVIEW_BY_HEADING.find(([k]) => t.startsWith(k))
+        if (hit) goPreview(hit[1])
+        return
+      }
+      el = el.parentElement
+    }
+  }
   const previewInnerRef = useRef<HTMLDivElement>(null)
   const [previewScaledHeight, setPreviewScaledHeight] = useState(0)
   const [previewScale, setPreviewScale] = useState(0.3)
@@ -1934,6 +2011,8 @@ export default function BuilderPage({ onBack }: Props) {
 
   return (
     <div className="bp-root" style={{ minHeight: '100vh', background: THEME.surface, position: 'relative' }}>
+      {/* 1:1 카톡 문의 플로팅 버튼(2026-11-30, 주보 플랫폼과 같은 버튼) */}
+      <KakaoChannelButton />
       {/* 모바일(767px 이하) 전용 정리(2026-11-24): 이 화면은 PC 기준 인라인 스타일이라 여기서 한꺼번에 덮어씀.
           - 위 바: 높이·여백 줄이고 "교회 사이트 제작" 글자 숨김(버튼만)
           - 바깥 여백·카드 안쪽 여백(28px) 줄임, 미리보기 칸 숨김(위 바에 저장·배포 있음)
@@ -2140,7 +2219,8 @@ export default function BuilderPage({ onBack }: Props) {
       <div className="bp-container" style={{ maxWidth: 1200, margin: '0 auto', padding: '32px 24px' }}>
 
         {/* 운영자가 다른 교회 사이트를 편집 중일 때 안내 (저장하면 그 교회 사이트에 바로 반영됨) */}
-        {selectedProject && uid && currentOwnerId && currentOwnerId !== uid && (
+        {/* 배포된 사이트면 이 안내는 아래 "배포된 사이트 주소" 카드 안에 같이 나옴(2026-11-28) — 여기선 아직 배포 전일 때만 */}
+        {selectedProject && uid && currentOwnerId && currentOwnerId !== uid && !projects.find(p => p.slug === selectedProject)?.published && (
           <div style={{ background: '#FEF3C7', border: '1px solid #FCD34D', color: '#92400E', borderRadius: 12, padding: '10px 16px', fontSize: 13, fontWeight: 700, marginBottom: 20 }}>
             운영자 편집 중: {projects.find(p => p.slug === selectedProject)?.churchName || selectedProject} 사이트입니다. 저장하면 이 교회 사이트에 바로 반영돼요.
           </div>
@@ -2307,6 +2387,7 @@ export default function BuilderPage({ onBack }: Props) {
             }
 
             const deployedUrl = `https://${currentProject.slug}${SITE_DOMAIN_SUFFIX}/`
+            const operatorEditing = !!(uid && currentOwnerId && currentOwnerId !== uid)
             // 홈페이지 이용 상태(2026-11-13)
             //  ① 교회 계정이 프로·올인원 결제 중(기간 남음) → 요금제에 포함되어 이용 중
             //  ② 그 외(무료체험·베이직·스탠다드) → 첫 배포 후 30일 홈페이지 무료체험(accessExpiresAt) 기준
@@ -2349,7 +2430,11 @@ export default function BuilderPage({ onBack }: Props) {
                 {/* 배포된 URL */}
                 <div style={{ background: 'white', border: `1px solid ${THEME.border}`, borderRadius: 16, padding: builderMode === 'plan' ? '18px 20px' : '14px 20px', display: 'flex', flexDirection: builderMode === 'plan' ? 'column' : 'row', alignItems: builderMode === 'plan' ? 'stretch' : 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: 14, minWidth: 0 }}>
                   <div style={{ minWidth: 0 }}>
-                    <p style={{ fontSize: 12, fontWeight: 600, color: THEME.muted, marginBottom: 6 }}>🌐 배포된 사이트 주소</p>
+                    <p style={{ fontSize: 12, fontWeight: 600, color: THEME.muted, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      🌐 배포된 사이트 주소
+                      {/* 운영자가 다른 교회 사이트를 편집 중일 때(예전 위쪽 노란 띠를 합침) */}
+                      {operatorEditing && <span title="저장하면 이 교회 사이트에 바로 반영돼요" style={{ background: '#FEF3C7', border: '1px solid #FCD34D', color: '#92400E', borderRadius: 999, padding: '2px 10px', fontSize: 11.5, fontWeight: 700 }}>운영자 편집 중 · 저장하면 이 교회 사이트에 바로 반영돼요</span>}
+                    </p>
                     <p style={{ fontSize: 16, fontWeight: 700, color: THEME.navy, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{deployedUrl}</p>
                   </div>
                   <button
@@ -2439,8 +2524,9 @@ export default function BuilderPage({ onBack }: Props) {
               🌐 교회 홈페이지(아래에 편집 메뉴 6개) / 📄 교회 주보(종이 주보 만들기). 좁은 화면은 예전처럼 위쪽 가로 탭.
               편집 메뉴를 누르면 탭이 바뀌고, 지금 화면이 내용 시작보다 아래면 내용 맨 위로 부드럽게 올라감 */}
           <aside className="hidden min-[1280px]:block" style={{ position: 'absolute', top: 0, bottom: 0, right: 'calc(100% + 28px)', width: 196 }}>
-            <div style={{ position: 'sticky', top: 88, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {([['plan', '💳', '요금제'], ['site', '🌐', '교회 홈페이지'], ['paper', '📄', '교회 주보']] as const)
+            {/* 세로가 짧은 화면(노트북 등)에서 아래 메뉴가 잘리지 않게(2026-11-28): 화면 높이까지만, 넘치면 사이드바 안에서 스크롤 */}
+            <div className="bp-side-scroll" style={{ position: 'sticky', top: 88, display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 'calc(100vh - 104px)', overflowY: 'auto', overscrollBehavior: 'contain', padding: '2px 6px 8px', margin: '0 -6px', scrollbarWidth: 'thin' }}>
+              {([['plan', '💳', '요금제'], ['site', '🌐', '교회 홈페이지'], ['paper', '📄', '교회 종이 주보']] as const)
                 .map(([v, icon, label]) => {
                   const on = builderMode === v
                   // 새 사이트를 아직 저장 안 했으면(사이트 없음) 요금제·교회 주보는 흐리게 보이기만 하고 못 엶
@@ -2449,7 +2535,7 @@ export default function BuilderPage({ onBack }: Props) {
                     <div key={v}>
                       {/* 공통 사이드바 부품(components/EditorSidebar). 교회 주보는 준비중: 회색·자물쇠.
                           요금제 부제: 오픈 프로모션 안내(전체 문구는 마우스를 올리면 보임) */}
-                      <SidebarItem icon={icon} label={label} on={on}
+                      <SidebarItem strong icon={icon} label={label} on={on}
                         sub={needSave ? '저장하면 열려요' : v === 'paper' ? '준비중' : v === 'plan' ? '🎉 오픈 프로모션 무료!' : undefined}
                         subColor={!needSave && v === 'plan' ? THEME.sky : undefined} subTitle={!needSave && v === 'plan' ? '현재 오픈 프로모션으로 무료 이용 가능!' : undefined}
                         locked={needSave || v === PAPER_LOCKED_KEY} blocked={needSave || v === PAPER_BLOCKED}
@@ -2458,7 +2544,7 @@ export default function BuilderPage({ onBack }: Props) {
                       {/* 교회 홈페이지를 고른 동안만 그 아래에 편집 메뉴 6개(부드럽게 펼침/접힘) */}
                       {v === 'site' && (
                         <SidebarCollapse open={on}>
-                          <BuilderTabs vertical tabs={builderTabs} active={activeTab} onChange={k => {
+                          <BuilderTabs vertical look="line" tabs={builderTabs} active={activeTab} onChange={k => {
                             setActiveTab(k as typeof activeTab)
                             const el = tabContentRef.current
                             if (el && el.getBoundingClientRect().top < 88) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -2470,7 +2556,7 @@ export default function BuilderPage({ onBack }: Props) {
                 })}
               {/* 온라인 주보(2026-11-25): 교회 주보 바로 아래 — 누르면 주보 관리자(/admin)로. 로그인은 그대로 이어짐 */}
               <div onMouseEnter={() => { if (isWebsiteHost()) prefetchLoginToken() }}>
-                <SidebarItem icon="📱" label="온라인 주보" sub="주보 관리자 새 탭으로 ↗" on={false}
+                <SidebarItem strong icon="📱" label="온라인 주보" sub="주보 관리자 새 탭으로 ↗" on={false}
                   title="주보 관리자 화면(/admin)을 새 탭으로 열어요" onClick={goOnlineBulletin} />
               </div>
             </div>
@@ -2480,7 +2566,7 @@ export default function BuilderPage({ onBack }: Props) {
           {selectedProject && (
             // display는 className으로(flex + 넓은 화면 hidden) — style에 display를 쓰면 hidden을 덮어써서 넓은 화면에서도 보였음
             <div className="bp-mode-toggle flex min-[1280px]:hidden" style={{ gap: 4, background: '#EEF1F5', borderRadius: 14, padding: 4, marginBottom: 20, width: 'fit-content' }}>
-              {([['plan', '💳 요금제', ''], ['site', '🌐 교회 홈페이지', ''], ['paper', '🔒 교회 주보', ' (준비중)']] as const).map(([v, l, long]) => (
+              {([['plan', '💳 요금제', ''], ['site', '🌐 교회 홈페이지', ''], ['paper', '🔒 교회 종이 주보', ' (준비중)']] as const).map(([v, l, long]) => (
                 <button key={v} type="button" disabled={v === PAPER_BLOCKED} title={v === PAPER_LOCKED_KEY ? '준비중이에요' : undefined}
                   onClick={() => { if (v !== PAPER_BLOCKED) switchBuilderMode(v) }}
                   style={{ border: 'none', borderRadius: 10, padding: '10px 18px', fontSize: 14, fontWeight: 800, fontFamily: 'inherit',
@@ -2576,7 +2662,8 @@ export default function BuilderPage({ onBack }: Props) {
               {/* 탭을 바꿀 때 내용이 살짝 아래에서 올라오며 나타남(key가 바뀌면 다시 재생).
                   한 탭의 카드가 아래 여러 묶음에서 올 수 있어 묶음 사이도 같은 간격(20) */}
               <div ref={tabContentRef} className="bp-scroll-anchor" style={{ scrollMarginTop: 88 }} />
-              <div key={activeTab} className="animate-in fade-in slide-in-from-bottom-2 duration-300" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+              <div key={activeTab} data-pv-root className="animate-in fade-in slide-in-from-bottom-2 duration-300" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}
+                onPointerDownCapture={e => followPreviewFrom(e.target)} onFocusCapture={e => followPreviewFrom(e.target)}>
 
               {/* 매주 업데이트: 이번 주 말씀 */}
               {activeTab === 'weekly' && (
@@ -2913,7 +3000,7 @@ export default function BuilderPage({ onBack }: Props) {
                           {/* 대표 사진: 홈페이지 예배 안내 카드 왼쪽에 나옴(없으면 빈 사진 자리) */}
                           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12, background: 'white', border: `1px solid ${THEME.border}`, borderRadius: 10, padding: 10 }}>
                             <div style={{ width: 96, height: 64, borderRadius: 8, overflow: 'hidden', background: '#F3F4F6', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#9CA3AF', fontSize: 11 }}>
-                              {worshipGroupPhotos[group] ? <img src={worshipGroupPhotos[group]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : '사진 없음'}
+                              {worshipGroupPhotos[group] ? <img src={presetSrc(worshipGroupPhotos[group])} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : '사진 없음'}
                             </div>
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <p style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>{group} 대표 사진</p>
@@ -2927,6 +3014,33 @@ export default function BuilderPage({ onBack }: Props) {
                               <button type="button" onClick={() => setWorshipGroupPhotos(prev => { const n = { ...prev }; delete n[group]; return n })} style={{ ...removeLinkStyle, flexShrink: 0 }}>삭제</button>
                             )}
                           </div>
+                          {/* 주일예배 기본 디자인(2026-11-27) — 스테이온이 만든 "주일예배" 그림 10종 중 골라 대표 사진으로. 홈페이지에서 큰 사진 카드는 주일예배 구분에만 나와서 거기서만 보여 줌 */}
+                          {group.includes('주일') && (
+                            <div style={{ marginTop: -4, marginBottom: 12 }}>
+                              <button type="button" onClick={() => setPresetPickGroup(p => (p === group ? null : group))}
+                                style={{ fontSize: 12.5, fontWeight: 700, color: THEME.navy, background: 'white', border: `1px solid ${THEME.border}`, borderRadius: 999, padding: '6px 12px', cursor: 'pointer' }}>
+                                {presetPickGroup === group ? '기본 디자인 닫기 ▲' : '사진 대신 기본 디자인 고르기 ▼'}
+                              </button>
+                              {presetPickGroup === group && (
+                                <div style={{ marginTop: 10, background: 'white', border: `1px solid ${THEME.border}`, borderRadius: 10, padding: 12 }}>
+                                  <p style={{ fontSize: 12, color: THEME.muted, marginBottom: 10 }}>누르면 바로 대표 사진으로 들어가요. 저장해야 홈페이지에 반영돼요.</p>
+                                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 10 }}>
+                                    {WORSHIP_PRESETS.map(pr => {
+                                      const on = worshipGroupPhotos[group] === pr.url
+                                      return (
+                                        <button key={pr.id} type="button" aria-pressed={on}
+                                          onClick={() => setWorshipGroupPhotos(prev => ({ ...prev, [group]: pr.url }))}
+                                          style={{ position: 'relative', padding: 0, borderRadius: 10, overflow: 'hidden', cursor: 'pointer', background: '#F3F4F6', border: on ? '2px solid #2563EB' : `1px solid ${THEME.border}`, boxShadow: on ? '0 0 0 3px rgba(37,99,235,0.15)' : 'none', aspectRatio: '4 / 3' }}>
+                                          <img src={pr.thumb} alt={`주일예배 기본 디자인 ${pr.id}`} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                                          {on && <span style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: 999, background: '#2563EB', color: 'white', fontSize: 13, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✓</span>}
+                                        </button>
+                                      )
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
                             {worshipServices.map((s, i) => {
                               const key = s.group?.trim() || WORSHIP_DEFAULT_GROUP
@@ -3055,14 +3169,14 @@ export default function BuilderPage({ onBack }: Props) {
                     </div>
                   </div>
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    {/* ON: 아래에 직접 넣은 영상을 씀 / OFF: 위 유튜브 채널 영상을 씀(넣어 둔 영상은 지워지지 않고 그대로 남음) */}
+                    {/* ON: 아래에 넣은 영상이 맨 앞, 그 뒤로 채널 영상 / OFF: 채널 영상만(넣어 둔 영상은 지워지지 않고 그대로 남음) */}
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, marginBottom: onlineWorshipEnabled ? 20 : 0 }}>
                       <div>
-                        <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>예배 영상 직접 넣기 (선택)</h3>
+                        <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>맨 앞에 보여 줄 영상 고정 (선택)</h3>
                         <p style={{ color: THEME.muted, fontSize: 13, lineHeight: 1.6 }}>
                           {onlineWorshipEnabled
-                            ? <>켜져 있어요. 아래에 넣은 영상이 <b>지난 설교</b>와 <b>온라인 예배</b>에 나와요.</>
-                            : <>꺼져 있어요. 위에 넣은 <b>유튜브 채널</b>의 영상이 나와요.</>}
+                            ? <>켜져 있어요. 여기 넣은 영상이 <b>맨 앞에 먼저</b> 나오고, 그 뒤로 <b>유튜브 채널 영상</b>이 자동으로 이어져요.</>
+                            : <>꺼져 있어요. 위에 넣은 <b>유튜브 채널</b>의 영상만 나와요. 특정 영상을 맨 앞에 두고 싶을 때 켜 주세요.</>}
                         </p>
                       </div>
                       <button type="button" role="switch" aria-checked={onlineWorshipEnabled} onClick={() => setOnlineWorshipEnabled(v => !v)}
@@ -3197,9 +3311,30 @@ export default function BuilderPage({ onBack }: Props) {
                     <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>교회 전경 사진</h3>
                     <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 16, lineHeight: 1.6 }}>교회 소개 페이지 맨 위에 표시될 건물 외관 사진이에요. 방문객이 실제 건물을 미리 알아볼 수 있게 도와줍니다.</p>
                     {/* 보일 부분 고르기(2026-11-25): 성도 화면 PC 틀(세로 4:5)과 같은 모양에서 사진을 끌어서 정함 */}
-                    {form.buildingImageUrl && (
+                    {/* 사진 모양(2026-11-27): 세로형(기본, 4:5) / 가로형(4:3). PC 성도 화면 틀과 아래 위치 고르기 틀이 같이 바뀜.
+                        여기 사진을 안 올렸어도 "주보 연동"이면 주보의 교회 사진이 홈페이지에 나오므로 그 사진으로 조정 */}
+                    {!form.buildingImageUrl && buildingFallback && (
+                      <p style={{ fontSize: 12, color: THEME.muted, marginBottom: 10 }}>지금은 주보에 올린 교회 사진이 홈페이지에 나오고 있어요. 다른 사진을 쓰려면 [사진 선택]을 누르세요.</p>
+                    )}
+                    {buildingSrc && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: THEME.text }}>사진 모양</span>
+                        <div style={{ display: 'inline-flex', border: `1px solid ${THEME.border}`, borderRadius: 8, overflow: 'hidden' }}>
+                          {([['portrait', '세로형'], ['landscape', '가로형']] as const).map(([v, label]) => {
+                            const on = form.buildingImageShape === v
+                            return (
+                              <button key={v} type="button" onClick={() => update('buildingImageShape', v)}
+                                style={{ padding: '7px 16px', fontSize: 13, fontWeight: 600, border: 'none', cursor: 'pointer', background: on ? THEME.navy : 'white', color: on ? 'white' : THEME.text }}>
+                                {label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {buildingSrc && (
                       <div style={{ marginBottom: 14 }}>
-                        <ImageFocusPicker src={form.buildingImageUrl} value={form.buildingImagePos} onChange={v => update('buildingImagePos', v)} ratio={4 / 5} />
+                        <ImageFocusPicker key={form.buildingImageShape} src={buildingSrc} value={form.buildingImagePos} onChange={v => update('buildingImagePos', v)} ratio={form.buildingImageShape === 'landscape' ? 4 / 3 : 4 / 5} />
                       </div>
                     )}
                     <div style={{ display: 'flex', gap: 10 }}>
@@ -3512,6 +3647,39 @@ export default function BuilderPage({ onBack }: Props) {
                               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[15px] font-medium text-slate-800 outline-none placeholder:text-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 resize-none"
                             />
                           </label>
+                          {/* 주일학교 기본 디자인(2026-11-30) — 사진이 없을 때 스테이온이 만든 부서 그림 중 골라 대표 사진으로 */}
+                          <div>
+                            <button type="button" onClick={() => setEduPresetPick(p => (p?.i === i ? null : { i, kind: guessEduKind(d.name) }))}
+                              className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[12.5px] font-bold text-[#1B3A6B] hover:bg-slate-50">
+                              {eduPresetPick?.i === i ? '기본 디자인 닫기 ▲' : '사진 대신 기본 디자인 고르기 ▼'}
+                            </button>
+                            {eduPresetPick?.i === i && (
+                              <div className="mt-2.5 rounded-xl border border-slate-200 bg-white p-3">
+                                <p className="mb-2.5 text-xs text-slate-500">누르면 바로 대표 사진으로 들어가요. 저장해야 홈페이지에 반영돼요.</p>
+                                <div className="mb-3 flex flex-wrap gap-1.5">
+                                  {EDU_PRESET_KINDS.map(k => (
+                                    <button key={k.key} type="button" onClick={() => setEduPresetPick({ i, kind: k.key })}
+                                      className={`rounded-full px-2.5 py-1 text-xs font-bold ${eduPresetPick.kind === k.key ? 'bg-[#1B3A6B] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+                                      {k.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                  {[1, 2, 3, 4, 5].map(n => {
+                                    const url = eduPresetUrl(eduPresetPick.kind, n)
+                                    const on = d.photoUrl === url
+                                    return (
+                                      <button key={n} type="button" aria-pressed={on} onClick={() => updateEduDepartment(i, 'photoUrl', url)}
+                                        className={`relative overflow-hidden rounded-lg bg-slate-100 aspect-[26/15] ${on ? 'border-2 border-blue-600 ring-4 ring-blue-600/15' : 'border border-slate-200'}`}>
+                                        <img src={presetSrc(url)} alt={`기본 디자인 ${n}`} loading="lazy" className="block h-full w-full object-cover" />
+                                        {on && <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-xs font-extrabold text-white">✓</span>}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </PersonEditorCard>
                       ))}
                     </div>
@@ -3657,6 +3825,7 @@ export default function BuilderPage({ onBack }: Props) {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                       <Field label="카카오채널 링크" placeholder="https://pf.kakao.com/..." value={form.kakaoLink} onChange={v => update('kakaoLink', v)} />
                       <Field label="인스타그램 링크" placeholder="https://instagram.com/..." value={form.instagramLink} onChange={v => update('instagramLink', v)} hint={bulletinHint('instagramLink')} action={bulletinLoad('instagramLink')} />
+                      <Field label="네이버 밴드 링크" placeholder="https://band.us/band/..." value={form.bandLink} onChange={v => update('bandLink', v)} />
                     </div>
                   </div>
                 </div>
@@ -3909,7 +4078,9 @@ export default function BuilderPage({ onBack }: Props) {
                     ref={previewInnerRef}
                     style={{ width: PREVIEW_WIDTH, transform: `scale(${previewScale})`, transformOrigin: 'top left' }}
                   >
-                    <WebsiteRenderer site={previewSite} />
+                    <div ref={previewFxRef}>
+                      <WebsiteRenderer site={previewSite} previewTo={previewTo.path} previewNonce={previewTo.n} />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -4146,7 +4317,7 @@ function PersonEditorCard({ title, photoUrl, uploading, onPickFile, onRemovePhot
           <label className={`group relative block w-full aspect-[3/4] overflow-hidden rounded-xl border-2 border-dashed bg-white ${uploading ? 'cursor-wait border-blue-300' : 'cursor-pointer border-blue-300 hover:border-blue-500'}`}>
             {photoUrl ? (
               <>
-                <img src={photoUrl} alt={title} className="absolute inset-0 h-full w-full object-cover object-top" />
+                <img src={presetSrc(photoUrl)} alt={title} className={`absolute inset-0 h-full w-full ${photoUrl.includes('/edu-presets/') ? 'object-contain' : 'object-cover object-top'}`} /> {/* 기본 디자인(가로 그림)은 잘리지 않게 */}
                 <span className="absolute inset-x-0 bottom-0 bg-black/55 py-1.5 text-center text-xs font-bold text-white opacity-0 transition-opacity group-hover:opacity-100">사진 바꾸기</span>
               </>
             ) : (

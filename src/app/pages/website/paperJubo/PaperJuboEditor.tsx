@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { loadPaperJubo, savePaperJubo } from "../../../../utils/paperJubo";
 import { PaperSheet, PAPER_FONTS_HREF, PAPER_FONT_FACES, SHEET_W_MM, SHEET_H_MM } from "./PaperSheet";
 import { PJ_THEMES, themeIdOf } from "./themes";
-import { BLOCK_LABELS, PAGE_NAMES, emptyBlock, emptyJubo, sampleJubo, type PaperJubo, type PjBlock, type PjBlockType, type PjRow } from "./types";
+import { BLOCK_LABELS, PAGE_NAMES, emptyBlock, emptyJubo, sampleJubo, sampleFor, type PaperJubo, type PjBlock, type PjBlockType, type PjRow } from "./types";
 
 // 홈페이지 편집 화면 > "교회 주보" 탭: 종이 주보(A4 한 장 양면 → 반 접어 4면) 만들기(2026-11-17)
 // 왼쪽: 면 고르기 · 칸 편집(순서 위/아래, 다른 면으로 옮기기, 추가·삭제) / 오른쪽: 실제 인쇄 모양 미리보기
@@ -161,6 +161,11 @@ export function PaperJuboEditor({ storeKey, ownerId, churchName, sample }: { sto
               );
             })}
           </div>
+          {/* 21 표 정리형처럼 따로 만든 예시가 있는 디자인: 그 예시 내용으로 한 번에 채우기(지금 내용은 바뀜 → 확인 후) */}
+          {themeIdOf(pj.template) === "table" && (
+            <button type="button" onClick={() => { if (!confirm("지금 적힌 내용이 이 디자인의 예시 내용으로 바뀌어요. 저장하기 전까지는 되돌릴 수 있어요(새로고침). 바꿀까요?")) return; setPj(sampleFor("table")); setDirty(true); setPageIdx(0); setOpenId(null); }}
+              style={{ ...small, marginTop: 10, marginRight: 12, padding: "7px 12px", fontWeight: 700, color: C.navy }}>이 디자인의 예시 내용으로 채우기</button>
+          )}
           <label style={{ marginTop: 10, display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: C.muted }}>
             포인트 색 <input type="color" value={pj.color} onChange={(e) => update((p) => ({ ...p, color: e.target.value }))} style={{ width: 32, height: 28, border: "none", background: "none", padding: 0, cursor: "pointer" }} />
           </label>
@@ -211,7 +216,7 @@ export function PaperJuboEditor({ storeKey, ownerId, churchName, sample }: { sto
             ))}
           </div>
           <div style={{ marginTop: 12, display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {(["list", "order", "kv", "text", "cover"] as PjBlockType[]).map((t) => (
+            {(["heading", "list", "order", "kv", "text", "table", "cover"] as PjBlockType[]).map((t) => (
               <button key={t} type="button" onClick={() => add(t)} style={{ ...small, padding: "7px 10px", borderStyle: "dashed", color: C.navy, fontWeight: 700 }}>+ {BLOCK_LABELS[t]}</button>
             ))}
           </div>
@@ -296,7 +301,7 @@ function BlockEditor({ b, onChange }: { b: PjBlock; onChange: (fn: (b: PjBlock) 
     <div style={wrap}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 160px", gap: 8 }}>
         <label>{label("제목")}<input style={input} value={b.title} onChange={(e) => onChange((x) => { x.title = e.target.value; })} /></label>
-        <label>{label("제목 옆 작은 글씨")}<input style={input} value={b.subtitle || ""} placeholder="오전 11:00" onChange={(e) => onChange((x) => { x.subtitle = e.target.value; })} /></label>
+        <label>{label(b.type === "heading" ? "제목 앞 작은 글씨" : b.type === "table" && b.titleInTable ? "제목 아래 작은 글씨" : "제목 옆 작은 글씨")}<input style={input} value={b.subtitle || ""} placeholder={b.type === "heading" ? "스테이온교회" : "오전 11:00"} onChange={(e) => onChange((x) => { x.subtitle = e.target.value; })} /></label>
       </div>
       {b.type === "list" && (
         <>
@@ -315,9 +320,59 @@ function BlockEditor({ b, onChange }: { b: PjBlock; onChange: (fn: (b: PjBlock) 
         </>
       )}
       {b.type === "kv" && rowsEditor(["항목", "내용"])}
+      {b.type === "table" && <TableEditor b={b} onChange={onChange} />}
       {b.type === "text" && (
         <label>{label("내용")}<textarea style={{ ...input, minHeight: 160 }} value={b.text || ""} onChange={(e) => onChange((x) => { x.text = e.target.value; })} /></label>
       )}
+    </div>
+  );
+}
+
+// ── 표 편집(2026-11-27): 머리 줄 + 줄들, 칸 수는 모든 줄이 같게. 칸 안에서 줄바꿈 가능, <소제목>은 굵게 표시
+function TableEditor({ b, onChange }: { b: PjBlock; onChange: (fn: (b: PjBlock) => void) => void }) {
+  const head = b.head || [];
+  const rows = b.trows || [];
+  const n = Math.max(head.length, ...rows.map((r) => r.c.length), 1);
+  const cellIn: React.CSSProperties = { ...input, padding: "6px 8px", fontSize: 12, minHeight: 34, resize: "vertical" };
+  const grid: React.CSSProperties = { display: "grid", gridTemplateColumns: `repeat(${n}, minmax(70px, 1fr)) 44px`, gap: 4, alignItems: "start" };
+  const setCols = (k: number) => onChange((x) => {
+    const fit = (a: string[]) => Array.from({ length: k }, (_, i) => a[i] || "");
+    if ((x.head || []).length) x.head = fit(x.head!);
+    x.trows = (x.trows || []).map((r) => ({ c: fit(r.c) }));
+  });
+  return (
+    <div>
+      <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#374151", marginBottom: 8 }}>
+        <input type="checkbox" checked={!!b.titleInTable} onChange={(e) => onChange((x) => { x.titleInTable = e.target.checked; })} />제목을 표 맨 윗칸 안에 넣기
+      </label>
+      <div style={{ overflowX: "auto" }}>
+        <div style={{ minWidth: n * 74 + 48, display: "flex", flexDirection: "column", gap: 4 }}>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "#374151" }}>머리 줄 <span style={{ fontWeight: 400, color: C.muted }}>(비워 두면 머리 줄 없이 나와요)</span></span>
+          <div style={grid}>
+            {Array.from({ length: n }, (_, i) => (
+              <textarea key={i} rows={1} style={{ ...cellIn, fontWeight: 700, background: C.bg }} value={head[i] || ""} placeholder={`${i + 1}열 제목`}
+                onChange={(e) => onChange((x) => { const h = Array.from({ length: n }, (_, k) => (x.head || [])[k] || ""); h[i] = e.target.value; x.head = h; })} />
+            ))}
+            <span />
+          </div>
+          <span style={{ marginTop: 6, fontSize: 12, fontWeight: 600, color: "#374151" }}>내용 줄</span>
+          {rows.map((r, ri) => (
+            <div key={ri} style={grid}>
+              {Array.from({ length: n }, (_, i) => (
+                <textarea key={i} rows={1} style={cellIn} value={r.c[i] || ""}
+                  onChange={(e) => onChange((x) => { const c = Array.from({ length: n }, (_, k) => x.trows![ri].c[k] || ""); c[i] = e.target.value; x.trows![ri] = { c }; })} />
+              ))}
+              <button type="button" title="이 줄 삭제" onClick={() => onChange((x) => { x.trows!.splice(ri, 1); })} style={{ ...small, color: "#DC2626", padding: "6px 4px" }}>삭제</button>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button type="button" onClick={() => onChange((x) => { x.trows = [...(x.trows || []), { c: Array.from({ length: n }, () => "") }]; })} style={{ ...small, color: C.navy, fontWeight: 700 }}>+ 줄 추가</button>
+        <button type="button" onClick={() => setCols(n + 1)} disabled={n >= 8} style={{ ...small, color: C.navy, fontWeight: 700, opacity: n >= 8 ? 0.4 : 1 }}>+ 열 추가</button>
+        <button type="button" onClick={() => setCols(n - 1)} disabled={n <= 1} style={{ ...small, color: "#DC2626", opacity: n <= 1 ? 0.4 : 1 }}>마지막 열 삭제</button>
+      </div>
+      <p style={{ marginTop: 6, fontSize: 11.5, color: C.muted, lineHeight: 1.6 }}>칸 안에서 엔터로 줄을 바꿀 수 있어요. &lt;소제목&gt;처럼 꺾쇠로 감싼 줄은 굵게 나와요.</p>
     </div>
   );
 }

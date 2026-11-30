@@ -135,7 +135,7 @@ const ProjectForm = ({ users, initial, onSubmit, onClose, submitLabel }: {
   };
 
   return (
-    <div className="rounded-2xl p-5 mb-6" style={{ background: C.card }}>
+    <div className="rounded-xl p-4 mb-3" style={{ background: C.card }}>
       <p className="text-[15px] font-bold" style={{ color: C.ink }}>{initial ? "프로젝트 정보 고치기" : "새 모금 프로젝트"}</p>
       <p className="mt-1 text-xs" style={{ color: C.muted }}>고른 교회 계정에 연결돼요. 교회 담당자가 소원·계좌·QR을 설정한 뒤 "열기"를 누르면 성도 화면이 열려요.</p>
 
@@ -334,15 +334,15 @@ export const AdminFundraisers = () => {
   }
 
   return (
-    <div className="p-4 sm:p-8 md:p-12">
-      <div className="mx-auto max-w-5xl">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-extrabold tracking-tight sm:text-3xl" style={{ color: C.ink }}>모금 프로젝트 관리</h1>
-          <p className="mt-1.5 text-xs sm:text-base font-medium" style={{ color: C.muted }}>러브링 같은 모금 프로젝트를 만들고 교회 계정에 연결해요.</p>
+    <div className="p-3 md:px-5 md:py-4">
+      <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <h1 className="text-lg font-extrabold tracking-tight" style={{ color: C.ink }}>모금 프로젝트 관리</h1>
+          <p className="text-xs font-medium" style={{ color: C.muted }}>러브링 같은 모금 프로젝트를 만들고 교회 계정에 연결해요.</p>
         </div>
         {!showCreate && (
-          <button type="button" onClick={() => { setShowCreate(true); setEditingId(null); }} className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold text-white" style={{ background: C.blue }}>
+          <button type="button" onClick={() => { setShowCreate(true); setEditingId(null); }} className="inline-flex items-center gap-1.5 rounded-lg px-3 h-9 text-sm font-bold text-white" style={{ background: C.blue }}>
             <Plus className="w-4 h-4" /> 새 프로젝트
           </button>
         )}
@@ -357,17 +357,17 @@ export const AdminFundraisers = () => {
           <p className="text-sm" style={{ color: C.muted }}>아직 만든 모금 프로젝트가 없어요.</p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2">
           {rows.map((p) => (
             editingId === p.id ? (
               <ProjectForm key={p.id} users={users} initial={p} onSubmit={(v) => saveEdit(p, v)} onClose={() => setEditingId(null)} submitLabel="저장" />
             ) : (
-              <div key={p.id} className="rounded-2xl p-5" style={{ background: C.card, opacity: busyId === p.id ? 0.6 : 1 }}>
+              <div key={p.id} className="rounded-xl px-4 py-3" style={{ background: C.card, opacity: busyId === p.id ? 0.6 : 1 }}>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="rounded-md px-2 py-0.5 text-xs font-bold" style={{ background: STATUS[p.status].bg, color: STATUS[p.status].color }}>{STATUS[p.status].label}</span>
-                      <p className="truncate text-[16px] font-bold" style={{ color: C.ink }}>{p.churchName} · {p.title}</p>
+                      <p className="truncate text-[15px] font-bold" style={{ color: C.ink }}>{p.churchName} · {p.title}</p>
                     </div>
                     <p className="mt-1.5 text-xs" style={{ color: C.muted }}>
                       교회 계정 {emailOf.get(p.ownerUid) || p.ownerUid} · 기간 {dot(p.startDate)} ~ {dot(p.endDate)}

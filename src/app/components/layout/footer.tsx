@@ -1,4 +1,4 @@
-import { Mail, ExternalLink, HelpCircle, ShieldCheck, FileText, RefreshCcw, X } from "lucide-react";
+import { HelpCircle, ShieldCheck, FileText, RefreshCcw, X } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -13,82 +13,41 @@ export function Footer() {
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
 
   return (
-    <footer className="mt-6 sm:mt-10 bg-white border-t border-gray-100 py-6 sm:py-8">
+    // 2026-11-29: 높이·여백을 줄이고 한눈에 읽히게 정리(로고·링크 한 줄 + 사업자 정보 두 줄)
+    <footer className="mt-6 bg-white border-t border-gray-100 py-4 sm:py-5">
       <div className="container mx-auto px-4 max-w-5xl">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8">
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-gray-900 flex items-center justify-center text-white font-black italic text-xs">
-                S
-              </div>
-              <span className="font-black text-gray-900 tracking-tighter uppercase">
-                STAYON
-              </span>
-            </div>
-            <div className="space-y-1">
-              <p className="text-xs sm:text-sm text-gray-500 font-bold">
-                상호: 스테이온 (STAYON)
-              </p>
-              <p className="text-xs sm:text-sm text-gray-500 font-bold">
-                대표자: 고혁준 | 사업자등록번호: 861-05-03692
-              </p>
-              <p className="text-xs sm:text-sm text-gray-500 font-medium leading-relaxed">
-                주소: 경기도 용인시 처인구 경안천로 196-1
-              </p>
-              <p className="text-xs sm:text-sm text-gray-500 font-bold">
-                고객센터: 0502-1937-0615 (평일 10:00 - 18:00 | 주말 08:30 - 21:00)
-              </p>
-              <p className="text-xs sm:text-sm text-gray-500 font-bold">
-                통신판매업신고: 제 2026-용인처인-00852 호
-              </p>
-              <p className="text-xs sm:text-sm text-gray-400 mt-2 tracking-tight">
-                © 2026 STAYON. All rights reserved.
-              </p>
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 rounded-md bg-gray-900 flex items-center justify-center text-white font-black italic text-[11px]">S</div>
+            <span className="font-black text-gray-900 tracking-tighter text-sm">STAYON</span>
           </div>
-
-          <div className="flex flex-col md:items-end gap-4">
-            <div className="flex flex-wrap gap-3 sm:gap-4 justify-start md:justify-end">
-              <button
-                onClick={() => setIsTermsModalOpen(true)}
-                className="flex items-center gap-1 text-gray-500 font-bold text-xs hover:text-blue-600 transition-colors"
-              >
-                <FileText className="w-3 h-3" /> 이용약관
-              </button>
-              <button
-                onClick={() => setIsPrivacyModalOpen(true)}
-                className="flex items-center gap-1 text-gray-500 font-bold text-xs hover:text-blue-600 transition-colors"
-              >
-                <ShieldCheck className="w-3 h-3" /> 개인정보처리방침
-              </button>
-              <button
-                onClick={() => navigate("/pricing#refund")}
-                className="flex items-center gap-1 text-blue-600 font-black text-xs hover:underline transition-colors"
-              >
-                <RefreshCcw className="w-3 h-3" /> 환불 정책
-              </button>
-            </div>
-
-            <button
-              onClick={() => window.open(KAKAO_CHANNEL_URL, "_blank")}
-              className="group relative bg-gradient-to-br from-blue-50 to-indigo-50/50 p-4 rounded-2xl border border-blue-100/50 w-full max-w-xs text-left transition-all hover:shadow-lg hover:shadow-blue-500/10 active:scale-[0.98]"
-            >
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center shadow-sm shrink-0 group-hover:bg-blue-500 transition-all duration-300">
-                  <HelpCircle className="w-4 h-4 text-blue-500 group-hover:text-white transition-colors" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-blue-900 font-black text-[13px] leading-tight">
-                    도움이 필요하신가요?
-                  </p>
-                  <p className="text-blue-700/60 text-[11px] font-bold leading-tight mt-0.5">
-                    고객지원 센터로 문의해주세요
-                  </p>
-                </div>
-                <ExternalLink className="w-3.5 h-3.5 text-blue-200 group-hover:text-blue-400 transition-colors ml-auto shrink-0" />
-              </div>
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12px]">
+            <button onClick={() => setIsTermsModalOpen(true)} className="flex items-center gap-1 text-gray-600 font-semibold hover:text-blue-600">
+              <FileText className="w-3 h-3" /> 이용약관
+            </button>
+            <button onClick={() => setIsPrivacyModalOpen(true)} className="flex items-center gap-1 text-gray-600 font-semibold hover:text-blue-600">
+              <ShieldCheck className="w-3 h-3" /> 개인정보처리방침
+            </button>
+            <button onClick={() => navigate("/pricing#refund")} className="flex items-center gap-1 text-blue-600 font-bold hover:underline">
+              <RefreshCcw className="w-3 h-3" /> 환불 정책
+            </button>
+            <button onClick={() => window.open(KAKAO_CHANNEL_URL, "_blank")} className="flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-blue-700 font-bold hover:bg-blue-100">
+              <HelpCircle className="w-3 h-3" /> 고객지원 문의
             </button>
           </div>
+        </div>
+        <div className="mt-2.5 space-y-0.5 text-[12px] leading-relaxed text-gray-600">
+          <p>
+            <span className="text-gray-400">상호</span> 스테이온 (STAYON)<Sep />
+            <span className="text-gray-400">대표자</span> 고혁준<Sep />
+            <span className="text-gray-400">사업자등록번호</span> 861-05-03692<Sep />
+            <span className="text-gray-400">통신판매업신고</span> 제 2026-용인처인-00852 호
+          </p>
+          <p>
+            <span className="text-gray-400">주소</span> 경기도 용인시 처인구 경안천로 196-1<Sep />
+            <span className="text-gray-400">고객센터</span> 0502-1937-0615 (평일 10:00 - 18:00 | 주말 08:30 - 21:00)
+          </p>
+          <p className="pt-1 text-[11px] text-gray-400">© 2026 STAYON. All rights reserved.</p>
         </div>
       </div>
 
@@ -107,6 +66,11 @@ export function Footer() {
   );
 }
 
+
+// 사업자 정보 사이 구분점
+function Sep() {
+  return <span className="mx-1.5 text-gray-300">·</span>;
+}
 
 // 내부 컴포넌트: 이용약관 모달
 function TermsModal({ onClose }: { onClose: () => void }) {

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { actingUid } from "../../utils/actingAccount"; // 편집 공유: 공유받은 계정의 지난 소식
 import { useSmoothNavigate as useNavigate, preloadAdminPages } from "../../utils/smoothNavigate"; // 관리자 화면 사이 부드러운 이동(2026-11-25)
 import { auth, db } from "../../firebase";
 import { collection, query, where, orderBy, getDocs } from "firebase/firestore";
@@ -35,7 +36,7 @@ export function ChurchNewsHistory() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
-        fetchChurchNews(user.uid);
+        fetchChurchNews(actingUid());
       } else {
         navigate("/login");
       }

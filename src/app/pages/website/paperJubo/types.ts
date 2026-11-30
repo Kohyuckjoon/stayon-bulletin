@@ -2,7 +2,8 @@
 //  바깥면 = [4면(뒷면) | 1면(표지)], 안쪽면 = [2면 | 3면]. 한 면 크기는 A5(148.5 × 210mm)
 // 저장 위치: churchSites/{주소}.paperJubo (홈페이지 편집 화면 > "교회 주보" 탭)
 
-export type PjBlockType = "cover" | "list" | "order" | "kv" | "text";
+// table: 표(머리 줄 + 여러 줄), heading: 면 맨 위 큰 제목(2026-11-27, 21 표 정리형 디자인과 함께 추가)
+export type PjBlockType = "cover" | "list" | "order" | "kv" | "text" | "table" | "heading";
 export type PjMarker = "number" | "bullet" | "none";
 
 export interface PjRow { label: string; value: string }
@@ -29,13 +30,17 @@ export interface PjBlock {
   rows?: PjRow[];     // 순서(점선)·항목(왼쪽:오른쪽)
   text?: string;      // 글
   cover?: PjCover;
+  // 표: Firestore는 배열 안 배열을 못 담아서 줄마다 { c: [칸들] }
+  head?: string[];          // 머리 줄(비우면 머리 줄 없음)
+  trows?: { c: string[] }[];
+  titleInTable?: boolean;   // 제목을 표 맨 위 칸 안에 넣음(아니면 표 위에)
   col?: 1 | 2;        // 2단 면에서 왼쪽(1, 기본)/오른쪽(2) 단
 }
 
 export interface PjPage { columns: 1 | 2; blocks: PjBlock[] }
 
 // 디자인 테마(themes.ts). "modern"은 예전 저장값 — 화면에선 02 모던 네이비로 보임
-export type PjTemplate = "classic" | "modern" | "navy" | "minimal" | "arch" | "charcoal" | "stripe" | "photo";
+export type PjTemplate = "classic" | "modern" | "navy" | "minimal" | "arch" | "charcoal" | "stripe" | "photo" | "table";
 
 export interface PaperJubo {
   template: PjTemplate;
@@ -46,7 +51,7 @@ export interface PaperJubo {
 
 export const PAGE_NAMES = ["1면 (표지)", "2면 (안쪽 왼쪽)", "3면 (안쪽 오른쪽)", "4면 (뒷면)"];
 export const BLOCK_LABELS: Record<PjBlockType, string> = {
-  cover: "표지", list: "목록", order: "예배 순서(점선)", kv: "항목 : 내용", text: "글",
+  cover: "표지", list: "목록", order: "예배 순서(점선)", kv: "항목 : 내용", text: "글", table: "표", heading: "큰 제목",
 };
 
 let seq = 0;
@@ -60,6 +65,8 @@ export function emptyBlock(type: PjBlockType): PjBlock {
     case "order": return { id, type, title: "예배", subtitle: "", note: "", rows: [{ label: "", value: "" }] };
     case "kv": return { id, type, title: "제목", rows: [{ label: "", value: "" }] };
     case "text": return { id, type, title: "제목", text: "" };
+    case "table": return { id, type, title: "제목", head: ["", ""], trows: [{ c: ["", ""] }] };
+    case "heading": return { id, type, title: "큰 제목", subtitle: "" };
   }
 }
 
@@ -156,4 +163,73 @@ export function sampleJubo(): PaperJubo {
       ] },
     ],
   };
+}
+
+// 21 표 정리형 디자인 예시(2026-11-27): 표 위주로 정리한 실제 교회 주보 형식을 옮기고 이름은 스테이온교회·스테이온 목사로 바꿈
+export function sampleJuboTable(): PaperJubo {
+  const b = (x: Omit<PjBlock, "id">): PjBlock => ({ id: newId(), ...x });
+  const r = (...c: string[]) => ({ c });
+  return {
+    template: "table",
+    color: "#1A1A1A",
+    pages: [
+      // 1면 표지: 교단 · 교회 이름 · 표지 그림 · 이달 주제 · 예배 시간 · 헌금 계좌 · 주소
+      { columns: 1, blocks: [b({ type: "cover", title: "표지", cover: {
+        founded: "", issue: "", date: "2026. 6월 주일 오전 11시 예배",
+        motto: "베드로에게 임한 사랑", slogan: "", verse: "", verseRef: "",
+        lines: ["온라인 헌금 | 농협 000-0000-0000-00 (예금주 : 스테이온교회)"],
+        denomination: "대한예수교장로회", churchName: "스테이온교회", englishName: "STAYON CHURCH",
+        pastor: "담임 : 스테이온 목사", phone: "", address: "대구광역시 북구 매전로 73 스테이온교회", email: "", imageUrl: "",
+      } })] },
+      // 2면: 예배 순서 · 성경 통독 묵상 방법
+      { columns: 1, blocks: [
+        b({ type: "heading", title: "예배 순서", subtitle: "스테이온교회" }),
+        b({ type: "order", title: "예배순서", subtitle: "사회자 : 스테이온 목사", rows: [
+          { label: "묵도", value: "다같이" }, { label: "찬양", value: "다같이" }, { label: "사도신경", value: "다같이" },
+          { label: "대표기도", value: "기도자" }, { label: "광고", value: "사회자" }, { label: "헌금", value: "다같이" },
+          { label: "성경봉독", value: "사회자" }, { label: "설교", value: "스테이온 목사" }, { label: "축도", value: "스테이온 목사" },
+        ] }),
+        b({ type: "text", title: "성경 통독 묵상 방법", text: "먼저 하루 성경 통독 분량 중 은혜 받은 부분을 택합니다.\n그리고 다음 방법을 따라 묵상하십시오.\n\n1. 인간은 성경 속에서 어떻게 하고 있는가?\n2. 하나님은 어떤 분이신가?\n3. 나는 어떻게 할 것인가?" }),
+      ] },
+      // 3면: 이달 설교 표 · 말씀 암송표
+      { columns: 1, blocks: [
+        b({ type: "heading", title: "6월 주제 - 베드로에게 임한 사랑" }),
+        b({ type: "table", title: "설교", head: ["주차", "주제", "본문"], trows: [
+          r("1", "꿈꾸며 찾아오신 예수님", "누가복음 5:5-11"), r("2", "바로 지금 계시는 예수님", "마태복음 16:21-28"),
+          r("3", "버린 대접을 이긴 예수님", "마가복음 14:66-72"), r("4", "끝까지 부르신 예수님", "요한복음 21:15-19"),
+        ] }),
+        b({ type: "table", title: "말씀 암송표", head: ["신론", "우리는 말씀을 통해 하나님을 알게 되고 그분을 경외하게 됩니다."], trows: [
+          r("1주차", "<유일하신 여호와 하나님>\n이스라엘아 들으라 우리 하나님 여호와는 오직 유일한 여호와이시니\n(신명기 6:4-5)"),
+          r("2주차", "<영원하시며 본질적인 말씀이신 성자 하나님>\n태초에 말씀이 계시니라 이 말씀이 하나님과 함께 계셨으니\n(요한복음 1:1-3)"),
+          r("3주차", "<성령님께서 연합한 교회>\n주 예수 그리스도의 은혜와 하나님의 사랑과 성령의 교통하심이 너희 무리와 함께 있을지어다\n(고린도후서 13:13)"),
+          r("4주차", "<하나님의 지혜의 풍성함>\n깊도다 하나님의 지혜와 지식의 풍성함이여\n(로마서 11:33)"),
+        ] }),
+      ] },
+      // 4면 뒷면: 광고 · 성경통독표 · 예배 및 모임 안내 · 올해 표어
+      { columns: 1, blocks: [
+        b({ type: "table", title: "6월 광고", titleInTable: true, head: [], trows: [
+          r("1", "6월의 주제는 「베드로에게 임한 사랑」입니다."),
+          r("2", "조직 신학에 근거한 새로운 암송 구절을 시행합니다."),
+          r("3", "6월 첫 달간 '나'에게 오신 예수님을 발견합시다."),
+        ] }),
+        b({ type: "table", title: "성경통독", subtitle: "에스겔, 다니엘, 호세아, 요엘, 아모스, 오바댜, 요나, 미가, 나훔, 하박국, 스바냐, 학개, 스가랴", titleInTable: true,
+          head: ["6월", "주일", "월", "화", "수", "목", "금", "토"], trows: [
+          r("7-13", "겔37-39", "40-42", "43-45", "46-48", "단1-3", "4-6", "7-9"),
+          r("14-20", "10-12", "호1-3", "4-6", "7-9", "10-12", "13-14", "욜1-3"),
+          r("21-27", "암1-3", "4-6", "7-9", "옵1", "욘1-4", "미1-3", "4-7"),
+          r("28-4", "나1-3", "합1-3", "습1-3", "학1-2", "슥1-3", "4-6", "7-9"),
+        ] }),
+        b({ type: "kv", title: "예배 및 모임 안내", rows: [
+          { label: "주일 예배", value: "오전 11:30" }, { label: "어린이 예배", value: "오전 10:20" },
+          { label: "새벽 기도회", value: "오전 5:30" }, { label: "금요 기도회", value: "오후 8:00" },
+        ] }),
+        b({ type: "text", title: "2026년 표어", text: "예배를 통해 하나님을 만나\n삶의 방향이 새로워지는 성도" }),
+      ] },
+    ],
+  };
+}
+
+// 디자인마다 따로 있는 예시 내용(없으면 기본 예시)
+export function sampleFor(template: string): PaperJubo {
+  return template === "table" ? sampleJuboTable() : sampleJubo();
 }

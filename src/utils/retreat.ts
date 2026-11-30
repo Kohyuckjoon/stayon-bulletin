@@ -44,8 +44,13 @@ export interface Retreat {
     questions: RetreatQuestion[];
     capacity: number;        // 0 = 제한 없음
     deadline: string;        // YYYY-MM-DD, 비우면 없음(그날 끝까지 받음)
+    googleFormUrl?: string;  // 구글 설문지 링크(2026-11-30). 있으면 [신청하기]가 설문지를 열고, 스테이온 신청서·정원은 안 씀
   };
   appCount?: number;         // 신청 인원(신청할 때 함께 +1)
+  notifyEmails?: string[];   // 새 신청 알림 메일 받을 주소(최대 5개, 2026-11-30)
+  // 구글 시트 자동 추가(2026-11-30): 시트 주소는 [연결 확인] 때 서버가 저장, 상태는 서버만 씀
+  sheetUrl?: string;
+  sheetStatus?: { ok: boolean; message: string; at?: Timestamp };
   createdAt?: Timestamp; updatedAt?: Timestamp;
 }
 
@@ -74,8 +79,8 @@ export function emptyRetreat(ownerId: string, churchName: string): Omit<Retreat,
     coverUrl: "", posterUrl: "", groupImageUrl: "", groupRevealAt: "",
     form: {
       open: true,
-      fields: { gender: true, group: true, attendance: true, depositor: true, memo: true },
-      questions: [], capacity: 0, deadline: "",
+      fields: { gender: true, group: true, attendance: true, depositor: false, memo: true }, // 회비 입금자명은 안 받음(2026-11-30)
+      questions: [], capacity: 0, deadline: "", googleFormUrl: "",
     },
     appCount: 0,
   };
@@ -114,7 +119,8 @@ export function retreatApplyState(r: Retreat): { ok: boolean; reason: string } {
     const end = new Date(`${r.form.deadline}T23:59:59+09:00`).getTime();
     if (Date.now() > end) return { ok: false, reason: "신청 기간이 끝났어요" };
   }
-  if (r.form.capacity > 0 && (r.appCount || 0) >= r.form.capacity) return { ok: false, reason: "정원이 다 찼어요" };
+  // 구글 설문지로 받으면 신청 인원을 우리가 세지 않으므로 정원 확인 안 함(설문지에서 "응답 받기"를 꺼서 마감)
+  if (!r.form.googleFormUrl && r.form.capacity > 0 && (r.appCount || 0) >= r.form.capacity) return { ok: false, reason: "정원이 다 찼어요" };
   return { ok: true, reason: "" };
 }
 
@@ -132,6 +138,31 @@ export async function getRetreatByOwner(ownerId: string): Promise<Retreat | null
   return list[0];
 }
 
+// 교회(계정)의 수련회 전부(최근 것부터) — 맨 앞이 지금 수련회, 나머지는 지난 수련회(2026-11-30)
+export async function listRetreatsByOwner(ownerId: string): Promise<Retreat[]> {
+  const snap = await getDocs(query(collection(db, "retreats"), where("ownerId", "==", ownerId)));
+  const list = snap.docs.map((d) => normalizeRetreat(d.id, d.data() as Partial<Retreat>));
+  list.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  return list;
+}
+
+// 이번 수련회를 마치고 새 수련회 시작(2026-11-30): 지금 수련회는 신청을 닫아 "지난 수련회"로 남기고,
+// 신청서 양식(받을 항목·질문)·계좌·연락처·알림 메일은 그대로 이어받은 새 수련회를 만듦. 날짜·일정·사진·신청자는 새로
+export async function startNextRetreat(prev: Retreat): Promise<Retreat> {
+  await setDoc(doc(db, "retreats", prev.id), { form: { ...prev.form, open: false }, updatedAt: serverTimestamp() }, { merge: true });
+  const base = emptyRetreat(prev.ownerId, prev.churchName);
+  const data = {
+    ...base,
+    fee: prev.fee, bankName: prev.bankName, accountNumber: prev.accountNumber, accountHolder: prev.accountHolder,
+    contact: prev.contact, items: prev.items, caution: prev.caution,
+    form: { ...base.form, fields: prev.form.fields, questions: prev.form.questions, capacity: prev.form.capacity, googleFormUrl: prev.form.googleFormUrl || "" },
+    notifyEmails: prev.notifyEmails || [],
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  };
+  const r = await addDoc(collection(db, "retreats"), data);
+  return normalizeRetreat(r.id, { ...data, createdAt: undefined, updatedAt: undefined } as Partial<Retreat>);
+}
+
 export async function createRetreat(ownerId: string, churchName: string): Promise<Retreat> {
   const data = { ...emptyRetreat(ownerId, churchName), createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
   const r = await addDoc(collection(db, "retreats"), data);
@@ -140,8 +171,9 @@ export async function createRetreat(ownerId: string, churchName: string): Promis
 
 // 저장: 신청 인원(appCount)·만든 시각은 건드리지 않음
 export async function saveRetreat(r: Retreat): Promise<void> {
-  const { id, appCount: _c, createdAt: _t, ...rest } = r;
-  void _c; void _t;
+  // 시트 주소·상태는 서버([연결 확인]·자동 추가)가 쓰므로 여기서 덮어쓰지 않음
+  const { id, appCount: _c, createdAt: _t, sheetUrl: _u, sheetStatus: _s, ...rest } = r;
+  void _c; void _t; void _u; void _s;
   await setDoc(doc(db, "retreats", id), { ...rest, updatedAt: serverTimestamp() }, { merge: true });
 }
 

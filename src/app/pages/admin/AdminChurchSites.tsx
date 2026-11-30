@@ -275,7 +275,7 @@ const CreateForChurch = ({ users, onCreated, onClose }: { users: UserOption[]; o
   };
 
   return (
-    <div className="rounded-2xl p-5 mb-6" style={{ background: C.card }}>
+    <div className="rounded-xl p-4 mb-3" style={{ background: C.card }}>
       <p className="text-[15px] font-bold" style={{ color: C.ink }}>교회 대신 만들기</p>
       <p className="mt-1 text-xs" style={{ color: C.muted }}>고른 교회 계정 소유로 만들어져요. 그 교회 주보가 자동으로 들어가고, 교회 계정으로 로그인하면 편집 화면에서 바로 보여요.</p>
 
@@ -451,18 +451,18 @@ export const AdminChurchSites = () => {
   );
 
   return (
-    <div className="min-h-screen p-4 sm:p-6 lg:p-8" style={{ background: C.bg }}>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div>
-        <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight" style={{ color: C.ink }}>교회 홈페이지 발행 관리</h1>
-        <p className="mt-2 text-sm sm:text-base" style={{ color: C.sub }}>
+    <div className="min-h-screen p-3 md:px-5 md:py-4" style={{ background: C.bg }}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+        <h1 className="text-lg font-bold tracking-tight" style={{ color: C.ink }}>교회 홈페이지 발행 관리</h1>
+        <p className="text-xs" style={{ color: C.sub }}>
           발행된 교회 홈페이지 <b style={{ color: C.blue }}>{rows.filter((r) => r.published).length}</b>곳
           {rows.some((r) => !r.published) && <> · 대신 만든 초안 <b style={{ color: C.ink }}>{rows.filter((r) => !r.published).length}</b>곳</>}
           {expiringSoon > 0 && <> · 만료 임박·만료 <b style={{ color: C.red }}>{expiringSoon}</b>곳</>}
         </p>
         </div>
         {!showCreate && (
-          <button onClick={() => setShowCreate(true)} className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold text-white" style={{ background: C.blue }}><Plus className="w-4 h-4" /> 교회 대신 만들기</button>
+          <button onClick={() => setShowCreate(true)} className="inline-flex items-center gap-1.5 rounded-lg px-3 h-9 text-sm font-bold text-white" style={{ background: C.blue }}><Plus className="w-4 h-4" /> 교회 대신 만들기</button>
         )}
       </div>
 
@@ -474,7 +474,7 @@ export const AdminChurchSites = () => {
         />
       )}
 
-      <div className="rounded-3xl overflow-hidden" style={{ background: C.card }}>
+      <div className="rounded-xl overflow-hidden" style={{ background: C.card }}>
         {loading ? (
           <div className="p-12 text-center text-sm font-bold" style={{ color: C.muted }}>목록을 불러오는 중이에요</div>
         ) : rows.length === 0 ? (
@@ -486,7 +486,7 @@ export const AdminChurchSites = () => {
               {rows.map((site) => {
                 const exp = toDate(site.accessExpiresAt);
                 return (
-                  <div key={site.slug} className="p-5 space-y-3" style={{ borderBottom: `1px solid ${C.line}` }}>
+                  <div key={site.slug} className="p-3 space-y-2" style={{ borderBottom: `1px solid ${C.line}` }}>
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="font-bold truncate" style={{ color: C.ink }}>{site.churchName}{!site.published && <span className="ml-2 rounded-md px-1.5 py-0.5 text-[11px]" style={{ background: C.bg, color: C.muted }}>초안</span>}</p>
@@ -507,12 +507,12 @@ export const AdminChurchSites = () => {
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="text-[13px] font-bold whitespace-nowrap" style={{ color: C.muted, borderBottom: `1px solid ${C.line}` }}>
-                    <th className="px-5 py-4">교회</th>
-                    <th className="px-5 py-4">계정</th>
-                    <th className="px-5 py-4">최초 발행일</th>
-                    <th className="px-5 py-4">이용 기간</th>
-                    <th className="px-5 py-4">네이버 소유확인</th>
-                    <th className="px-5 py-4 text-right">관리</th>
+                    <th className="px-3 py-2">교회</th>
+                    <th className="px-3 py-2">계정</th>
+                    <th className="px-3 py-2">최초 발행일</th>
+                    <th className="px-3 py-2">이용 기간</th>
+                    <th className="px-3 py-2">네이버 소유확인</th>
+                    <th className="px-3 py-2 text-right">관리</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -521,7 +521,7 @@ export const AdminChurchSites = () => {
                     return (
                       <Fragment key={site.slug}>
                         <tr className="whitespace-nowrap transition-colors hover:bg-[#F9FAFB]" style={{ borderBottom: `1px solid ${C.line}` }}>
-                          <td className="px-5 py-4">
+                          <td className="px-3 py-2">
                             <span className="flex items-center gap-3">
                               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style={{ background: C.blueBg }}><Globe className="w-4 h-4" style={{ color: C.blue }} /></span>
                               <span>
@@ -530,21 +530,21 @@ export const AdminChurchSites = () => {
                               </span>
                             </span>
                           </td>
-                          <td className="px-5 py-4" style={{ color: C.sub }}>{site.pendingOwner ? <span className="rounded-md px-1.5 py-0.5 text-[11px] font-bold" style={{ background: C.redBg, color: C.red }}>계정 연결 필요</span> : site.ownerEmail}</td>
-                          <td className="px-5 py-4 tabular-nums" style={{ color: C.sub }}>{fmt(toDate(site.firstDeployedAt))}</td>
-                          <td className="px-5 py-4">
+                          <td className="px-3 py-2" style={{ color: C.sub }}>{site.pendingOwner ? <span className="rounded-md px-1.5 py-0.5 text-[11px] font-bold" style={{ background: C.redBg, color: C.red }}>계정 연결 필요</span> : site.ownerEmail}</td>
+                          <td className="px-3 py-2 tabular-nums" style={{ color: C.sub }}>{fmt(toDate(site.firstDeployedAt))}</td>
+                          <td className="px-3 py-2">
                             <span className="flex items-center gap-2">
                               <span className="tabular-nums font-semibold" style={{ color: C.ink }}>{fmt(exp)}</span>
                               <Badge d={exp} />
                             </span>
                           </td>
-                          <td className="px-5 py-4">
+                          <td className="px-3 py-2">
                             <span className="text-xs font-bold" style={{ color: site.naverSiteVerification ? C.green : C.muted }}>{site.naverSiteVerification ? "등록됨" : "미설정"}</span>                          </td>
-                          <td className="px-5 py-4"><span className="flex justify-end gap-2"><Actions site={site} /></span></td>
+                          <td className="px-3 py-2"><span className="flex justify-end gap-2"><Actions site={site} /></span></td>
                         </tr>
                         {editing?.slug === site.slug && (
                           <tr style={{ borderBottom: `1px solid ${C.line}` }}>
-                            <td colSpan={6} className="px-5 py-4">{editorFor(site)}</td>
+                            <td colSpan={6} className="px-3 py-2">{editorFor(site)}</td>
                           </tr>
                         )}
                       </Fragment>

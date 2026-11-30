@@ -16,6 +16,9 @@ interface Props {
     section?: "home" | "worship" | "community" | "news" | "location" | "online-worship";
     // 페이지 전환형에서 지금 보여줄 주소(/about 등). 실제 배포 사이트에서만 넘어옴
     pathname?: string;
+    // 빌더 미리보기: 지금 편집 중인 칸에 맞는 페이지(/worship 등)로 이동
+    previewTo?: string;
+    previewNonce?: number;
 }
 
 // 이 파일은 상단 네비게이션 + 푸터만 담당하는 얇은 껍데기(shell)임. 화면별 실제 내용은
@@ -54,7 +57,7 @@ function SiteNotFound() {
     );
 }
 
-export function WebsiteRenderer({ slug, site: liveSite, section, pathname }: Props) {
+export function WebsiteRenderer({ slug, site: liveSite, section, pathname, previewTo, previewNonce }: Props) {
     // 지난 방문 때 이 브라우저에 저장해 둔 교회 사이트 정보가 있으면 바로 그림(최신 내용은 아래에서 다시 받아 바꿈)
     const [fetchedSite, setFetchedSite] = useState<ChurchSite | null>(() =>
         slug && !liveSite ? siteCache.get(slug) ?? readSiteCache<ChurchSite>(`site:${slug}`) : null);
@@ -110,7 +113,7 @@ export function WebsiteRenderer({ slug, site: liveSite, section, pathname }: Pro
 
     // 페이지 전환형(기본). 원페이지를 고른 교회만 아래 기존 한 페이지 화면을 그대로 씀
     if (site.layoutMode !== "onepage") {
-        return <MultiPageSite site={site} pathname={pathname || "/"} preview={!!liveSite} />;
+        return <MultiPageSite site={site} pathname={pathname || "/"} preview={!!liveSite} previewTo={previewTo} previewNonce={previewNonce} />;
     }
 
     const primaryColor = site.primaryColor || "#1B3A6B";
