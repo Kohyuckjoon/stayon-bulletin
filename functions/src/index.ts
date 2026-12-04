@@ -1240,6 +1240,10 @@ const SHELL_HTML_PATH = fs.existsSync(distFile("app.html")) ?
 const WEBSITE_HTML_PATH = fs.existsSync(distFile("website.html")) ?
   distFile("website.html") :
   SHELL_HTML_PATH;
+// 찬양팀 앱 워십레디 소개(worship.stayon-platform.com 첫 화면, 2026-12-04)
+const WORSHIP_HTML_PATH = fs.existsSync(distFile("worship.html")) ?
+  distFile("worship.html") :
+  SHELL_HTML_PATH;
 
 export const bulletinOG = functions.https.onRequest(async (req, res) => {
   const userAgent = req.headers["user-agent"] || "";
@@ -1489,8 +1493,9 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
 });
 
 // website: 교회 홈페이지 제작 소개 페이지 전용 주소(2026-11-12) — 교회 주소로 보지 않음
+// worship: 찬양팀 앱 "워십레디" 소개 페이지 전용 주소(2026-12-04)
 const KNOWN_SUBDOMAINS = [
-  "www", "bulletin", "place", "stayonsbplatform", "website",
+  "www", "bulletin", "place", "stayonsbplatform", "website", "worship",
 ];
 
 /**
@@ -1905,6 +1910,43 @@ export const siteOG = functions.https.onRequest(async (req, res) => {
     // 첫 화면(/) 말고 website 주소에서 보이는 화면(/login·/signup 등)은 주보 플랫폼과
     // 같은 화면이라 검색 결과에 따로 뜨지 않게 noindex
     if (websitePath !== "/" && fs.existsSync(SHELL_HTML_PATH)) {
+      const shellHtml = fs.readFileSync(SHELL_HTML_PATH, "utf8");
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.status(200).send(shellHtml.replace("</head>",
+        "  <meta name=\"robots\" content=\"noindex\" />\n  </head>"));
+      return;
+    }
+  }
+
+  // (2026-12-04) worship.stayon-platform.com — 찬양팀 앱 워십레디 소개 페이지.
+  // website 주소와 같은 방식: 첫 화면은 미리 그린 worship.html(누구에게나),
+  // 전용 robots.txt·sitemap.xml, 그 밖의 경로는 주보 플랫폼 화면이라 noindex
+  const isWorshipHost =
+    (originalHost || "").split(":")[0] === "worship.stayon-platform.com";
+  if (isWorshipHost) {
+    const worshipPath = rawPath.split("?")[0];
+    if (worshipPath === "/robots.txt") {
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.status(200).send("User-agent: *\nAllow: /\n\n" +
+        "Sitemap: https://worship.stayon-platform.com/sitemap.xml\n");
+      return;
+    }
+    if (worshipPath === "/sitemap.xml") {
+      res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.status(200).send("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" +
+        "  <url><loc>https://worship.stayon-platform.com/</loc></url>\n" +
+        "</urlset>\n");
+      return;
+    }
+    if (worshipPath === "/" && fs.existsSync(WORSHIP_HTML_PATH)) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.status(200).send(fs.readFileSync(WORSHIP_HTML_PATH, "utf8"));
+      return;
+    }
+    if (fs.existsSync(SHELL_HTML_PATH)) {
       const shellHtml = fs.readFileSync(SHELL_HTML_PATH, "utf8");
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.status(200).send(shellHtml.replace("</head>",

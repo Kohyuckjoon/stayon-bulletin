@@ -7,6 +7,7 @@
 //   index.html    메인(/) 완성본
 //   pricing.html  /pricing 완성본
 //   website.html  /website 완성본 (siteOG 함수가 내려줌)
+//   worship.html  /worship 완성본 (찬양팀 앱 소개, siteOG 함수가 worship 주소에 내려줌)
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -18,6 +19,7 @@ const PAGES = [
   { route: "/", file: "index.html" },
   { route: "/pricing", file: "pricing.html" },
   { route: "/website", file: "website.html" },
+  { route: "/worship", file: "worship.html" }, // 찬양팀 앱 워십레디 소개(2026-12-04, siteOG가 worship 주소에 내려줌)
 ];
 // 메인 페이지 교회 링크 목록 — 로컬 서버에는 없으니 실제 서버에서 받아온다
 const CHURCH_LIST_SOURCES = [
@@ -30,12 +32,12 @@ const CHURCH_LIST_SOURCES = [
 // (판별 기준은 routes.tsx의 getChurchSubdomain과 동일). 정리는 src/main.tsx가 함
 const CHURCH_HOST_HIDE =
   `<script data-prerender>(function(){var h=location.hostname,s=h.replace(".stayon-platform.com","").split(".")[0];` +
-  `if(/stayon-platform\\.com$/.test(h)&&s&&s!=="stayon-platform"&&["www","bulletin","place","stayonsbplatform","website"].indexOf(s)<0)` +
+  `if(/stayon-platform\\.com$/.test(h)&&s&&s!=="stayon-platform"&&["www","bulletin","place","stayonsbplatform","website","worship"].indexOf(s)<0)` +
   `document.write('<style id="prerender-hide" data-prerender>#root{display:none}</style>')})()</script>`;
 
 const shell = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
 // 실패해도 사이트가 깨지지 않도록 먼저 껍데기로 전부 채워둔다
-for (const name of ["app.html", "pricing.html", "website.html"]) {
+for (const name of ["app.html", "pricing.html", "website.html", "worship.html"]) {
   fs.writeFileSync(path.join(DIST, name), shell);
 }
 

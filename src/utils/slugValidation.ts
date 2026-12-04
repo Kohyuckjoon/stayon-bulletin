@@ -4,7 +4,7 @@ import { db } from "../firebase";
 const RESERVED_SLUGS = [
   "bulletin", "place", "www", "api", "admin", "super",
   "login", "signup", "pricing", "success", "jobs", "notify",
-  "history", "view", "mail", "app", "assets", "static", "website", "story", "give",
+  "history", "view", "mail", "app", "assets", "static", "website", "story", "give", "worship", // worship: 찬양팀 앱 소개 주소(2026-12-04)
 ];
 
 const SLUG_PATTERN = /^[a-z0-9-]{3,30}$/;

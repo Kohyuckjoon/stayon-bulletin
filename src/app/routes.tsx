@@ -32,6 +32,8 @@ import { WebsiteRenderer } from "./pages/website/WebsiteRenderer";
 import { JobsGate } from "./pages/JobsGate"; // /jobs 전체를 관리자 화면 관리 설정에 따라 잠그는 공통 게이트 임포트
 import { lazyPage } from "./lazyPage";
 import { isWebsiteHost, BULLETIN_ORIGIN, WEBSITE_ORIGIN, prefetchWebsiteUrl, websiteUrlWithLogin, bulletinUrlWithLogin, WEBSITE_PATHS } from "../utils/websiteHost";
+import { isWorshipHost, WORSHIP_ORIGIN } from "../utils/worshipHost"; // 찬양팀 앱 워십레디 소개 주소(2026-12-04)
+import { WorshipMain } from "./pages/worship/WorshipMain";
 
 // ── 따로 떼어 내 필요할 때만 불러오는 화면(관리자·편집·청빙 등). lazyPage.tsx 참고
 // 성도 주보 화면(BulletinView 등)·결제(Pricing/Billing/Success)·메인·교회 홈페이지는 위에서 바로 불러옴
@@ -90,7 +92,11 @@ const SEOManager = () => {
   useEffect(() => {
     // website.stayon-platform.com 첫 화면은 /website(소개 페이지)와 같은 제목·설명
     const onWebsiteHost = isWebsiteHost();
-    const path = onWebsiteHost && location.pathname === "/" ? "/website" : location.pathname;
+    const onWorshipHost = isWorshipHost();
+    const path = onWebsiteHost && location.pathname === "/" ? "/website"
+      : onWorshipHost && location.pathname === "/" ? "/worship" : location.pathname;
+    // 찬양팀 앱 소개(worship 주소 첫 화면 · bulletin.../worship). 교회 홈페이지의 /worship(예배 안내)과 구분
+    const isWorshipIntro = path === "/worship" && !getChurchSubdomain();
     let title = "온라인 주보 제작 스테이온 | 모바일 주보 월 990원 스마트 교회 주보";
     // 기존 index.html 정적 태그와 동일한 기본값 — /website 외 다른 라우트는
     // 이 값 그대로라 실제로 바뀌는 페이지는 하나도 없음
@@ -100,7 +106,12 @@ const SEOManager = () => {
     // /website 외에는 이 값을 안 건드려서 다른 라우트의 카카오톡 공유 미리보기 등은 전혀 안 바뀜
     let ogTitle = "온라인 주보 제작 스테이온(STAYON) | 월 990원 우리 교회 모바일 주보";
 
-    if (path === "/") {
+    if (isWorshipIntro) {
+      title = "찬양팀 악보 공유 · 코드 변환 앱 | STAYON 워십레디";
+      description =
+        "악보만 올리면 원하는 키로 자동 코드 변환, 팀원과 함께 넘기는 찬양팀 악보 앱. 콘티·연습 일정·알림까지 한 곳에서. 오픈 기념 팀 플랜 모든 기능 무료.";
+      ogTitle = title;
+    } else if (path === "/") {
       title = "온라인 주보 제작 스테이온 | 모바일 주보 월 990원 스마트 교회 주보";
     } else if (path.includes("website")) {
       title = "교회 홈페이지 제작 | 월 9,900원 스테이온 교회 사이트 제작 플랫폼"; // SEO 타이틀 분기
@@ -148,9 +159,9 @@ const SEOManager = () => {
     // (2026-11-13) 교회 홈페이지 제작 소개 페이지의 검색엔진 대표 주소는 website.stayon-platform.com/
     // (bulletin.../website도 같은 내용이라 대표 주소를 website 쪽으로 모음). website 주소의 그 밖의
     // 경로(/signup 등)는 주보 플랫폼과 같은 화면이라 bulletin 쪽 주소를 대표로 둠
-    const canonicalUrl = path === "/website" ?
+    const canonicalUrl = isWorshipIntro ? WORSHIP_ORIGIN + "/" : path === "/website" ?
       WEBSITE_ORIGIN + "/" :
-      onWebsiteHost ? `${BULLETIN_ORIGIN}${path}` : `${window.location.origin}${path}`;
+      onWebsiteHost || onWorshipHost ? `${BULLETIN_ORIGIN}${path}` : `${window.location.origin}${path}`;
     let canonicalLink = document.querySelector('link[rel="canonical"]');
     if (!canonicalLink) {
       canonicalLink = document.createElement("link");
@@ -247,7 +258,7 @@ const calcFreshTop = () => {
   const nav = performance.getEntriesByType?.("navigation")?.[0] as PerformanceNavigationTiming | undefined;
   if (nav?.type !== "reload") return false;
   const p = window.location.pathname;
-  return !!getChurchSubdomain() || (isWebsiteHost() && p === "/") || p.startsWith("/view/") || p === "/bulletin" || p === "/website";
+  return !!getChurchSubdomain() || (isWebsiteHost() && p === "/") || (isWorshipHost() && p === "/") || p.startsWith("/view/") || p === "/bulletin" || p === "/website";
 };
 const LOAD_ID = Math.random().toString(36).slice(2, 8);
 let firstKey: string | null = null;
@@ -285,7 +296,7 @@ const getChurchSubdomain = (): string | null => {
     if (devChurch) return devChurch;
   }
   const hostname = window.location.hostname;
-  const knownSubdomains = ["www", "bulletin", "place", "stayonsbplatform", "website"];
+  const knownSubdomains = ["www", "bulletin", "place", "stayonsbplatform", "website", "worship"];
   const parts = hostname.replace(".stayon-platform.com", "").split(".");
   const subdomain = parts[0];
 
@@ -304,12 +315,13 @@ const getChurchSubdomain = (): string | null => {
 const churchSectionRoute = (section: "home" | "worship" | "community" | "news" | "location" | "online-worship") => () => {
   const subdomain = getChurchSubdomain();
   const location = useLocation(); // 페이지 전환형 교회 사이트가 지금 주소(/about 등)를 알아야 함
-  return subdomain ? <WebsiteRenderer slug={subdomain} section={section} pathname={location.pathname} /> : <Landing />;
+  // 교회 주소가 아닐 때 /worship = 찬양팀 앱 워십레디 소개(2026-12-04, 예전엔 주보 메인)
+  return subdomain ? <WebsiteRenderer slug={subdomain} section={section} pathname={location.pathname} /> : section === "worship" ? <WorshipMain /> : <Landing />;
 };
 
 const ChurchHomeRoute = churchSectionRoute("home");
 // website.stayon-platform.com 첫 화면 = 교회 홈페이지 제작 소개(/website와 같은 화면). 그 외 주소는 기존 그대로
-const HostRouter = () => (isWebsiteHost() ? <WebsiteMain /> : <ChurchHomeRoute />);
+const HostRouter = () => (isWebsiteHost() ? <WebsiteMain /> : isWorshipHost() ? <WorshipMain /> : <ChurchHomeRoute />);
 const ChurchWorshipRoute = churchSectionRoute("worship");
 const ChurchCommunityRoute = churchSectionRoute("community");
 const ChurchNewsRoute = churchSectionRoute("news");
@@ -503,6 +515,16 @@ export const router = createBrowserRouter([
 // website.stayon-platform.com 에서 소개 페이지 안의 버튼(로그인·무료로 시작하기·만들기 등)을 누르면
 // 그 주소는 bulletin 쪽으로 넘김 — 로그인 상태가 주소마다 따로라 실제 제작은 bulletin에서 하게.
 // (처음 들어올 때의 주소는 src/main.tsx에서 같은 규칙으로 처리). bulletin 등 다른 주소에선 아무 일 없음
+// worship.stayon-platform.com: 첫 화면(소개)만 이 주소에서, 그 밖의 화면은 bulletin 주소로(2026-12-04)
+if (isWorshipHost()) {
+  router.subscribe((state) => {
+    const { pathname, search } = state.location;
+    if (pathname === "/") return;
+    if (pathname === "/worship") { void router.navigate("/", { replace: true }); return; }
+    window.location.replace(`${BULLETIN_ORIGIN}${pathname}${search}`);
+  });
+}
+
 if (isWebsiteHost()) {
   router.subscribe((state) => {
     const { pathname, search, hash } = state.location;

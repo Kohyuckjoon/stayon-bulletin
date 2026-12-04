@@ -22,7 +22,7 @@
   const host = location.hostname;
   const sub = host.endsWith(".stayon-platform.com") ? host.split(".")[0] : "";
   const isChurchSite = !!sub && !sub.endsWith("-jubo") &&
-    !["www", "bulletin", "place", "stayonsbplatform", "website"].includes(sub);
+    !["www", "bulletin", "place", "stayonsbplatform", "website", "worship"].includes(sub);
   const isSearchBot = /googlebot|google-inspectiontool|bingbot|yeti|daum/i.test(navigator.userAgent);
 
   // 교회 홈페이지 제작 소개 페이지 전용 주소(website.stayon-platform.com, 2026-11-12)
@@ -42,6 +42,15 @@
     location.replace(location.pathname === "/website"
       ? `/${location.search}${location.hash}`
       : `https://bulletin.stayon-platform.com${location.pathname}${location.search}${location.hash}`);
+  } else if (sub === "worship" && location.pathname !== "/") {
+    // 찬양팀 앱 소개 주소(2026-12-04): 첫 화면만 이 주소, 그 밖은 bulletin 주소로
+    movingAway = true;
+    location.replace(location.pathname === "/worship"
+      ? `/${location.search}${location.hash}`
+      : `https://bulletin.stayon-platform.com${location.pathname}${location.search}${location.hash}`);
+  } else if (sub === "bulletin" && location.pathname === "/worship" && !isSearchBot) {
+    movingAway = true;
+    location.replace(`https://worship.stayon-platform.com/${location.search}${location.hash}`);
   } else if (sub === "bulletin" && location.pathname === "/website" && !isSearchBot) {
     movingAway = true;
     location.replace(`https://website.stayon-platform.com/${location.search}${location.hash}`);
