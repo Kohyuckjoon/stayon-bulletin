@@ -28,6 +28,7 @@ interface Project {
   status: Status;
   totals?: { reported?: number; confirmed?: number; count?: number };
   managerEmails: string[];
+  setupDone: boolean; // 러브링 허용(2026-12-02)으로 만든 빈 프로젝트는 교회가 셋팅을 마치기 전까지 false
 }
 type UserOption = { uid: string; email: string; churchName: string };
 
@@ -174,12 +175,39 @@ const ProjectForm = ({ users, initial, onSubmit, onClose, submitLabel }: {
   );
 };
 
+// 러브링 허용(2026-12-02): 교회만 고르면 빈 프로젝트(준비 중)를 만들어 연결 → 교회 /admin 에 [러브링 프로젝트] 버튼이 생기고,
+// 교회가 셋팅 화면에서 제목·기간·계좌를 직접 넣음
+const AllowForm = ({ users, rows, onAllow, onClose }: { users: UserOption[]; rows: Project[]; onAllow: (u: UserOption) => Promise<void>; onClose: () => void }) => {
+  const [owner, setOwner] = useState<UserOption | null>(null);
+  const [saving, setSaving] = useState(false);
+  const already = owner ? rows.filter((r) => r.ownerUid === owner.uid) : [];
+  const submit = async () => {
+    if (!owner) { alert("허용할 교회 계정을 골라 주세요."); return; }
+    if (already.length && !confirm(`${owner.churchName || "이 교회"}에는 이미 모금 프로젝트가 ${already.length}개 있어요.\n하나 더 허용할까요?`)) return;
+    setSaving(true);
+    try { await onAllow(owner); } finally { setSaving(false); }
+  };
+  return (
+    <div className="rounded-xl p-4 mb-3" style={{ background: C.card }}>
+      <p className="text-[15px] font-bold" style={{ color: C.ink }}>러브링 허용할 교회</p>
+      <p className="mt-1 text-xs" style={{ color: C.muted }}>허용하면 그 교회 /admin 바로가기에 [러브링 프로젝트] 버튼이 생겨요. 제목·기간·소원·계좌는 교회가 셋팅 화면에서 직접 넣고, 성도 화면 "열기"는 여기서 해요.</p>
+      <div className="mt-3"><ChurchPicker users={users} picked={owner} onPick={setOwner} /></div>
+      {already.length > 0 && <p className="mt-2 text-xs font-bold" style={{ color: C.orange }}>이미 연결된 프로젝트: {already.map((r) => r.title || "셋팅 전").join(", ")}</p>}
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" onClick={onClose} className="rounded-xl px-4 py-2.5 text-sm font-bold" style={{ color: C.sub }}>닫기</button>
+        <button type="button" onClick={submit} disabled={saving} className="rounded-xl px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50" style={{ background: C.blue }}>{saving ? "허용 중..." : "허용하기"}</button>
+      </div>
+    </div>
+  );
+};
+
 export const AdminFundraisers = () => {
   const [authState, setAuthState] = useState<"loading" | "ok" | "denied">("loading");
   const [rows, setRows] = useState<Project[]>([]);
   const [users, setUsers] = useState<UserOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
+  const [showAllow, setShowAllow] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -198,7 +226,7 @@ export const AdminFundraisers = () => {
         return { uid: d.id, email: data.email || "", churchName: data.churchName || "" };
       }));
       const list = await Promise.all(fundSnap.docs.map(async (d) => {
-        const data = d.data() as Partial<Project> & { createdAt?: { toMillis?: () => number } };
+        const data = d.data() as Partial<Project> & { createdAt?: { toMillis?: () => number }; setupDone?: boolean };
         let managerEmails: string[] = [];
         try {
           const acl = await getDoc(doc(db, "fundraisers", d.id, "meta", "acl"));
@@ -207,7 +235,7 @@ export const AdminFundraisers = () => {
         return {
           id: d.id, ownerUid: data.ownerUid || "", churchName: data.churchName || "", title: data.title || "",
           startDate: data.startDate || "", endDate: data.endDate || "", status: (data.status as Status) || "draft",
-          totals: data.totals, managerEmails, _t: data.createdAt?.toMillis?.() || 0,
+          totals: data.totals, managerEmails, setupDone: data.setupDone !== false, _t: data.createdAt?.toMillis?.() || 0,
         };
       }));
       list.sort((a, z) => z._t - a._t);
@@ -234,6 +262,7 @@ export const AdminFundraisers = () => {
       startDate: v.startDate,
       endDate: v.endDate,
       status: "draft",
+      setupDone: true,
       bank: { name: "", account: "", holder: "", memoGuide: `${v.title} + 이름` },
       displayMode: "instant",
       randomGift: { enabled: false, label: "", desc: "", goal: null },
@@ -250,6 +279,38 @@ export const AdminFundraisers = () => {
     } catch (e) {
       console.error("모금 프로젝트 만들기 오류:", e);
       alert("만들지 못했어요. 운영자 계정으로 로그인했는지, firestore.rules가 배포됐는지 확인해 주세요.");
+    }
+  };
+
+  // 러브링 허용: 빈 프로젝트(준비 중, 셋팅 전) + 담당자 문서
+  const allow = async (u: UserOption) => {
+    const ref = doc(collection(db, "fundraisers"));
+    const batch = writeBatch(db);
+    batch.set(ref, {
+      ownerUid: u.uid,
+      churchName: u.churchName || "",
+      title: "",
+      startDate: "",
+      endDate: "",
+      status: "draft",
+      setupDone: false,
+      bank: { name: "", account: "", holder: "", memoGuide: "러브링 + 이름" },
+      displayMode: "instant",
+      randomGift: { enabled: false, label: "", desc: "", goal: null },
+      totals: { reported: 0, confirmed: 0, count: 0 },
+      recent: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, "fundraisers", ref.id, "meta", "acl"), { ownerUid: u.uid, managerEmails: [] });
+    try {
+      await batch.commit();
+      setShowAllow(false);
+      alert(`${u.churchName || "교회"}에 러브링을 허용했어요.\n그 교회 /admin 바로가기에 [러브링 프로젝트] 버튼이 생겨요.`);
+      await load();
+    } catch (e) {
+      console.error("러브링 허용 오류:", e);
+      alert("허용하지 못했어요. 운영자 계정으로 로그인했는지 확인해 주세요.");
     }
   };
 
@@ -271,6 +332,7 @@ export const AdminFundraisers = () => {
   };
 
   const setStatus = async (p: Project, status: Status) => {
+    if (status === "open" && !p.setupDone && !confirm(`${p.churchName}은(는) 아직 셋팅을 마치지 않았어요. 그래도 열까요?`)) return;
     const msg = status === "open" ? `"${p.title}"을(를) 열까요?\n성도 화면에서 입금 알림을 받기 시작해요.`
       : status === "closed" ? `"${p.title}"을(를) 닫을까요?\n더 이상 입금 알림을 받지 않아요.`
       : `"${p.title}"을(를) 준비 중으로 되돌릴까요?`;
@@ -341,13 +403,19 @@ export const AdminFundraisers = () => {
           <h1 className="text-lg font-extrabold tracking-tight" style={{ color: C.ink }}>모금 프로젝트 관리</h1>
           <p className="text-xs font-medium" style={{ color: C.muted }}>러브링 같은 모금 프로젝트를 만들고 교회 계정에 연결해요.</p>
         </div>
-        {!showCreate && (
+        {!showCreate && !showAllow && (
+          <div className="flex gap-2">
+          <button type="button" onClick={() => { setShowAllow(true); setEditingId(null); }} className="inline-flex items-center gap-1.5 rounded-lg px-3 h-9 text-sm font-bold" style={{ background: C.blueBg, color: C.blue }}>
+            <HeartHandshake className="w-4 h-4" /> 러브링 허용
+          </button>
           <button type="button" onClick={() => { setShowCreate(true); setEditingId(null); }} className="inline-flex items-center gap-1.5 rounded-lg px-3 h-9 text-sm font-bold text-white" style={{ background: C.blue }}>
             <Plus className="w-4 h-4" /> 새 프로젝트
           </button>
+          </div>
         )}
       </div>
 
+      {showAllow && <AllowForm users={users} rows={rows} onAllow={allow} onClose={() => setShowAllow(false)} />}
       {showCreate && <ProjectForm users={users} onSubmit={create} onClose={() => setShowCreate(false)} submitLabel="만들기" />}
 
       {loading ? (
@@ -367,7 +435,8 @@ export const AdminFundraisers = () => {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="rounded-md px-2 py-0.5 text-xs font-bold" style={{ background: STATUS[p.status].bg, color: STATUS[p.status].color }}>{STATUS[p.status].label}</span>
-                      <p className="truncate text-[15px] font-bold" style={{ color: C.ink }}>{p.churchName} · {p.title}</p>
+                      <p className="truncate text-[15px] font-bold" style={{ color: C.ink }}>{p.churchName} · {p.title || "러브링"}</p>
+                      {!p.setupDone && <span className="rounded-md px-2 py-0.5 text-xs font-bold" style={{ background: C.blueBg, color: C.blue }}>교회 셋팅 전</span>}
                     </div>
                     <p className="mt-1.5 text-xs" style={{ color: C.muted }}>
                       교회 계정 {emailOf.get(p.ownerUid) || p.ownerUid} · 기간 {dot(p.startDate)} ~ {dot(p.endDate)}

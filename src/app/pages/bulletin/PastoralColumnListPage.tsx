@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router";
 import { ArrowLeft, ChevronRight, Newspaper } from "lucide-react";
-import { doc, getDoc } from "firebase/firestore";
-import { db } from "../../../firebase";
 import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
 import { fetchPastoralColumns, type PastoralColumn } from "../../../utils/pastoralColumns";
-import { hasTierOrAbove } from "../../../utils/subscriptionTier";
+import { fetchPlanTier, planAllows } from "../../../utils/planGate"; // 등급은 공개 사본에서(2026-12-04)
 import { BulletinMenu } from "./BulletinMenu";
 
 // 메뉴 > 목회 칼럼 (= 하단 목회 칼럼 섹션의 "더보기" 목적지). 최근 3개만 보여주는
@@ -33,14 +31,13 @@ export function PastoralColumnListPage() {
       setBulletin(data);
       if (data?.authorId) {
         try {
-          const [list, uSnap] = await Promise.all([
+          const [list, status] = await Promise.all([
             fetchPastoralColumns(data.authorId),
-            getDoc(doc(db, "users", data.authorId)),
+            fetchPlanTier(data.authorId),
           ]);
           if (cancelled) return;
           setColumns(list);
-          const status = uSnap.exists() ? (uSnap.data() as { status?: string })?.status : undefined;
-          setEntitled(hasTierOrAbove(status, "pro"));
+          setEntitled(planAllows(status, "standard")); // 스탠다드부터(2026-12-04)
         } catch (e) {
           console.error("목회 칼럼 목록 조회 실패:", e);
         }

@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router";
 import { ArrowLeft, Newspaper } from "lucide-react";
-import { doc, getDoc } from "firebase/firestore";
-import { db } from "../../../firebase";
 import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
 import { getPastoralColumn, type PastoralColumn } from "../../../utils/pastoralColumns";
-import { hasTierOrAbove } from "../../../utils/subscriptionTier";
+import { fetchPlanTier, planAllows } from "../../../utils/planGate"; // 등급은 공개 사본에서(2026-12-04)
 import { BulletinMenu } from "./BulletinMenu";
 
 // 목회 칼럼 목록/하단 미리보기에서 항목을 눌렀을 때 넘어오는 상세 화면 - 내용이 길어도
@@ -38,9 +36,8 @@ export function PastoralColumnDetailPage() {
       setColumn(col);
       if (col?.authorId) {
         try {
-          const uSnap = await getDoc(doc(db, "users", col.authorId));
-          const status = uSnap.exists() ? (uSnap.data() as { status?: string })?.status : undefined;
-          if (!cancelled) setEntitled(hasTierOrAbove(status, "pro"));
+          const status = await fetchPlanTier(col.authorId);
+          if (!cancelled) setEntitled(planAllows(status, "standard")); // 스탠다드부터(2026-12-04)
         } catch {
           if (!cancelled) setEntitled(false);
         }

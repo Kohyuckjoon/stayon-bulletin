@@ -68,6 +68,10 @@
         "function": "retreatOG"
       },
       {
+        "source": "/invite/**",
+        "destination": "/invite.html"
+      },
+      {
         "source": "**",
         "destination": "/app.html"
       }

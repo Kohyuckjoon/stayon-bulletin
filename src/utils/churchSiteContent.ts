@@ -8,6 +8,7 @@ import { db } from "../firebase";
 import { ChurchSite, extractYoutubeId } from "./churchSite";
 import { fetchPastoralColumns, PastoralColumn } from "./pastoralColumns";
 import { hasTierOrAbove } from "./subscriptionTier";
+import { fetchPlanTier } from "./planGate";
 import { resolveDenomination, Denomination } from "./denominations";
 
 export interface Person { role: string; name: string; desc?: string; photoUrl?: string; department?: string }
@@ -31,6 +32,8 @@ export interface SiteContent {
   heroImageUrl: string;
   heroImages: string[];
   heroTransition: "slide" | "fade";
+  heroMobileImages: string[]; // 휴대폰 전용 사진(있으면 휴대폰에선 이것만)
+  heroImagePos: Record<string, string>; // 휴대폰에서 사진마다 보일 부분(사진 주소 → object-position)
   heroTextColor: string; // 메인 사진 위 글자 색(#RRGGBB). 기본 흰색
   homeCards: { title?: string; desc?: string; hidden?: boolean }[]; // 메인 바로가기 카드 문구(저장값 그대로, 화면에서 기본 문구로 채움)
   buildingImageUrl: string;
@@ -57,12 +60,13 @@ export interface SiteContent {
   // 교회 일정(편집 화면 > 매주 업데이트). 꺼져 있으면(scheduleEnabled false) 메뉴·화면 모두 숨김
   scheduleEnabled: boolean;
   albumEnabled: boolean; // 앨범 메뉴(편집 화면 > 매주 업데이트 > 앨범 ON/OFF). 기본 켜짐
+  albumOnHome: boolean; // 메인 화면에도 최신 앨범 4개 표시(편집 화면 > 게시판 > 앨범 "메인 화면에도 표시", 2026-12-03). 기본 꺼짐
   // 홈페이지 "온라인 주보" 메뉴 보이기(편집 화면 > 매주 업데이트). false면 온라인 주보가 있어도 숨김
   juboMenuEnabled: boolean;
   bannerMode: "photo" | "color" | "off";
   bannerColors: [string, string] | null;
   bannerPhotos: Record<string, string>;
-  schedules: { id: string; date: string; title: string }[];
+  schedules: { id: string; date: string; endDate?: string; title: string }[];
   praiseIntro: string;
   praiseTeams: { name: string; time: string; place: string; leader: string; desc: string; photoUrl: string }[];
   newcomerIntro: string;
@@ -94,6 +98,7 @@ export interface SiteContent {
   sns: { label: string; url: string }[];
   // 앨범(홈페이지 편집 화면 > 소개·소식). 최신 날짜가 먼저
   albums: { id: string; title: string; date: string; photos: string[] }[];
+  columnPosts: { id: string; title: string; date: string; photos: string[]; content: string }[]; // 목회 칼럼(홈페이지 편집 화면, 2026-12-01)
 }
 
 const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -164,6 +169,15 @@ const summarize = (id: string, d: any): BulletinSummary => ({
   status: s(d.status),
 });
 
+// 편집 화면 "이번 주 말씀"(주보와 연동)용(2026-12-04): 홈페이지에 나가는 가장 최근 주보 설교(제목이나 본문이 있는 것)
+export function latestBulletinSermon(owner: OwnerData): { date: string; title: string; scripture: string; preacher: string } | null {
+  const list = owner.list.map((x) => summarize(x.id, x.data))
+    .filter((x) => (x.title || x.scripture) && x.date && (!x.status || x.status === "published"))
+    .sort((a, z) => z.date.localeCompare(a.date));
+  const b = list[0];
+  return b ? { date: b.date, title: b.title, scripture: b.scripture, preacher: b.preacher } : null;
+}
+
 // 주보 쪽 원본 데이터(교회 계정 하나당 한 번만 조회 — 빌더 미리보기에서 글자 칠 때마다 다시 부르지 않게)
 export interface OwnerData { list: { id: string; data: any }[]; userStatus: string; columns: PastoralColumn[]; churchName?: string }
 
@@ -191,6 +205,9 @@ export async function fetchOwnerData(ownerIdRaw: unknown, maxCount?: number): Pr
       if (userSnap.status === "fulfilled") {
         userStatus = s(userSnap.value.data()?.status);
         churchName = s(userSnap.value.data()?.churchName);
+      } else {
+        // 방문자: 회원 정보 대신 공개 등급(planTiers)으로(2026-12-04). 모르면 "" → 예전처럼 다 보임
+        userStatus = s(await fetchPlanTier(ownerId));
       }
     } catch (e) {
       console.error("교회 홈페이지용 주보 데이터 조회 실패:", e);
@@ -198,7 +215,7 @@ export async function fetchOwnerData(ownerIdRaw: unknown, maxCount?: number): Pr
   }
   const latestDoc = list.find((x) => x.data.status === "published") || list[0] || null;
   let columns: PastoralColumn[] = [];
-  if (ownerId && latestDoc?.data.pastoralColumnsEnabled === true && hasTierOrAbove(userStatus, "pro")) {
+  if (ownerId && latestDoc?.data.pastoralColumnsEnabled === true && hasTierOrAbove(userStatus, "standard") /* 목회 칼럼 스탠다드부터(2026-12-04) */) {
     try {
       columns = (await fetchPastoralColumns(ownerId)).filter((c) => s(c.title) || s(c.content));
     } catch (e) {
@@ -301,14 +318,16 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
   const g = b.pastorGreeting || {};
   const greetingOn = hasTierOrAbove(userStatus, "standard") && b.pastorGreetingEnabled !== false &&
     (s(g.greetingText) || s(g.content));
-  const pastorName = s(senior?.name) || s(site.pastor);
+  // (2026-12-02) 담임목사 소개는 홈페이지 편집 화면에 넣은 값이 먼저. 비어 있는 칸만 주보 내용으로 채움
+  //  (주보 내용을 쓰고 싶으면 편집 화면의 [불러오기]로 가져옴)
+  const pastorName = s(site.pastor) || s(senior?.name);
   const pastor = pastorName || greetingOn || s(site.pastorMessage)
     ? {
         name: pastorName,
-        role: s(senior?.role) || s(site.pastorRole) || "담임목사",
-        photoUrl: (isImage(senior?.photoUrl) && s(senior.photoUrl)) || (isImage(site.pastorPhotoUrl) ? s(site.pastorPhotoUrl) : ""),
-        greetingTitle: greetingOn ? s(g.greetingText) : s(site.pastorTagline),
-        greeting: greetingOn ? s(g.content) : s(site.pastorMessage),
+        role: s(site.pastorRole) || s(senior?.role) || "담임목사",
+        photoUrl: (isImage(site.pastorPhotoUrl) ? s(site.pastorPhotoUrl) : "") || (isImage(senior?.photoUrl) ? s(senior.photoUrl) : ""),
+        greetingTitle: s(site.pastorTagline) || (greetingOn ? s(g.greetingText) : ""),
+        greeting: s(site.pastorMessage) || (greetingOn ? s(g.content) : ""),
       }
     : null;
 
@@ -331,14 +350,12 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
     role: s(o.role), name: s(o.name), department: s(o.department), photoUrl: isImage(o.photoUrl) ? s(o.photoUrl) : "",
   }));
 
-  // 예배: 주보 → 없으면 빌더(worshipServices, 구버전 worshipTime)
-  let worship = bulletinWorship(b);
-  if (worship.length === 0) {
-    worship = arr(site.worshipServices).filter((w) => s(w?.title) || s(w?.time)).map((w) => ({
-      group: s(w.group) || "예배 시간", title: s(w.title), time: s(w.time), place: s(w.place), note: s(w.note),
-    }));
-    if (worship.length === 0 && s(site.worshipTime)) worship = [{ group: "예배 시간", title: "예배 안내", time: s(site.worshipTime) }];
-  }
+  // 예배: 홈페이지 편집 화면(worshipServices, 구버전 worshipTime) → 비어 있으면 주보 (2026-12-02 홈페이지 입력값 먼저)
+  let worship: ReturnType<typeof bulletinWorship> = arr(site.worshipServices).filter((w) => s(w?.title) || s(w?.time)).map((w) => ({
+    group: s(w.group) || "예배 시간", title: s(w.title), time: s(w.time), place: s(w.place), note: s(w.note),
+  }));
+  if (worship.length === 0 && s(site.worshipTime)) worship = [{ group: "예배 시간", title: "예배 안내", time: s(site.worshipTime) }];
+  if (worship.length === 0) worship = bulletinWorship(b);
 
   // 교회 소식: 주보 공지(주보별 묶음) + 빌더에 직접 쓴 소식
   const news: NewsGroup[] = list
@@ -377,7 +394,7 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
       preacher: s(x.preacher), status: "", fileUrl: isUrl(p.fileUrl) ? s(p.fileUrl) : "",
     })));
 
-  const address = (b.addressEnabled !== false && s(b.churchAddress)) || s(site.address);
+  const address = s(site.address) || (b.addressEnabled !== false ? s(b.churchAddress) : "");
   const sns: { label: string; url: string }[] = [];
   // 같은 종류(유튜브 등)가 주보·빌더 양쪽에 있으면 주보 것 하나만
   // 링크를 https:// 없이 넣어도(예: instagram.com/아이디) 앞에 붙여서 인정(2026-11-24). 인스타그램은 @아이디 만 넣어도 됨
@@ -389,6 +406,11 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
     return /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(t) ? `https://${t}` : "";
   };
   const addSns = (label: string, url: unknown) => { const u = fixUrl(label, url); if (u && isUrl(u) && !sns.some((x) => x.url === u || x.label === label)) sns.push({ label, url: u }); };
+  // 같은 종류는 먼저 넣은 것 하나만 → 홈페이지 편집 화면 링크 먼저, 없는 종류만 주보에서(2026-12-02)
+  addSns("유튜브", site.youtubeLink);
+  addSns("인스타그램", site.instagramLink);
+  addSns("카카오톡 채널", site.kakaoLink);
+  addSns("네이버 밴드", (site as { bandLink?: string }).bandLink);
   if (b.snsEnabled !== false) {
     addSns("유튜브", b.youtubeChannelUrl);
     addSns("네이버 블로그", b.snsNaverBlog);
@@ -396,10 +418,6 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
     addSns("스레드", b.snsThreads);
     addSns("네이버 밴드", b.snsBand);
   }
-  addSns("유튜브", site.youtubeLink);
-  addSns("인스타그램", site.instagramLink);
-  addSns("카카오톡 채널", site.kakaoLink);
-  addSns("네이버 밴드", (site as { bandLink?: string }).bandLink);
 
   const summaries = list.map((x) => summarize(x.id, x.data));
   // label: 주보 편집 화면 "화면에 표시할 제목"(주제 성구 / 표어 / 직접 입력)과 같게
@@ -407,15 +425,16 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
     : b.mottoLabelType === "custom" ? (s(b.mottoCustomLabel) || "표어")
     : "주제 성구";
   // 주보 표어 → 없으면(2·3번 교회 등) 홈페이지 편집 화면 > 교회소개의 표어
-  const motto = b.mottoEnabled !== false && s(b.mottoText) ? { text: s(b.mottoText), reference: s(b.mottoReference), label: mottoLabel }
-    : s(site.mottoText) ? { text: s(site.mottoText), reference: s(site.mottoReference), label: "표어" } : null;
+  // (2026-12-02) 홈페이지 편집 화면 표어 먼저 → 비어 있으면 주보 표어
+  const motto = s(site.mottoText) ? { text: s(site.mottoText), reference: s(site.mottoReference), label: b.mottoEnabled !== false && s(b.mottoText) ? mottoLabel : "표어" }
+    : b.mottoEnabled !== false && s(b.mottoText) ? { text: s(b.mottoText), reference: s(b.mottoReference), label: mottoLabel } : null;
 
   return {
     ownerId,
     churchName: s(site.churchName) || "우리 교회",
     primaryColor: s(site.primaryColor) || "#1B3A6B",
     // 로고: 주보 로고(켠 경우) → 없으면 빌더에 올린 로고
-    logoUrl: site.hideLogo === true ? "" : ((b.churchLogoEnabled !== false && isImage(b.churchLogo) && s(b.churchLogo)) || (isImage(site.logoUrl) ? s(site.logoUrl) : "")),
+    logoUrl: site.hideLogo === true ? "" : ((isImage(site.logoUrl) ? s(site.logoUrl) : "") || (b.churchLogoEnabled !== false && isImage(b.churchLogo) ? s(b.churchLogo) : "")),
     denomination: resolveDenomination(site.denomination),
     denominationWithLogo: site.denominationWithLogo === true,
     denominationFullName: site.denominationFullName === true,
@@ -424,6 +443,9 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
       ? arr(site.heroImages).filter(isImage)
       : (isImage(site.heroImageUrl) ? [s(site.heroImageUrl)] : []),
     heroTransition: site.heroTransition === "fade" ? "fade" : "slide",
+    heroMobileImages: arr(site.heroMobileImages).filter(isImage),
+    heroImagePos: Object.fromEntries(Object.entries(site.heroImagePos && typeof site.heroImagePos === "object" ? site.heroImagePos : {})
+      .filter(([, v]) => typeof v === "string" && /^\d{1,3}% \d{1,3}%$/.test(v))) as Record<string, string>,
     homeCards: Array.isArray(site.homeCards) ? site.homeCards : [],
     heroTextColor: /^#[0-9a-f]{6}$/i.test(s(site.heroTextColor)) ? s(site.heroTextColor) : "#FFFFFF",
     // 교회 사진: 빌더의 "교회 전경 사진" → 없으면 주보 편집 화면의 교회 이미지(교회 소개용)
@@ -432,19 +454,21 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
     buildingImageShape: site.buildingImageShape === "landscape" ? "landscape" : "portrait",
     galleryImages: arr(site.galleryImages).filter(isImage),
     motto,
-    intro: (b.churchIntroEnabled !== false && s(b.churchIntro)) || s(site.intro),
-    vision: (b.churchVisionEnabled !== false && s(b.churchVision)) || s(site.vision),
-    mission: (b.churchMissionEnabled !== false && s(b.churchMission)) || s(site.mission),
+    // (2026-12-02) 교회 정보는 모두 홈페이지 편집 화면 값 먼저 → 비어 있는 칸만 주보 내용
+    intro: s(site.intro) || (b.churchIntroEnabled !== false ? s(b.churchIntro) : ""),
+    vision: s(site.vision) || (b.churchVisionEnabled !== false ? s(b.churchVision) : ""),
+    mission: s(site.mission) || (b.churchMissionEnabled !== false ? s(b.churchMission) : ""),
     visionItems: arr(site.visionItems).filter((v) => s(v?.title) || s(v?.desc)).map((v) => ({ title: s(v.title), desc: s(v.desc) })),
     pastor,
     // 편집 화면에서 끈 칸은 비워서 메뉴·화면 모두 숨김(2026-11-17)
-    staff: (site as { staffEnabled?: boolean }).staffEnabled === false ? [] : (bulletinStaff.length > 0 ? bulletinStaff : builderStaff),
-    officers: (site as { officersEnabled?: boolean }).officersEnabled === false ? [] : (bulletinOfficers.length > 0 ? bulletinOfficers : builderOfficers),
+    staff: (site as { staffEnabled?: boolean }).staffEnabled === false ? [] : (builderStaff.length > 0 ? builderStaff : bulletinStaff),
+    officers: (site as { officersEnabled?: boolean }).officersEnabled === false ? [] : (builderOfficers.length > 0 ? builderOfficers : bulletinOfficers),
     worship,
-    youtubeLink: withScheme(b.youtubeChannelUrl) || withScheme(site.youtubeLink),
+    youtubeLink: withScheme(site.youtubeLink) || withScheme(b.youtubeChannelUrl),
     praiseEnabled: site.praiseEnabled === true,
     scheduleEnabled: site.scheduleEnabled === true,
     albumEnabled: site.albumEnabled !== false,
+    albumOnHome: (site as { albumOnHome?: boolean }).albumOnHome === true,
     juboMenuEnabled: (site as { juboMenuEnabled?: boolean }).juboMenuEnabled !== false,
     bannerMode: site.bannerMode === "color" || site.bannerMode === "off" ? site.bannerMode : "photo",
     bannerColors: Array.isArray(site.bannerColors) && site.bannerColors.length === 2 ? [s(site.bannerColors[0]), s(site.bannerColors[1])] : null,
@@ -452,7 +476,8 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
       .filter(([, v]) => typeof v === "string" && /^https?:\/\//.test(v))) as Record<string, string>,
     schedules: arr(site.schedules)
       .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(s(x?.date)) && s(x?.title))
-      .map((x, i) => ({ id: s(x.id) || String(i), date: s(x.date), title: s(x.title) }))
+      // 끝나는 날이 시작보다 뒤일 때만(여러 날 일정)
+      .map((x, i) => { const e = s(x.endDate); return { id: s(x.id) || String(i), date: s(x.date), title: s(x.title), ...(/^\d{4}-\d{2}-\d{2}$/.test(e) && e > s(x.date) ? { endDate: e } : {}) }; })
       .sort((a, z) => a.date.localeCompare(z.date)),
     praiseIntro: s(site.praiseIntro),
     praiseTeams: arr(site.praiseTeams).filter((x) => s(x?.name)).map((x) => ({
@@ -483,7 +508,11 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
           list[same] = { ...list[same], title: s(w.title), scripture: s(w.scripture), preacher: s(w.preacher) };
         } else if (!useBulletinInfo || list.length === 0 || (wDate && wDate > normDate(list[0].date))) {
           // 주보와 연동하지 않거나, 주보 설교가 없거나, 주보보다 더 최근 날짜면 맨 앞에
-          list.unshift({ id: "site-weekly", date: s(w.date), title: s(w.title), scripture: s(w.scripture), preacher: s(w.preacher), status: "" });
+          // (2026-12-04) 단, 날짜가 적힌 이번 주 말씀이 더 최근 주보 설교보다 옛날이면 날짜 순서 자리에 넣음
+          //  — "주보와 다르게"(custom) 교회에서 지난주(11/22) 말씀이 11/29 주보 설교보다 앞에 나오던 문제
+          const item = { id: "site-weekly", date: s(w.date), title: s(w.title), scripture: s(w.scripture), preacher: s(w.preacher), status: "" };
+          const at = wDate ? list.findIndex((x) => normDate(x.date) < wDate) : 0;
+          list.splice(at < 0 ? list.length : at, 0, item);
         }
       }
       return list;
@@ -502,7 +531,7 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
       .map((p, i) => ({ id: s(p.id) || String(i), title: s(p.title), date: s(p.date), content: s(p.content) }))
       .sort((a, z) => z.date.localeCompare(a.date)),
     address,
-    addressDetail: (b.addressEnabled !== false && s(b.churchAddressDetail)) || s(site.locationDetail),
+    addressDetail: s(site.locationDetail) || (b.addressEnabled !== false ? s(b.churchAddressDetail) : ""),
     shuttleInfo: s(site.shuttleInfo),
     naverMapLink: s(site.naverMapLink),
     kakaoMapLink: s(site.kakaoMapLink),
@@ -511,12 +540,16 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
       name: s(d.name), target: s(d.target), time: s(d.time), place: s(d.place), leader: s(d.leader), desc: s(d.desc),
       photoUrl: isImage(d.photoUrl) ? presetSrc(s(d.photoUrl)) : "",
     })),
-    phone: (b.pastorGreeting?.phoneSectionEnabled !== false && s(b.pastorGreeting?.churchPhone)) || s(site.phone),
+    phone: s(site.phone) || (b.pastorGreeting?.phoneSectionEnabled !== false ? s(b.pastorGreeting?.churchPhone) : ""),
     email: s(site.email) || s(b.pastorGreeting?.email),
     sns,
     albums: arr(site.albums)
       .filter((a) => s(a?.title) || arr(a?.photos).some(isImage))
       .map((a, i) => ({ id: s(a.id) || String(i), title: s(a.title) || "앨범", date: s(a.date), photos: arr(a.photos).filter(isImage) }))
+      .sort((a, z) => z.date.localeCompare(a.date)),
+    columnPosts: arr((site as { columnPosts?: unknown[] }).columnPosts)
+      .filter((a) => s(a?.title))
+      .map((a, i) => ({ id: s(a.id) || `col${i}`, title: s(a.title), date: s(a.date), photos: arr(a.photos).filter(isImage).slice(0, 5), content: s(a.content) }))
       .sort((a, z) => z.date.localeCompare(a.date)),
   };
 }

@@ -32,15 +32,97 @@ service cloud.firestore {
     //   allow read, write: if !(collection in ['fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals']);
     // }
     
+    // 읽기는 예전 그대로. 쓰기는 아래 5개(bulletins·churchSites·bulletinShares·editorInvites·system_check)를
+    // 따로 규칙으로 뺌(2026-12-03 보안 정비) — 로그인만 하면 남의 교회 주보·홈페이지를 고칠 수 있던 문제
     match /{collection}/{document=**} {
-      allow read: if !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats']);
+      allow read: if !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats', 'editorInvites']);
       allow write: if request.auth != null
-        && !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats']);
+        && !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats',
+                            'bulletins', 'churchSites', 'bulletinShares', 'editorInvites', 'system_check', 'planTiers']);
     }
 
-    match /users/{uid}/{rest=**} {
+    // 요금제 등급 공개 사본(2026-12-04): 성도 화면이 교회 등급을 알아야 기능을 숨길 수 있음.
+    // 등급(status)만 들어 있음. 누구나 읽기, 쓰기는 운영자만(평소엔 서버 기능 mirrorPlanTier가 씀)
+    match /planTiers/{uid} {
+      allow read: if true;
+      allow write: if isOperator();
+    }
+
+    // 주인 계정(ownerId)의 주보·홈페이지를 고칠 수 있는 사람: 주인 본인 · 운영자 · 주인이 [편집 공유]한 이메일
+    function canEditOf(ownerId) {
+      return request.auth != null && ownerId is string && ownerId != '' && (
+        request.auth.uid == ownerId || isOperator()
+        || (('email' in request.auth.token)
+            && request.auth.token.email.lower() in get(/databases/$(database)/documents/users/$(ownerId)).data.get('sharedEditors', []))
+      );
+    }
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // 회원 정보: 본인·운영자만. 단 편집자 표시(accountType)와 홈페이지 허용(websiteAllowed)은 운영자만 바꿈.
+    // 결제 화면이 쓰는 요금제·만료일 칸은 예전처럼 본인이 쓸 수 있게 둠(결제 코드 그대로)
+    match /users/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isOperator());
+      allow create: if isOperator()
+        || (request.auth != null && request.auth.uid == uid
+            && request.resource.data.get('websiteAllowed', false) != true);
+      allow update: if isOperator()
+        || (request.auth != null && request.auth.uid == uid
+            && !changedKeys().hasAny(['accountType', 'websiteAllowed']));
+      allow delete: if isOperator();
+    }
+    match /users/{uid}/{sub}/{rest=**} {
       allow read, write: if request.auth != null
         && (request.auth.uid == uid || isOperator());
+    }
+
+    // 주보: 누구나 읽기(위 기본 칸). 쓰기는 주보 주인(authorId)·공유받은 사람·운영자.
+    // 성도 화면 조회수(views)는 로그인한 사람이면 +1만(예전처럼)
+    match /bulletins/{bid} {
+      allow create: if canEditOf(request.resource.data.get('authorId', ''));
+      allow update: if isOperator()
+        || (canEditOf(resource.data.get('authorId', '')) && request.resource.data.get('authorId', '') == resource.data.get('authorId', ''))
+        || (request.auth != null && changedKeys().hasOnly(['views'])
+            && request.resource.data.views == resource.data.get('views', 0) + 1);
+      allow delete: if canEditOf(resource.data.get('authorId', ''));
+    }
+
+    // 교회 홈페이지: 누구나 읽기(위 기본 칸). 만들기는 본인 이름(ownerId)으로만, 고치기는 주인·공유받은 사람·운영자.
+    // 주인 바꾸기·편집 잠금·운영자 제작 표시·게시판 허용·네이버 인증은 운영자만. 삭제도 운영자만(운영자 화면에만 있음)
+    match /churchSites/{slug} {
+      allow create: if isOperator()
+        || (request.auth != null && request.resource.data.get('ownerId', '') == request.auth.uid
+            && !request.resource.data.keys().hasAny(['editLocked', 'createdByOperator', 'pendingOwner', 'graceAllowed', 'naverSiteVerification']));
+      allow update: if isOperator()
+        || (canEditOf(resource.data.get('ownerId', ''))
+            && !changedKeys().hasAny(['ownerId', 'editLocked', 'createdByOperator', 'pendingOwner', 'graceAllowed', 'naverSiteVerification']));
+      allow delete: if isOperator();
+    }
+
+    // 편집 공유 기록: 누구나 읽기(가입 전 초대 확인용, 위 기본 칸). 쓰기는 자기 문서(문서 번호 = 내 uid)만
+    match /bulletinShares/{ownerUid} {
+      allow create, update: if isOperator()
+        || (request.auth != null && request.auth.uid == ownerUid && request.resource.data.ownerUid == ownerUid);
+      allow delete: if isOperator() || (request.auth != null && request.auth.uid == ownerUid);
+    }
+
+    // 초대 링크(/invite/코드): 만들기·고치기는 그 초대를 만든 사람(ownerUid)만
+    // 2026-12-03: 초대받은 이메일 원문도 들어 있어서 읽기는 코드를 아는 한 건만(get). 목록째 읽기(list)는 운영자만
+    match /editorInvites/{code} {
+      allow get: if true;
+      allow list: if isOperator();
+      allow create: if isOperator()
+        || (request.auth != null && request.resource.data.ownerUid == request.auth.uid);
+      allow update: if isOperator()
+        || (request.auth != null && resource.data.ownerUid == request.auth.uid && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isOperator() || (request.auth != null && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // 교회·부서 중복 가입 방지: 누구나 읽기(위 기본 칸). 가입할 때 새로 만들기만, 고치기·지우기는 운영자만
+    match /system_check/{id} {
+      allow create: if request.auth != null;
+      allow update, delete: if isOperator();
     }
 
     // ─────────────────────────────────────────────────────────────

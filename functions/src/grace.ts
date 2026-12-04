@@ -11,8 +11,8 @@ import * as admin from "firebase-admin";
 import * as crypto from "crypto";
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 
-const OPERATOR_EMAILS = ["stayon.platform@gmail.com"];
-const OPERATOR_UIDS = ["8PmIDuDQXKfYp2zUj6sLX3uzMVt2"];
+export const OPERATOR_EMAILS = ["stayon.platform@gmail.com"];
+export const OPERATOR_UIDS = ["8PmIDuDQXKfYp2zUj6sLX3uzMVt2"];
 const REPORT_HIDE = 3;
 const BAD_WORDS = [
   "시발", "씨발", "씨빨", "시빨", "ㅅㅂ", "ㅆㅂ", "병신", "븅신", "ㅂㅅ", "개새끼", "개새기", "새끼", "좆", "존나", "졸라",

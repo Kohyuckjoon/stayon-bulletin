@@ -1,3 +1,4 @@
+import { EditorWebsiteGate } from "./components/EditorWebsiteGate";
 import { useEffect, useState } from "react";
 import { createBrowserRouter, Outlet, ScrollRestoration, useLocation, useNavigate } from "react-router";
 import { auth } from "../firebase";
@@ -16,6 +17,7 @@ import { ChurchNewsDetailPage } from "./pages/bulletin/ChurchNewsDetailPage"; //
 import { LocationPage } from "./pages/bulletin/LocationPage"; // 성도 화면 메뉴 > 오시는 길
 import { SnsPage } from "./pages/bulletin/SnsPage"; // 성도 화면 메뉴 > 교회 SNS·유튜브
 import { CellGroupsPage } from "./pages/bulletin/CellGroupsPage"; // 성도 화면 메뉴 > 반·셀 모임(2026-11-30)
+import { PraisePage } from "./pages/bulletin/PraisePage"; // 이번 주 찬양(콘티 + 바로 듣기)(2026-12-03)
 import { Billing } from "./pages/Billing"; // 결제 관리(정기결제) 화면
 import { Pricing } from "./pages/Pricing";
 import { SuccessPage } from "./pages/Success";
@@ -45,6 +47,8 @@ const AdminRequests = lazyPage(() => import("./pages/admin/AdminRequests"), "Adm
 const TermsPage = lazyPage(() => import("./pages/PolicyPage"), "TermsPage");
 const PrivacyPage = lazyPage(() => import("./pages/PolicyPage"), "PrivacyPage");
 const AdminShares = lazyPage(() => import("./pages/admin/AdminShares"), "AdminShares"); // /super 편집 공유 현황(2026-11-29)
+const AdminWithdrawn = lazyPage(() => import("./pages/admin/AdminWithdrawn"), "AdminWithdrawn"); // /super 회원 탈퇴 현황(2026-12-03)
+const AdminPrivacy = lazyPage(() => import("./pages/admin/AdminPrivacy"), "AdminPrivacy"); // /super 개인정보 점검(2026-12-01)
 const AdminFundraisers = lazyPage(() => import("./pages/admin/AdminFundraisers"), "AdminFundraisers"); // 모금 프로젝트(러브링 등) 운영자 화면
 // 모금 프로젝트 교회 관리자 화면(필요할 때만 불러옴). 기존 /admin 묶음(대시보드·결제 등)과 따로 둠
 const FundraisingAdmin = lazyPage(() => import("./pages/fundraising/FundraisingAdmin"), "FundraisingAdmin");
@@ -56,6 +60,7 @@ const RetreatPage = lazyPage(() => import("./pages/retreat/RetreatPage"), "Retre
 const PaperJuboPage = lazyPage(() => import("./pages/PaperJuboPage"), "PaperJuboPage"); // 종이 주보 만들기(주보 관리자, 2026-11-24)
 const PaperFilesPage = lazyPage(() => import("./pages/PaperFilesPage"), "PaperFilesPage"); // 올린 종이 주보 전체 보기(카드/표, 2026-11-25)
 const ShortsPage = lazyPage(() => import("./pages/shorts/ShortsPage"), "ShortsPage"); // 설교 쇼츠 만들기(2026-11-29, 준비중)
+const InstaStudio = lazyPage(() => import("./pages/insta/InstaStudio"), "InstaStudio"); // 인스타 이미지 만들기(2026-12-02)
 // "함께한 이야기"(/story) 공개 카드 화면 · 운영자 관리 화면 — 필요할 때만 불러옴
 const StoryPage = lazyPage(() => import("./pages/story/StoryPage"), "StoryPage");
 const AdminStories = lazyPage(() => import("./pages/admin/AdminStories"), "AdminStories");
@@ -166,6 +171,7 @@ const SEOManager = () => {
 //  - 그 외(bulletin.../website 화면, 주소 직접 입력 등) → 예전처럼 /website
 // 빌더 안에서 새로고침해도 유지되게 이 탭에 기억(sessionStorage)
 const BUILDER_FROM_KEY = "stayon:builderFrom";
+const WebsiteCreateRoute = () => <EditorWebsiteGate><WebsiteCreate /></EditorWebsiteGate>;
 const BuilderPageRoute = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -214,7 +220,8 @@ const BuilderPageRoute = () => {
     navigate(isWebsiteHost() ? "/" : "/website"); // website 주소에선 website 첫 화면으로
   };
   if (moveToWebsite) return null; // website 주소로 넘어가는 중
-  return <BuilderPage onBack={onBack} />;
+  // 편집자 계정(주보 편집 전용, 2026-12-02)은 홈페이지 편집 화면을 막음
+  return <EditorWebsiteGate><BuilderPage onBack={onBack} /></EditorWebsiteGate>;
 };
 
 // 교회 서브도메인(예: stay.stayon-platform.com)에서는 WebsiteRenderer가 이미 자체 footer(교회 이름/
@@ -223,13 +230,40 @@ const BuilderPageRoute = () => {
 // 정보(상호/문의전화/SNS)만 보여주므로 여기서 숨긴다.
 // 주보 관리자(/admin…) 화면 전환 애니메이션(2026-11-25)은 각 화면 맨 바깥 칸에 둠(animate-in …).
 // 여기(공통 틀)에 두면 화면 파일을 받아 오는 동안 로딩 화면에서 먼저 끝나 버려 실제 화면이 뚝 나타났음
+// 성도 화면은 새로고침하면 맨 위에서 시작(2026-12-03): 교회 홈페이지(서브도메인) · 성도 주보(/view/…) · website 메인.
+// 관리자 편집 화면(주보 편집 · 홈페이지 편집 등)은 예전처럼 보던 위치 유지.
+// 방법: 새로고침한 첫 화면만 ScrollRestoration이 예전 위치 기록을 못 찾게 다른 열쇠를 줌 → 맨 위에서 시작.
+// (화면을 늦게 불러오는 교회 홈페이지는 라우터가 나중에 예전 위치로 되돌려서, 직접 scrollTo로 올리는 방식은 안 됐음)
+// 그 뒤 페이지 이동 · 뒤로 가기 위치 기억은 예전 그대로
+// 아래 getChurchSubdomain은 이 파일 뒤쪽에 있어서, 처음 화면을 그릴 때(그때는 준비됨) 한 번만 계산
+let freshTop: boolean | null = null;
+const isFreshTop = () => {
+  if (freshTop !== null) return freshTop;
+  freshTop = calcFreshTop();
+  return freshTop;
+};
+const calcFreshTop = () => {
+  if (typeof window === "undefined") return false;
+  const nav = performance.getEntriesByType?.("navigation")?.[0] as PerformanceNavigationTiming | undefined;
+  if (nav?.type !== "reload") return false;
+  const p = window.location.pathname;
+  return !!getChurchSubdomain() || (isWebsiteHost() && p === "/") || p.startsWith("/view/") || p === "/bulletin" || p === "/website";
+};
+const LOAD_ID = Math.random().toString(36).slice(2, 8);
+let firstKey: string | null = null;
+const scrollKey = (loc: { key: string }) => {
+  if (!isFreshTop()) return loc.key;
+  if (firstKey === null) firstKey = loc.key;
+  return loc.key === firstKey ? `top-${LOAD_ID}-${loc.key}` : loc.key;
+};
+
 const RootLayout = () => {
   const location = useLocation();
   const isBulletinRoute = location.pathname === "/bulletin" || location.pathname.startsWith("/view/");
   return (
     <div className="flex flex-col min-h-screen font-sans">
       <SEOManager />
-      <ScrollRestoration />
+      <ScrollRestoration getKey={scrollKey} />
       <div className="flex-grow">
         <Outlet />
       </div>
@@ -336,6 +370,7 @@ export const router = createBrowserRouter([
       { path: "view/:id/location", Component: LocationPage }, // 성도 화면 메뉴 > 오시는 길
       { path: "view/:id/sns", Component: SnsPage }, // 성도 화면 메뉴 > 교회 SNS·유튜브
       { path: "view/:id/groups", Component: CellGroupsPage }, // 성도 화면 메뉴 > 반·셀 모임(2026-11-30)
+      { path: "view/:id/praise", Component: PraisePage }, // 이번 주 찬양 — 찬양팀 톡방용 고정 링크(2026-12-03)
       { path: "pricing", Component: Pricing },
       { path: "success", Component: SuccessPage }, // 모바일/성공 페이지 대응
       {
@@ -352,7 +387,7 @@ export const router = createBrowserRouter([
       { path: "website", Component: WebsiteMain }, // 상단 네비게이션 버튼과 연결될 독립된 홈페이지 제작 메인 경로
       { path: "website-offer", Component: WebsiteOffer }, // '홈페이지 상품 선택하기' 버튼으로 진입하는 혜택가/가격 안내 전용 경로
       { path: "website-builder", Component: BuilderPageRoute }, // 새 사이트 빌더 프로토타입 화면 경로
-      { path: "website-create", Component: WebsiteCreate },      // ← 추가
+      { path: "website-create", Component: WebsiteCreateRoute }, // 편집자 계정은 막음(2026-12-02)      // ← 추가
       { path: "website-preview/:slug", Component: WebsitePreview },   // ← 추가
     ],
   },
@@ -383,6 +418,8 @@ export const router = createBrowserRouter([
           { path: "auth-users", Component: AdminAuthUsers }, // 전체 가입자 현황 라우터 연결
           { path: "church-sites", Component: AdminChurchSites }, // 교회 사이트 제작 플랫폼 발행 관리 라우터 연결
           { path: "shares", Component: AdminShares }, // 주보 편집 공유 현황 · 해제
+          { path: "withdrawn", Component: AdminWithdrawn }, // 회원 탈퇴 현황(로그인 계정은 있는데 회원 정보 없는 계정)
+          { path: "privacy", Component: AdminPrivacy }, // 개인정보 점검(수련회 주민번호 암호화)
           { path: "requests", Component: AdminRequests }, // 신청 관리(1년 결제 신청 · 환급 요청 · 1개월 무료 쿠폰, 2026-11-25)
           { path: "fundraisers", Component: AdminFundraisers }, // 모금 프로젝트(러브링 등) 생성·교회 계정 연결·열기/닫기
           { path: "stories", Component: AdminStories }, // 메인 화면 "함께한 이야기"(/story) 카드 관리
@@ -408,6 +445,16 @@ export const router = createBrowserRouter([
       </>
     ),
   },
+  // 편집자 초대 짧은 링크(2026-12-02): /invite/코드 → 편집자 가입 화면(SignUp이 주소를 보고 편집자 모드로)
+  {
+    path: "/invite/:code",
+    element: (
+      <>
+        <SEOManager />
+        <SignUp />
+      </>
+    ),
+  },
   {
     path: "/login",
     element: (
@@ -425,6 +472,7 @@ export const router = createBrowserRouter([
   { path: "/admin/paper-jubo", Component: PaperJuboPage },
   { path: "/admin/paper-files", Component: PaperFilesPage },
   { path: "/admin/shorts", Component: ShortsPage },
+  { path: "/admin/insta", Component: InstaStudio }, // 인스타 이미지 만들기(2026-12-02)
   { path: "/admin/fundraising", Component: FundraisingList },
   { path: "/admin/fundraising/:projectId", Component: FundraisingAdmin },
   { path: "/give/:projectId", Component: GivePage },

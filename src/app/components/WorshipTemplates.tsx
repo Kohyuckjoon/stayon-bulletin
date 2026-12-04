@@ -106,8 +106,8 @@ export function WorshipFormsManager({ currentSections, onApply }: { currentSecti
     <div className="container mx-auto px-4 py-6 max-w-5xl">
       {node}
       <div className="mb-5">
-        <h2 className="text-xl sm:text-2xl font-black text-slate-900 flex items-center gap-2"><ListChecks className="w-6 h-6 text-purple-500" /> 예배 형식</h2>
-        <p className="mt-1 text-[13.5px] text-slate-500 break-keep">예배 순서를 형식으로 만들어 두고, 주보 내용 › 예배 순서에서 <b>예배 형식 불러오기</b>로 골라 쓰세요.</p>
+        <h2 className="text-xl sm:text-2xl font-black text-slate-900 flex items-center gap-2"><ListChecks className="w-6 h-6 text-purple-500" /> 예배 순서 양식</h2>
+        <p className="mt-1 text-[13.5px] text-slate-500 break-keep">주일예배·수요예배처럼 자주 쓰는 예배 순서를 양식으로 여러 개 만들어 두고, 주보 내용 › 예배 순서에서 <b>예배 순서 양식 불러오기</b>로 골라 쓰세요.</p>
       </div>
 
       <div className="grid gap-4 md:grid-cols-[240px_minmax(0,1fr)] items-start">
@@ -147,7 +147,7 @@ export function WorshipFormsManager({ currentSections, onApply }: { currentSecti
           ) : (
             <>
               <label className="block text-[13px] font-bold text-slate-600">형식 이름</label>
-              <input value={name} onChange={(e) => { setName(e.target.value.slice(0, 20)); setDirty(true); }} placeholder="예: 1예배 형식, 기도회 예배" className={`${inputCls} mt-1.5`} />
+              <input value={name} onChange={(e) => { setName(e.target.value.slice(0, 20)); setDirty(true); }} placeholder="예: 주일 1부 예배, 기도회 예배" className={`${inputCls} mt-1.5`} />
 
               <div className="mt-5 flex items-center justify-between">
                 <p className="text-[13px] font-bold text-slate-600">예배 순서 <span className="font-medium text-slate-400">{rows.length}개</span></p>
@@ -258,15 +258,15 @@ export function WorshipFormPicker({ currentSections, onApply, onManage }: { curr
     <>
       {node}
       <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-purple-50 px-4 h-10 text-[13px] font-bold text-purple-700 hover:bg-purple-100">
-        <ListChecks className="w-4 h-4" /> 예배 형식 불러오기
+        <ListChecks className="w-4 h-4" /> 예배 순서 양식 불러오기
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="w-[calc(100%-2rem)] max-w-md max-h-[85svh] overflow-y-auto rounded-[1.75rem] border-0 bg-white p-6">
-          <DialogTitle className="text-[19px] font-black text-slate-900">예배 형식 불러오기</DialogTitle>
+          <DialogTitle className="text-[19px] font-black text-slate-900">예배 순서 양식 불러오기</DialogTitle>
           <DialogDescription className="mt-1 text-[13px] text-slate-500 break-keep">이번 주에 맞는 형식을 고르면 예배 순서가 그대로 채워져요.</DialogDescription>
           <div className="mt-4 flex flex-col gap-2">
             {list === null ? <p className="py-6 text-center text-sm text-slate-400">불러오는 중이에요…</p>
-              : list.length === 0 ? <p className="rounded-2xl bg-slate-50 py-8 text-center text-[13.5px] text-slate-500">아직 만든 예배 형식이 없어요.</p>
+              : list.length === 0 ? <p className="rounded-2xl bg-slate-50 py-8 text-center text-[13.5px] text-slate-500">아직 만든 예배 순서 양식이 없어요.</p>
               : list.map((f) => (
                 <button key={f.id} type="button" onClick={() => apply(f)} className="rounded-2xl border border-slate-200 px-4 py-3 text-left transition-all hover:border-purple-300 hover:bg-purple-50/40">
                   <span className="block text-[15px] font-bold text-slate-900">{f.name}</span>
@@ -274,7 +274,7 @@ export function WorshipFormPicker({ currentSections, onApply, onManage }: { curr
                 </button>
               ))}
           </div>
-          <button type="button" onClick={() => { setOpen(false); onManage(); }} className="mt-4 w-full rounded-xl bg-slate-100 py-3 text-[14px] font-bold text-slate-600 hover:bg-slate-200">예배 형식 만들기 · 고치기 →</button>
+          <button type="button" onClick={() => { setOpen(false); onManage(); }} className="mt-4 w-full rounded-xl bg-slate-100 py-3 text-[14px] font-bold text-slate-600 hover:bg-slate-200">예배 순서 양식 만들기 · 고치기 →</button>
         </DialogContent>
       </Dialog>
     </>

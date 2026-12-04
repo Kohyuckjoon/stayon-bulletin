@@ -7,9 +7,10 @@ import { AuthShowcase } from "../components/AuthShowcase";
 // Firebase 관련 임포트
 import { auth, db } from "../../firebase";
 import { createUserWithEmailAndPassword } from "firebase/auth";
-import { doc, getDoc, writeBatch } from "firebase/firestore";
+import { doc, getDoc, setDoc, writeBatch } from "firebase/firestore";
 import { CONGREGATION_SIZES } from "../../utils/congregationSizes";
 import { isWebsiteHost } from "../../utils/websiteHost";
+import { emailHash, fetchEditorInvite, fetchInvitesFor, normEmail, setActingUid, type EditorInvite, type SharedAccount } from "../../utils/actingAccount";
 
 // 회원가입(2026-11-13 디자인 개편): 로그인 화면과 같은 좌우 분할(왼쪽 AuthShowcase) + 오른쪽 3단계 폼
 //   ① 교회 정보(교회명·부서·성도 수·담임목사) ② 가입자 정보(성함·직분·연락처) ③ 계정 만들기(이메일·비밀번호)
@@ -57,6 +58,15 @@ const Chip = ({ on, onClick, children }: { on: boolean; onClick: () => void; chi
 );
 
 export function SignUp() {
+  // 편집자 가입(2026-12-02): 초대 링크(/signup?editor=1&email=…)로 오거나, 아래 [편집자로 가입하기]를 누르면
+  // 교회·부서를 고르지 않는 편집자 가입 화면으로 바뀜(공유받은 주보만 편집하는 계정)
+  // 짧은 초대 링크(/invite/코드)로 와도 편집자 모드
+  const [editorMode, setEditorMode] = useState(() => typeof window !== "undefined" && (new URLSearchParams(window.location.search).get("editor") === "1" || window.location.pathname.startsWith("/invite/")));
+  if (editorMode) return <EditorSignUp onBack={() => setEditorMode(false)} />;
+  return <OwnerSignUp onEditor={() => { window.scrollTo(0, 0); setEditorMode(true); }} />;
+}
+
+function OwnerSignUp({ onEditor }: { onEditor: () => void }) {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false); // 성공 팝업 상태
@@ -132,12 +142,14 @@ export function SignUp() {
     setFormError("");
 
     try {
-      const systemCheckId = `${formData.churchName.trim()}_${formData.department}`;
+      // 교회명은 띄어쓰기 없이 저장(2026-12-03): "곤지암 만나교회" → "곤지암만나교회". 띄어쓰기는 /super에서 운영자만 고침
+      const churchName = formData.churchName.replace(/\s+/g, "");
+      const systemCheckId = `${churchName}_${formData.department}`;
       const systemCheckRef = doc(db, "system_check", systemCheckId);
       const systemCheckSnap = await getDoc(systemCheckRef);
 
       if (systemCheckSnap.exists()) {
-        setFormError("해당 교회의 해당 부서는 이미 등록되어 있어요. 1:1 문의로 도와드릴게요.");
+        setFormError("해당 교회의 해당 부서는 이미 등록되어 있어요. 그 부서 주보를 같이 편집하시려면, 주보 담당자에게 [편집 공유 설정]에서 내 이메일을 넣어 달라고 한 뒤 아래 [편집자로 가입하기]로 가입해 주세요. 그 밖에는 1:1 문의로 도와드릴게요.");
         setLoading(false);
         return;
       }
@@ -157,7 +169,7 @@ export function SignUp() {
       batch.set(userRef, {
         uid,
         email: formData.email,
-        churchName: formData.churchName,
+        churchName,
         department: formData.department,
         congregationSize: formData.congregationSize,
         seniorPastorName: formData.seniorPastorName,
@@ -172,14 +184,14 @@ export function SignUp() {
 
       batch.set(systemCheckRef, {
         registeredUid: uid,
-        churchName: formData.churchName,
+        churchName,
         department: formData.department
       });
 
       const mailTriggerRef = doc(db, "mail_triggers", uid);
       batch.set(mailTriggerRef, {
         type: "JOIN",
-        churchName: formData.churchName,
+        churchName,
         department: formData.department,
         congregationSize: formData.congregationSize,
         seniorPastorName: formData.seniorPastorName,
@@ -234,6 +246,18 @@ export function SignUp() {
         <div className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-center py-8">
           <h1 className="text-[28px] sm:text-[30px] font-black tracking-tight text-[#191F28]">1개월 무료로 시작해요 🎉</h1>
           <p className="mt-2 text-[15px] text-[#6B7684]">교회 부서별 스마트 주보 서비스를 시작하세요</p>
+          {/* 편집자 가입 안내를 위에도 한 번(2026-12-03) — 맨 아래 문구는 그대로 둠. 첫 단계에서만 보임 */}
+          {step === 0 && (
+            <button type="button" onClick={onEditor}
+              className="mt-5 flex w-full items-center gap-3 rounded-2xl bg-[#F2F8FF] px-4 py-3 text-left ring-1 ring-[#3182F6]/15 transition-colors hover:bg-[#E8F3FF]">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[17px] shadow-sm">✉️</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-bold text-[#191F28] break-keep">주보 편집 초대를 받으셨나요?</span>
+                <span className="block text-[12px] text-[#6B7684] break-keep">교회·부서를 고르지 않고 바로 편집자로 가입할 수 있어요</span>
+              </span>
+              <span className="shrink-0 text-[13px] font-bold text-[#3182F6]"><span className="hidden sm:inline">편집자로 가입 </span>→</span>
+            </button>
+          )}
 
           {/* 진행 표시: ①──②──③ */}
           <div className="mt-8 flex items-center">
@@ -264,9 +288,9 @@ export function SignUp() {
                 <>
                   <div>
                     <FieldLabel htmlFor="churchName">교회명</FieldLabel>
-                    <input id="churchName" autoFocus placeholder="ex. 새벽교회" value={formData.churchName} onChange={(e) => set("churchName")(e.target.value)}
+                    <input id="churchName" autoFocus placeholder="ex. 새벽교회" value={formData.churchName} onChange={(e) => set("churchName")(e.target.value.replace(/\s+/g, ""))}
                       className={field} style={errors.churchName ? errField : undefined} />
-                    <ErrorText text={errors.churchName} />
+                    {errors.churchName ? <ErrorText text={errors.churchName} /> : <p className="mt-1.5 text-[12px] text-[#8B95A1]">띄어쓰기 없이 붙여서 입력돼요. (예: 곤지암만나교회)</p>}
                   </div>
                   <div>
                     <FieldLabel>부서</FieldLabel>
@@ -375,6 +399,11 @@ export function SignUp() {
             이미 계정이 있으신가요?{" "}
             <button type="button" onClick={() => leaveTo("/login")} className="font-bold text-[#3182F6] hover:underline">로그인</button>
           </p>
+          {/* 편집자 가입(2026-12-02): 이미 등록된 부서의 주보를 같이 편집할 분 */}
+          <p className="mt-3 text-center text-[13px] text-[#8B95A1]">
+            다른 계정에서 주보 편집 초대를 받으셨나요?{" "}
+            <button type="button" onClick={onEditor} className="font-bold text-[#4E5968] underline underline-offset-2 hover:text-[#191F28]">편집자로 가입하기</button>
+          </p>
         </div>
       </main>
 
@@ -382,7 +411,7 @@ export function SignUp() {
           위: 남색 그라데이션 + 빛나는 원 + 흰 원 안에 체크가 그려짐 / 가운데: 교회 이름 환영 + 무료 기간(끝나는 날짜)
           + 혜택 3가지 / 아래: 파란 "주보 만들러 가기". 뜰 때 종이 꽃가루가 터짐 --- */}
       {/* website 주소에서 가입하면 "교회 사이트 만들러 가기" → 홈페이지 편집 화면(로그인 이어서 bulletin으로 넘어감, routes.tsx) (2026-11-19) */}
-      {showSuccessModal && <WelcomePopup churchName={formData.churchName.trim()} forWebsite={isWebsiteHost()}
+      {showSuccessModal && <WelcomePopup churchName={formData.churchName.replace(/\s+/g, "")} forWebsite={isWebsiteHost()}
         onStart={() => leaveTo(isWebsiteHost() ? "/website-builder" : "/admin")} />}
 
       <KakaoChannelButton />
@@ -463,6 +492,195 @@ function WelcomePopup({ churchName, onStart, forWebsite }: { churchName: string;
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// 편집자 가입(2026-12-02): 교회·부서 없이 "공유받은 주보만 편집"하는 계정
+//  - 이 이메일로 받은 편집 초대(bulletinShares.editorHashes)가 있어야 가입됨
+//  - users/{uid} = { accountType: "editor", 이메일·성함·연락처 } — 자기 주보·체험·결제 없음,
+//    교회·부서 중복 확인(system_check)도 하지 않음 → 이미 등록된 부서의 주보를 같이 편집
+//  - 가입하면 초대한 부서 주보로 바로 전환해서 /admin으로
+// ─────────────────────────────────────────────────────────────
+function EditorSignUp({ onBack }: { onBack: () => void }) {
+  const navigate = useNavigate();
+  const qEmail = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("email") || "" : "";
+  // 짧은 초대 링크(/invite/코드): 주소에 이메일이 없음 → 코드로 초대한 부서를 보여 주고, 넣은 이메일이 초대받은 이메일인지 확인
+  const code = typeof window !== "undefined" ? (window.location.pathname.match(/^\/invite\/([^/]+)/)?.[1] || "") : "";
+  const [invite, setInvite] = useState<EditorInvite | null | undefined>(code ? undefined : null); // undefined: 불러오는 중
+  useEffect(() => {
+    if (!code) return;
+    fetchEditorInvite(code).then((inv) => {
+      setInvite(inv);
+      // 초대받은 이메일을 미리 채움(2026-12-03) — 예전에 복사한 링크는 이메일이 없어서 직접 입력
+      if (inv?.email) setF((x) => (x.email ? x : { ...x, email: inv.email }));
+    }).catch(() => setInvite(null));
+  }, [code]);
+  const [f, setF] = useState({ email: normEmail(qEmail), userName: "", phone: "", password: "", confirmPassword: "" });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+  const [showPw, setShowPw] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [invites, setInvites] = useState<SharedAccount[] | null>(null); // null: 아직 확인 전
+  const [shown, setShown] = useState(false);
+  useEffect(() => { const r = requestAnimationFrame(() => setShown(true)); return () => cancelAnimationFrame(r); }, []);
+  const set = (k: keyof typeof f) => (v: string) => { setF((x) => ({ ...x, [k]: v })); setErrors((e) => ({ ...e, [k]: "" })); setFormError(""); };
+
+  // 이메일을 다 쓰면 초대받은 부서를 찾아서 보여 줌
+  useEffect(() => {
+    const e = normEmail(f.email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { setInvites(null); return; }
+    let stop = false;
+    const t = window.setTimeout(() => {
+      fetchInvitesFor(e).then((list) => { if (!stop) setInvites(list); }).catch(() => { if (!stop) setInvites(null); });
+    }, 350);
+    return () => { stop = true; window.clearTimeout(t); };
+  }, [f.email]);
+
+  const pwMatch = f.confirmPassword.length > 0 && f.password === f.confirmPassword;
+
+  const submit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    const e: Record<string, string> = {};
+    const email = normEmail(f.email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) e.email = "이메일 형식이 올바르지 않아요.";
+    if (!f.userName.trim()) e.userName = "성함을 입력해 주세요.";
+    if (f.phone.replace(/\D/g, "").length < 9) e.phone = "연락처를 끝까지 입력해 주세요.";
+    if (f.password.length < 6) e.password = "비밀번호는 6자 이상으로 만들어 주세요.";
+    if (f.password !== f.confirmPassword) e.confirmPassword = "비밀번호가 일치하지 않아요.";
+    setErrors(e);
+    if (Object.keys(e).length) return;
+
+    setLoading(true); setFormError("");
+    try {
+      if (code && invite && invite.emailHash && (await emailHash(email)) !== invite.emailHash) {
+        setErrors((x) => ({ ...x, email: "초대받은 이메일이 아니에요. 초대받은 이메일 주소로 가입해 주세요." }));
+        setLoading(false); return;
+      }
+      const list = await fetchInvitesFor(email);
+      if (!list.length) {
+        setFormError("이 이메일로 받은 주보 편집 초대가 없어요. 주보 담당자에게 [편집 공유 설정]에서 이 이메일을 넣어 달라고 해 주세요.");
+        setLoading(false); return;
+      }
+      const cred = await createUserWithEmailAndPassword(auth, email, f.password);
+      const uid = cred.user.uid;
+      await setDoc(doc(db, "users", uid), {
+        uid, email, accountType: "editor",
+        userName: f.userName.trim(), phone: f.phone,
+        churchName: "", department: "",
+        createdAt: new Date().toISOString(),
+        isTrialUsed: true, currentBulletinId: null, status: "active",
+      });
+      setActingUid((invite && list.find((x) => x.ownerUid === invite.ownerUid)?.ownerUid) || list[0].ownerUid); // 초대한 부서 주보로 바로
+      navigate("/admin"); window.scrollTo(0, 0);
+    } catch (error: any) {
+      console.error(error);
+      if (error.code === "auth/email-already-in-use") setErrors((x) => ({ ...x, email: "이미 가입된 이메일이에요. 로그인하시면 공유받은 주보가 메뉴에 보여요." }));
+      else if (error.code === "auth/weak-password") setErrors((x) => ({ ...x, password: "비밀번호는 6자 이상으로 만들어 주세요." }));
+      else if (error.code === "auth/invalid-email") setErrors((x) => ({ ...x, email: "이메일 형식이 올바르지 않아요." }));
+      else setFormError("가입 중 문제가 생겼어요. (" + (error.code || error.message) + ")");
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className={`min-h-screen lg:grid lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] bg-white font-sans transition-opacity duration-[420ms] ease-out ${shown ? "opacity-100" : "opacity-0"}`}>
+      <style>{`@keyframes suShake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}`}</style>
+      <AuthShowcase onHome={() => navigate("/")} />
+      <main className="relative flex min-h-screen flex-col px-5 sm:px-10 py-6 sm:py-10 lg:px-16">
+        <button type="button" onClick={onBack}
+          className="flex w-fit items-center gap-1.5 rounded-full px-3 py-2 -ml-3 text-sm font-semibold text-[#4E5968] transition-colors hover:bg-[#F2F4F6]">
+          <ArrowLeft className="h-4 w-4" /> 일반 가입으로
+        </button>
+        <div className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-center py-8">
+          <h1 className="text-[28px] sm:text-[30px] font-black tracking-tight text-[#191F28]">편집자로 가입해요</h1>
+          <p className="mt-2 text-[15px] leading-relaxed text-[#6B7684]">초대받은 부서의 주보를 같이 만들고 고치는 계정이에요.<br />교회·부서를 고르지 않아도 돼요.</p>
+
+          {code && invite === null && (
+            <p className="mt-6 rounded-2xl bg-[#FFF8E6] px-4 py-3 text-[13px] leading-relaxed text-[#8A5A00]">
+              초대 링크를 찾을 수 없어요. 주보 담당자에게 [편집 공유 설정]에서 초대 링크를 다시 복사해 달라고 해 주세요.
+            </p>
+          )}
+          {code && invite && (
+            <div className="mt-6 rounded-2xl bg-[#E8F3FF] px-4 py-3">
+              <p className="text-[12px] font-bold text-[#1B64DA]">편집 초대를 받은 주보</p>
+              <p className="mt-1 text-[15px] font-black text-[#191F28]">{[invite.churchName, invite.department].filter(Boolean).join(" ") || "주보"}</p>
+              <p className="mt-1 text-[12px] text-[#4E5968]">초대받은 이메일 주소로 가입해 주세요.</p>
+            </div>
+          )}
+          {!code && invites && invites.length > 0 && (
+            <div className="mt-6 rounded-2xl bg-[#E8F3FF] px-4 py-3">
+              <p className="text-[12px] font-bold text-[#1B64DA]">편집 초대를 받은 주보</p>
+              {invites.map((x) => (
+                <p key={x.ownerUid} className="mt-1 text-[15px] font-black text-[#191F28]">{[x.churchName, x.department].filter(Boolean).join(" ") || "주보"}</p>
+              ))}
+            </div>
+          )}
+          {invites && invites.length === 0 && !(code && invite) && (
+            <p className="mt-6 rounded-2xl bg-[#FFF8E6] px-4 py-3 text-[13px] leading-relaxed text-[#8A5A00]">
+              이 이메일로 받은 편집 초대가 아직 없어요. 주보 담당자에게 [편집 공유 설정]에서 이 이메일을 넣어 달라고 해 주세요.
+            </p>
+          )}
+
+          <form onSubmit={submit} className="mt-6 space-y-5" noValidate>
+            <div>
+              <FieldLabel htmlFor="ed-email" hint="초대받은 이메일 · 로그인 아이디">이메일</FieldLabel>
+              <input id="ed-email" type="email" autoComplete="email" placeholder="example@church.com" value={f.email} onChange={(e) => set("email")(e.target.value)}
+                className={field} style={errors.email ? errField : undefined} />
+              <ErrorText text={errors.email} />
+            </div>
+            <div>
+              <FieldLabel htmlFor="ed-name">성함</FieldLabel>
+              <input id="ed-name" placeholder="성함을 입력하세요" value={f.userName} onChange={(e) => set("userName")(e.target.value)}
+                className={field} style={errors.userName ? errField : undefined} />
+              <ErrorText text={errors.userName} />
+            </div>
+            <div>
+              <FieldLabel htmlFor="ed-phone" hint="계정 찾기용">연락처</FieldLabel>
+              <input id="ed-phone" type="tel" inputMode="numeric" placeholder="010-0000-0000" maxLength={13} value={f.phone}
+                onChange={(e) => set("phone")(formatPhoneNumber(e.target.value))}
+                className={field} style={errors.phone ? errField : undefined} />
+              <ErrorText text={errors.phone} />
+            </div>
+            <div>
+              <FieldLabel htmlFor="ed-pw" hint="6자 이상">비밀번호</FieldLabel>
+              <div className="relative">
+                <input id="ed-pw" type={showPw ? "text" : "password"} autoComplete="new-password" placeholder="비밀번호 입력" value={f.password} onChange={(e) => set("password")(e.target.value)}
+                  className={`${field} pr-12`} style={errors.password ? errField : undefined} />
+                <button type="button" aria-label={showPw ? "비밀번호 숨기기" : "비밀번호 보기"} onClick={() => setShowPw((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full text-[#8B95A1] transition-colors hover:bg-[#E5E8EB] hover:text-[#4E5968]">
+                  {showPw ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}
+                </button>
+              </div>
+              <ErrorText text={errors.password} />
+            </div>
+            <div>
+              <FieldLabel htmlFor="ed-pw2">비밀번호 확인</FieldLabel>
+              <input id="ed-pw2" type={showPw ? "text" : "password"} autoComplete="new-password" placeholder="한 번 더 입력" value={f.confirmPassword} onChange={(e) => set("confirmPassword")(e.target.value)}
+                className={field} style={errors.confirmPassword ? errField : pwMatch ? { borderColor: "#00A661", background: "#fff" } : undefined} />
+              <ErrorText text={errors.confirmPassword} />
+            </div>
+
+            {formError && (
+              <div className="flex items-start gap-2 rounded-2xl bg-[#FFEEEE] px-4 py-3 text-[13px] font-semibold text-[#F04452]" style={{ animation: "suShake .35s ease-in-out" }}>
+                <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#F04452] text-[10px] font-black text-white">!</span>{formError}
+              </div>
+            )}
+
+            <button type="submit" disabled={loading}
+              className="flex h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-[#3182F6] text-[17px] font-bold text-white shadow-[0_8px_20px_rgba(49,130,246,0.25)] transition-all hover:bg-[#1B64DA] active:scale-[0.98] disabled:opacity-70">
+              {loading ? (<><span className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />가입 중…</>) : "편집자로 가입하기"}
+            </button>
+          </form>
+
+          <p className="mt-8 text-center text-[14px] text-[#6B7684]">
+            이미 계정이 있으신가요?{" "}
+            <button type="button" onClick={() => navigate("/login")} className="font-bold text-[#3182F6] hover:underline">로그인</button>
+          </p>
+        </div>
+      </main>
+      <KakaoChannelButton />
     </div>
   );
 }

@@ -16,6 +16,7 @@ import {
   verificationCode, withFavicon, denominationId,
 } from "./bulletinSeo";
 import {churchSitePage, churchSitePaths, churchSiteRss} from "./churchSiteSeo";
+import {ytGetText} from "./ytHttp";
 
 admin.initializeApp();
 
@@ -951,13 +952,11 @@ export const fetchYoutubeChannelName = functions.https.onRequest(
       return;
     }
     try {
-      const resp = await fetch(channelUrl, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        },
+      // 유튜브 헤더가 커져서 기본 fetch는 실패 → ytGetText(헤더 64KB, 2026-12-02)
+      const html = await ytGetText(channelUrl, {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
       });
-      const html = await resp.text();
       const match = html.match(
         /<meta property="og:title" content="([^"]*)"/
       );
@@ -985,10 +984,10 @@ const ytLiveNow = async (channelId: string) => {
   if (hit && Date.now() - hit.t < 2 * 60 * 1000) return hit.live;
   let live: {id: string; title: string} | null = null;
   try {
-    const html = await (await fetch(
+    const html = await ytGetText(
       `https://www.youtube.com/channel/${channelId}/live`,
-      {headers: {"User-Agent": YT_UA, "Accept-Language": "ko"}}
-    )).text();
+      {"User-Agent": YT_UA, "Accept-Language": "ko"}
+    );
     const id = (html.match(
       /<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})"/ // eslint-disable-line max-len
     ) || [])[1];
@@ -1011,10 +1010,29 @@ const ytLiveNow = async (channelId: string) => {
 // 교회 홈페이지에서 부를 때(site=주소): 받은 영상 목록을 그 교회 사이트 데이터에 저장해 둠
 // (채널 = ytVideos, 지난 설교 재생목록 = ytPlaylist) → 다음 방문자는 사이트 데이터와 함께 바로
 // 받아서 이 함수를 부르지 않음. 홈페이지는 저장본이 1시간보다 오래됐을 때만 이 함수를 부름
-// (방문이 없으면 호출도 없음). 이미 1시간 안에 같은 주소로 저장돼 있으면 다시 쓰지 않음
-const YT_SITE_TTL = 60 * 60 * 1000;
+// (방문이 없으면 호출도 없음). 이미 10분 안에 같은 목록으로 저장돼 있으면 다시 쓰지 않음
+// (2026-12-04) 1시간 → 10분, 그리고 영상 목록이 바뀌었으면 10분 안이어도 저장
+//  — 새 영상이 홈페이지에 늦게 나오던 문제
+const YT_SITE_TTL = 10 * 60 * 1000;
+const YT_CACHE_MS = 10 * 60 * 1000; // 서버 기억(채널·재생목록 영상 목록) 30분 → 10분
 const YT_MAX = 24; // 홈페이지에 보여 줄 영상 최대 개수(주 1개면 약 6개월치)
-type YtItem = {id: string; title: string; published: string; short: boolean};
+type YtItem = {
+  id: string; title: string; published: string; short: boolean; views?: number;
+};
+// 제목이 같은 영상이 여러 개면 조회수가 가장 많은 하나만(2026-12-04).
+// 예배 실시간 방송을 켰다 끄거나 예약만 하고 안 켠 방송(0초 · 19초)이 같은 제목으로
+// 공개로 남아 홈페이지에 같은 영상이 3개씩 나오던 문제. 조회수가 같으면 더 최근 것
+const ytDedupe = (list: YtItem[]): YtItem[] => {
+  const key = (t: string) => t.replace(/\s+/g, " ").trim();
+  const best = new Map<string, YtItem>();
+  for (const v of list) {
+    const k = key(v.title);
+    if (!k) continue;
+    const cur = best.get(k);
+    if (!cur || (v.views || 0) > (cur.views || 0)) best.set(k, v);
+  }
+  return list.filter((v) => !key(v.title) || best.get(key(v.title)) === v);
+};
 const saveYtToSite = async (
   slug: string, field: "ytVideos" | "ytPlaylist" | "ytShorts", url: string,
   videos: unknown[]
@@ -1025,7 +1043,10 @@ const saveYtToSite = async (
     const snap = await ref.get();
     if (!snap.exists) return;
     const cur = snap.get(field) || {};
-    if (cur.url === url && Date.now() - Number(cur.t || 0) < YT_SITE_TTL) {
+    const ids = (a: unknown) => (Array.isArray(a) ? a : [])
+      .map((x) => String((x as {id?: string})?.id || "")).join(",");
+    if (cur.url === url && Date.now() - Number(cur.t || 0) < YT_SITE_TTL &&
+      ids(cur.videos) === ids(videos)) {
       return;
     }
     await ref.update({[field]: {url, t: Date.now(), videos}});
@@ -1059,6 +1080,9 @@ const ytFeed = async (query: string): Promise<YtItem[]> => {
       published: (m[1].match(/<published>([^<]+)/) || [])[1] || "",
       // 쇼츠는 RSS 링크가 /shorts/영상ID 형태
       short: /<link rel="alternate" href="[^"]*\/shorts\//.test(m[1]),
+      // 조회수(같은 제목 영상 중 하나 고를 때 씀)
+      views: Number(
+        (m[1].match(/<media:statistics views="(\d+)"/) || [])[1] || 0),
     }))
     .filter((v) => v.id);
 };
@@ -1068,8 +1092,8 @@ const ytFeed = async (query: string): Promise<YtItem[]> => {
 const ytFillFromPage = async (pageUrl: string, videos: YtItem[]) => {
   if (videos.length >= YT_MAX) return;
   try {
-    const html = await (await fetch(pageUrl,
-      {headers: {"User-Agent": YT_UA, "Accept-Language": "ko"}})).text();
+    const html = await ytGetText(pageUrl,
+      {"User-Agent": YT_UA, "Accept-Language": "ko"});
     const seen = new Set(videos.map((v) => v.id));
     for (const seg of html.split("\"lockupViewModel\":{").slice(1)) {
       const id = (seg.match(
@@ -1119,9 +1143,8 @@ export const youtubeVideos = functions.https.onRequest(async (req, res) => {
       let cid = ytIdCache.get(channelUrl) ||
         (channelUrl.match(/\/channel\/(UC[\w-]{22})/) || [])[1] || "";
       if (!cid) {
-        const html = await (await fetch(channelUrl, {
-          headers: {"User-Agent": YT_UA, "Accept-Language": "ko"},
-        })).text();
+        const html = await ytGetText(channelUrl,
+          {"User-Agent": YT_UA, "Accept-Language": "ko"});
         cid = (
           html.match(/"externalId":"(UC[\w-]{22})"/) ||
           html.match(/"channelId":"(UC[\w-]{22})"/) || []
@@ -1146,11 +1169,11 @@ export const youtubeVideos = functions.https.onRequest(async (req, res) => {
   const field = playlistId ? "ytPlaylist" : "ytVideos";
   const hit = ytCache.get(channelUrl);
   const cachedId = ytIdCache.get(channelUrl);
-  if (hit && Date.now() - hit.t < 30 * 60 * 1000) {
+  if (hit && Date.now() - hit.t < YT_CACHE_MS) {
     const live = wantLive && cachedId ? await ytLiveNow(cachedId) : null;
     await saveYtToSite(siteSlug, field, channelUrl, hit.videos);
     res.set("Cache-Control", wantLive ?
-      "public, max-age=60" : "public, max-age=1800");
+      "public, max-age=60" : "public, max-age=600");
     res.json({videos: hit.videos, live});
     return;
   }
@@ -1164,9 +1187,8 @@ export const youtubeVideos = functions.https.onRequest(async (req, res) => {
     } else {
       channelId = (channelUrl.match(/\/channel\/(UC[\w-]{22})/) || [])[1] || "";
       if (!channelId) {
-        const html = await (await fetch(channelUrl, {
-          headers: {"User-Agent": YT_UA, "Accept-Language": "ko"},
-        })).text();
+        const html = await ytGetText(channelUrl,
+          {"User-Agent": YT_UA, "Accept-Language": "ko"});
         channelId = (
           html.match(/"externalId":"(UC[\w-]{22})"/) ||
           html.match(/<meta itemprop="identifier" content="(UC[\w-]{22})"/) ||
@@ -1182,13 +1204,13 @@ export const youtubeVideos = functions.https.onRequest(async (req, res) => {
         `https://www.youtube.com/channel/${channelId}/videos`, videos);
       ytIdCache.set(channelUrl, channelId);
     }
-    videos = videos.slice(0, YT_MAX);
+    videos = ytDedupe(videos).slice(0, YT_MAX);
     // 빈 결과는 기억하지 않음(다음 방문 때 다시 가져오게)
     if (videos.length) ytCache.set(channelUrl, {t: Date.now(), videos});
     await saveYtToSite(siteSlug, field, channelUrl, videos);
     const live = wantLive && channelId ? await ytLiveNow(channelId) : null;
     res.set("Cache-Control", wantLive ?
-      "public, max-age=60" : "public, max-age=1800");
+      "public, max-age=60" : "public, max-age=600");
     res.json({videos, live});
   } catch (error) {
     console.error("유튜브 영상 목록 가져오기 실패:", error);
@@ -1278,7 +1300,11 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
   }
 
   const pathSegments = req.path.split("/");
-  const bulletinId = pathSegments[pathSegments.length - 1];
+  // 이번 주 찬양(/view/{id}/praise, 2026-12-03): 찬양팀 톡방 링크 미리보기용
+  const isPraise = viewSub === "praise" && !!viewId;
+  const bulletinId = isPraise ?
+    viewId :
+    pathSegments[pathSegments.length - 1];
 
   let churchName = "우리 교회";
   let description = "스마트 모바일 주보를 확인해보세요.";
@@ -1365,13 +1391,24 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
           (typeof bulletinData.title === "string" && bulletinData.title) ||
           (typeof bulletinData.subtitle === "string" && bulletinData.subtitle);
         if (sermon) description = `이번 주 말씀 — ${sermon}`;
+        if (isPraise) {
+          const date = typeof bulletinData.date === "string" ?
+            bulletinData.date : "";
+          description = `${date ? date + " " : ""}찬양 콘티와 찬양 영상`;
+          const conti = bulletinData.praiseConti;
+          if (typeof conti === "string" && /^https:\/\//.test(conti)) {
+            imageUrl = conti;
+          }
+        }
       }
     } catch (error) {
       console.error("Firestore 조회 에러:", error);
     }
   }
 
-  const ogTitle = `${churchName} 온라인주보 | STAYON_온라인 주보`;
+  const ogTitle = isPraise ?
+    `${churchName} 이번 주 찬양` :
+    `${churchName} 온라인주보 | STAYON_온라인 주보`;
 
   // 1. 카카오톡 등 크롤러 봇인 경우: 각 교회별 맞춤 OG 태그가 담긴 HTML 반환
   if (BOT_AGENT_REGEX.test(userAgent)) {
@@ -1384,7 +1421,7 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
         <meta property="og:type" content="website" />
         <meta property="og:title" content="${ogTitle}" />
         <meta property="og:description" content="${description}" />
-        <meta property="og:url" content="https://bulletin.stayon-platform.com/view/${bulletinId}" />
+        <meta property="og:url" content="https://bulletin.stayon-platform.com/view/${bulletinId}${isPraise ? "/praise" : ""}" />
         <meta property="og:image" content="${imageUrl}" />
       </head>
       <body>
@@ -2693,3 +2730,16 @@ export {onPaperJuboUpload} from "./paperJuboNotify";
 export {suggestShortsHooks} from "./shortsHooks";
 // 수련회 신청자 → 구글 시트 자동 추가(2026-11-30)
 export {onRetreatApplication, retreatSheetCheck} from "./retreatSheet";
+// 수련회 신청서 주민번호 보호(2026-12-01)
+// 암호화 보관 · 보기 기록 · 30일 뒤 삭제 · 기존 데이터 정리
+export {
+  retreatRrnReveal, retreatRrnPurge, retreatRrnMigrate,
+} from "./retreatRrn";
+// 주보 편집 공유: 공유한 이메일 가입 여부(가입됨 / 초대 대기)(2026-12-02)
+export {shareEmailStatus} from "./shareStatus";
+// 편집자 가입 알림 메일: "○○ 부서의 초대로 ○○님이 편집자로 가입"(2026-12-02)
+export {onEditorJoin} from "./editorJoinNotify";
+// /super 회원 탈퇴 현황: 로그인 계정은 있는데 회원 정보가 없는 계정(운영자만, 읽기 전용)(2026-12-03)
+export {withdrawnMembers} from "./withdrawnMembers";
+// 요금제 등급 공개 사본: users.status → planTiers/{uid}(성도 화면 기능 잠금용)(2026-12-04)
+export {mirrorPlanTier} from "./planTiers";

@@ -41,9 +41,12 @@ export const sendCustomerEmail = async (
   }
 };
 
+// fromName: 받은편지함에 보이는 보내는 사람 이름(기본 "주보 플랫폼 관리자").
+// 교회 홈페이지 [배포] 알림은 "홈페이지 플랫폼 관리자"(2026-12-04)
 export const sendAdminEmail = async (
   subject: string,
-  htmlContent: string
+  htmlContent: string,
+  fromName = "주보 플랫폼 관리자"
 ) => {
   const gmailUser = process.env.GMAIL_USER;
   const gmailPass = process.env.GMAIL_PASS;
@@ -63,7 +66,7 @@ export const sendAdminEmail = async (
   });
 
   const mailOptions = {
-    from: `"주보 플랫폼 관리자" <${gmailUser}>`,
+    from: `"${fromName}" <${gmailUser}>`,
     to: gmailUser,
     subject: subject,
     html: htmlContent,

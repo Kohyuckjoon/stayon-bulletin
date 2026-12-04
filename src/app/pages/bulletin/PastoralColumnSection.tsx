@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { ChevronRight, Plus } from "lucide-react";
-import { doc, getDoc } from "firebase/firestore";
-import { db } from "../../../firebase";
 import { fetchPastoralColumns, type PastoralColumn } from "../../../utils/pastoralColumns";
-import { hasTierOrAbove } from "../../../utils/subscriptionTier";
+import { fetchPlanTier, planAllows } from "../../../utils/planGate"; // 등급은 공개 사본에서(2026-12-04)
 
 // 주보 화면(BulletinView 및 두 아이보리 템플릿) 가장 하단에 공통으로 붙는 "목회 칼럼" 섹션.
 // - 프로 요금제 미만이면 통째로 안 보임(entitled === false) - 데이터는 그대로 유지, 등급
@@ -40,14 +38,15 @@ export function PastoralColumnSection({
     if (!authorId || !enabled) { setLoaded(true); return; }
     (async () => {
       try {
-        const [list, uSnap] = await Promise.all([
+        // 목회 칼럼: 스탠다드부터(2026-12-04, 예전엔 프로). 회원 정보 대신 공개 등급(planTiers)을 읽음 —
+        // 로그인 안 한 성도는 회원 정보를 못 읽어서 칼럼이 안 보이던 문제도 같이 해결
+        const [list, status] = await Promise.all([
           fetchPastoralColumns(authorId, 4),
-          getDoc(doc(db, "users", authorId)),
+          fetchPlanTier(authorId),
         ]);
         if (cancelled) return;
         setColumns(list);
-        const status = uSnap.exists() ? (uSnap.data() as { status?: string })?.status : undefined;
-        setEntitled(hasTierOrAbove(status, "pro"));
+        setEntitled(planAllows(status, "standard"));
       } catch (e) {
         console.error("목회 칼럼 조회 실패:", e);
       } finally {

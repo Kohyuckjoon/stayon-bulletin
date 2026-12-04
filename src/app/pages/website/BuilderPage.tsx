@@ -9,8 +9,9 @@ import { getExpiryInfo, getPlanTierMeta, type ExpiryInfo } from '../../../utils/
 import { getChurchSite, getChurchSitesByOwner, createChurchSite, updateChurchSite, publishChurchSite, extendChurchSiteAccess, extractYoutubeId, MENU_ITEMS as menuItems, ChurchSite } from '../../../utils/churchSite'
 import { checkSlugFormat, isSlugTaken, confirmPermanentAddress } from '../../../utils/slugValidation'
 import { DEFAULT_DENOMINATION, NO_DENOMINATION, resolveDenomination, hasDenominationBranch } from '../../../utils/denominations'
-import { fetchOwnerData, builderDefaultsFromBulletin, BuilderDefaults, presetSrc } from '../../../utils/churchSiteContent'
+import { fetchOwnerData, builderDefaultsFromBulletin, latestBulletinSermon, BuilderDefaults, presetSrc } from '../../../utils/churchSiteContent'
 import { isOperatorEmail } from '../../../utils/operator'
+import { fetchSharedWithMe } from '../../../utils/actingAccount'
 import { MANAGED_PLANS, PRICING_MATRIX, SELF_PLAN_REFUND } from '../../../utils/pricingMatrix'
 import { isWebsiteHost, bulletinUrlWithLogin, prefetchLoginToken } from '../../../utils/websiteHost'
 // 편집 화면 공통 사이드바 부품(주보 편집 화면과 같이 씀)
@@ -27,6 +28,10 @@ import { PaperJuboGate, PAPER_JUBO_LOCKED } from './paperJubo/PaperJuboGate'
 import { PaperUploadList } from './paperJubo/PaperUploadList'
 import { ImageFocusPicker } from './ImageFocusPicker'
 import { GraceAdminCard } from './GraceAdminCard'
+import { SiteShareDialog } from './SiteShareDialog' // 편집 공유(2026-12-03)
+import { SyncStamp, SyncSummary } from '../../components/SyncStamp' // 주보 ↔ 홈페이지 고친 시각 표시(2026-12-01)
+import { recordEdits, siteShared, watchSync, type SyncDoc, type SharedKey } from '../../../utils/infoSync'
+import { NewsBulkDialog } from '../../components/NewsBulkDialog' // 교회 소식 텍스트로 한꺼번에 입력(주보 편집과 같은 창, 2026-12-01)
 import { BANNER_PAGES, BANNER_PRESETS, defaultBannerPhoto, resolveBannerColors, bannerTextIsDark, cropToBannerBlob, type BannerMode } from '../../../utils/pageBanners'
 import { syncDate, siteNewsLines, cleanSermon, dotDate, findBulletinTargets, applyBulletinTarget, BulletinSyncTarget } from '../../../utils/weeklySync'
 
@@ -38,6 +43,8 @@ const PREVIEW_WIDTH = 1280
 const SITE_DOMAIN_SUFFIX = '.stayon-platform.com'
 const GALLERY_MAX_IMAGES = 10
 const ALBUM_MAX_PHOTOS = 50
+const COLUMN_MAX_PHOTOS = 5 // 목회 칼럼 한 편에 사진 최대 5장(2026-12-01)
+type ColumnItem = { id: string; title: string; date: string; photos: string[]; content: string } // 목회 칼럼(앨범과 별개)
 interface AlbumItem { id: string; title: string; date: string; photos: string[] }
 type WeeklySermon = { title: string; scripture: string; preacher: string; date: string }
 const EMPTY_WEEKLY: WeeklySermon = { title: '', scripture: '', preacher: '', date: '' }
@@ -218,9 +225,47 @@ function NewsLinesEditor({ lines, onChange }: { lines: NewsLine[]; onChange: (v:
   )
 }
 
+function BulletinNewsList({ rows, siteDates, showDate }: { rows: BulletinNewsRow[]; siteDates: Set<string>; showDate: (d: string) => string }) {
+  const [more, setMore] = useState(false)
+  // 같은 날짜에 홈페이지에서 직접 쓴 소식이 있으면 홈페이지에는 그쪽이 나옴(churchSiteContent 규칙과 같음)
+  const list = [...rows].sort((a, b) => showDate(b.date).localeCompare(showDate(a.date)))
+  const shown = more ? list : list.slice(0, 5)
+  return (
+    <div style={{ marginTop: 18 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
+        <p style={{ fontSize: 13, fontWeight: 700, color: '#374151' }}>주보에서 가져온 소식 <span style={{ color: THEME.muted, fontWeight: 500 }}>{list.length}건</span></p>
+        {list.length > 5 && <button type="button" onClick={() => setMore((v) => !v)}
+          style={{ fontSize: 13, fontWeight: 700, color: THEME.navy, background: '#F1F5F9', border: 'none', borderRadius: 999, padding: '7px 14px', cursor: 'pointer', fontFamily: 'inherit' }}>{more ? '접기' : `전체 ${list.length}건 보기`}</button>}
+      </div>
+      <p style={{ fontSize: 12, color: THEME.muted, marginBottom: 8 }}>온라인 주보를 발행하면 그 주보의 교회 소식이 홈페이지에 자동으로 나와요. 고치려면 <b>주보에서 고치기</b>를 눌러 주세요.</p>
+      <div style={{ borderTop: '2px solid #111827' }}>
+        {shown.map((r) => {
+          const hidden = siteDates.has(showDate(r.date))
+          return (
+            <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 6px', borderBottom: `1px solid ${THEME.border}`, opacity: hidden ? 0.5 : 1 }}>
+              <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 800, color: '#6B7280', background: '#F3F4F6', borderRadius: 6, padding: '3px 7px' }}>주보</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <p style={{ fontSize: 14, fontWeight: 700, color: '#111827' }}>{showDate(r.date)} 교회 소식</p>
+                <p style={{ fontSize: 12.5, color: THEME.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {hidden ? '같은 날짜에 홈페이지에서 쓴 소식이 있어서 홈페이지에는 그쪽이 나와요' : `${r.titles[0] || '소식'}${r.titles.length > 1 ? ` 외 ${r.titles.length - 1}건` : ''}`}
+                </p>
+              </div>
+              <a href={`/admin/editor/${r.id}`} target="_blank" rel="opener"
+                style={{ flexShrink: 0, fontSize: 13, fontWeight: 700, color: '#2563EB', textDecoration: 'none' }}>주보에서 고치기 →</a>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 // "매주 업데이트" 탭의 교회 소식: 발행 날짜(달력) + 1번·2번… 소식을 쓰고 [소식 등록]하면 목록에 쌓임.
 // 아래 표에서 지난 소식을 복사·수정·삭제(10개씩 넘김). 홈페이지에는 저장을 눌러야 반영
-function NewsManager({ items: rawItems, onChange }: { items: NewsItem[]; onChange: (v: NewsItem[]) => void }) {
+// 주보에서 가져온 교회 소식(2026-12-01) — "주보와 연동·주보와 다르게"인 교회는 발행한 주보의 교회 소식이 홈페이지에 자동으로 나옴.
+// 편집 화면 목록에도 같이 보여 줘서 "목록은 비었는데 홈페이지엔 소식이 있네?"를 없앰. 고치기는 그 주보 편집 화면에서
+type BulletinNewsRow = { id: string; date: string; titles: string[] }
+function NewsManager({ items: rawItems, onChange, bulletinNews = [] }: { items: NewsItem[]; onChange: (v: NewsItem[]) => void; bulletinNews?: BulletinNewsRow[] }) {
   // id가 없는 소식(예전 데이터)이 섞여 있으면 목록이 겹쳐 그려지는 문제가 있어서, 여기서 항상 서로 다른 id를 붙여 씀
   const seen = new Set<string>()
   const items = rawItems.map((n, i) => {
@@ -233,6 +278,7 @@ function NewsManager({ items: rawItems, onChange }: { items: NewsItem[]; onChang
   const [draftDate, setDraftDate] = useState(today())
   const [draftLines, setDraftLines] = useState<NewsLine[]>([{ title: '', content: '' }])
   const [draftNotice, setDraftNotice] = useState('') // 전체 안내(번호 없음)
+  const [bulkOpen, setBulkOpen] = useState(false) // 텍스트로 한꺼번에 입력 창
   const [editId, setEditId] = useState<string | null>(null)
   // 편집 화면 목록은 최근 5건만(2026-11-25). 나머지는 "더보기 →" → 전체 화면(표/카드 · 검색 · 한 쪽 10건)
   const SHOW = 5
@@ -348,6 +394,17 @@ function NewsManager({ items: rawItems, onChange }: { items: NewsItem[]; onChang
           <label style={{ fontSize: 13, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 6 }}>발행 날짜</label>
           <DatePickerField value={draftDate} onChange={setDraftDate} />
         </div>
+        {/* 텍스트로 한꺼번에 입력: 붙여 넣은 글을 전체 안내 + 1번·2번… 소식으로 나눠 채움 */}
+        <button type="button" onClick={() => setBulkOpen(true)}
+          style={{ display: 'block', marginBottom: 10, background: 'white', border: '1px solid #FDBA74', borderRadius: 10, padding: '8px 14px', fontSize: 13, fontWeight: 700, color: '#EA580C', cursor: 'pointer' }}>
+          📋 텍스트로 한꺼번에 입력 <span style={{ fontWeight: 500, color: THEME.muted }}>(한글·카톡에서 복사해 붙여넣기)</span>
+        </button>
+        <NewsBulkDialog open={bulkOpen} onOpenChange={setBulkOpen}
+          hasExisting={!!draftNotice.trim() || draftLines.some((l) => l.title.trim() || l.content.trim())}
+          onApply={(r) => {
+            setDraftNotice(r.intro)
+            setDraftLines(r.items.length ? r.items.map((it) => ({ title: it.title, content: it.content })) : [{ title: '', content: '' }])
+          }} />
         <NewsNoticeEditor value={draftNotice} onChange={setDraftNotice} />
         <NewsLinesEditor lines={draftLines} onChange={setDraftLines} />
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
@@ -363,13 +420,15 @@ function NewsManager({ items: rawItems, onChange }: { items: NewsItem[]; onChang
           )}
         </div>
         {sorted.length === 0 ? (
-          <p style={{ fontSize: 13, color: THEME.muted, padding: '16px 0' }}>아직 등록된 소식이 없어요.</p>
+          <p style={{ fontSize: 13, color: THEME.muted, padding: '16px 0' }}>{bulletinNews.length ? '홈페이지에서 직접 쓴 소식은 없어요.' : '아직 등록된 소식이 없어요.'}</p>
         ) : (
           <div style={{ borderTop: '2px solid #111827' }}>
             {!allOpen && sorted.slice(0, SHOW).map((n) => renderRow(n))}
           </div>
         )}
       </div>
+
+      {bulletinNews.length > 0 && <BulletinNewsList rows={bulletinNews} siteDates={new Set(items.map((n) => showDate(n.date)))} showDate={showDate} />}
 
       {/* 전체 소식 화면(편집 화면 위에 꽉 차게): 표 / 카드 보기 · 검색 · 한 쪽 10건. 고친 내용은 편집 화면 "저장"으로 반영 */}
       {allOpen && (
@@ -460,18 +519,32 @@ function OnOffSwitch({ on, onChange }: { on: boolean; onChange: (v: boolean) => 
 
 // "매주 업데이트" 탭의 이번 주 말씀 카드. 주보 플랫폼과 연동 중인 교회는 주보 설교가 먼저 나오므로 안내만 보여 줌
 // heading·help를 바꿔 "다음 주 말씀" 카드로도 씀. enabled/onToggle을 주면 제목 오른쪽에 ON/OFF 스위치(끄면 홈페이지 말씀/영상 화면에서 그 카드가 안 보임)
-function WeeklySermonCard({ value, onChange, fromBulletin, heading = '이번 주 말씀', help, enabled, onToggle }: {
+function WeeklySermonCard({ value: saved, onChange, fromBulletin, bulletinSermon, heading = '이번 주 말씀', help, enabled, onToggle }: {
   value: WeeklySermon; onChange: (v: WeeklySermon) => void; fromBulletin: boolean
+  bulletinSermon?: WeeklySermon | null
   heading?: string; help?: React.ReactNode; enabled?: boolean; onToggle?: (v: boolean) => void
 }) {
+  // (2026-12-04) 주보와 연동 중이고 더 최근 주보 설교가 있으면(칸이 비었거나 칸 날짜가 더 옛날) 그 설교를 칸에 보여 줌.
+  //  홈페이지에는 실제로 그 주보 설교가 나가는데, 칸에는 지난주 내용이 남아 있어 헷갈렸음.
+  //  그대로 두면 저장해도 칸 값은 안 바뀌고(주보를 따라감), 고치기 시작하면 그 내용이 칸에 들어감(같은 날짜 → 홈페이지에 고친 내용)
+  const fromB = !!(bulletinSermon && bulletinSermon.date && (!syncDate(saved.date) || syncDate(saved.date) < syncDate(bulletinSermon.date)))
+  const value = fromB ? bulletinSermon! : saved
   const set = (k: keyof WeeklySermon) => (v: string) => onChange({ ...value, [k]: v })
+  const md = (d: string) => { const x = syncDate(d).split('-'); return x.length === 3 ? `${Number(x[1])}월 ${Number(x[2])}일` : d }
   return (
     <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, marginBottom: 6 }}>
         <h3 style={{ fontWeight: 700, color: THEME.navy, fontSize: 16 }}>{heading}</h3>
         {onToggle && <OnOffSwitch on={!!enabled} onChange={onToggle} />}
       </div>
-      <p style={{ color: THEME.muted, fontSize: 13, marginBottom: fromBulletin ? 10 : 20, lineHeight: 1.6 }}>{help ?? <>홈페이지 <b>말씀/영상</b> 화면의 "이번 주 말씀"과 <b>온라인 예배</b> 화면 오른쪽에 나와요. 매주 바꿔 주세요.</>}{onToggle && !enabled && <b style={{ color: '#DC2626' }}> (지금 꺼져 있어서 홈페이지 말씀/영상 화면에 안 보여요)</b>}</p>
+      <p style={{ color: THEME.muted, fontSize: 13, marginBottom: fromBulletin ? 10 : 20, lineHeight: 1.6 }}>{help ?? (fromBulletin
+        ? <>홈페이지 <b>홈</b>·<b>말씀/영상</b>·<b>온라인 예배</b> 화면에 이번 주 설교로 나와요. 온라인 주보를 발행하면 주보 설교로 <b>자동으로 바뀌어요</b>.</>
+        : <>홈페이지 <b>홈</b>·<b>말씀/영상</b>·<b>온라인 예배</b> 화면에 이번 주 설교로 나와요. 매주 바꿔 주세요.</>)}{onToggle && !enabled && <b style={{ color: '#DC2626' }}> (지금 꺼져 있어서 홈페이지 말씀/영상 화면에 안 보여요)</b>}</p>
+      {fromB && (
+        <p style={{ fontSize: 12.5, color: '#065F46', background: '#ECFDF5', borderRadius: 8, padding: '8px 10px', marginBottom: 10, lineHeight: 1.5 }}>
+          ✓ <b>{md(bulletinSermon!.date)} 주보</b>에서 가져온 설교예요. 홈페이지에 이대로 나와요. 고쳐서 저장하면 고친 내용이 나와요.
+        </p>
+      )}
       {fromBulletin && (
         <p style={{ fontSize: 12.5, color: '#1E3A8A', background: '#EFF6FF', borderRadius: 8, padding: '8px 10px', marginBottom: 16, lineHeight: 1.5 }}>
           날짜가 같은 주보가 있으면 <b>여기 적은 내용</b>이 홈페이지에 나오고, 저장할 때 <b>주보에도 반영할지</b> 물어봐요. 날짜가 다르면 더 최근 날짜의 설교가 먼저 나와요.
@@ -589,12 +662,12 @@ const PREVIEW_BY_HEADING: [string, string][] = [
   ['담임 목사', '/about/pastor'], ['교회 연혁', '/about/history'], ['섬기는 사람들', '/about/staff'], ['중직자', '/about/staff'],
   ['새가족', '/about/newcomer'], ['오시는 길', '/location'], ['교회 전경', '/about'], ['교회 소개 영상', '/'], ['교회 소개', '/about'],
   ['예배 안내', '/worship'], ['유튜브', '/sermons'], ['예배 영상', '/sermons'], ['다음 주 말씀', '/sermons'], ['이번 주 말씀', '/'],
-  ['교회 주보', '/bulletins'], ['온라인 주보', '/jubo'], ['교회 소식', '/news'], ['앨범', '/album'], ['교회 일정', '/schedule'],
+  ['교회 주보', '/bulletins'], ['온라인 주보', '/jubo'], ['교회 소식', '/news'], ['앨범', '/album'], ['목회 칼럼', '/column'], ['교회 일정', '/schedule'],
   ['주일학교', '/education'], ['찬양팀', '/praise'], ['나눔', '/grace'], ['은혜', '/grace'],
   ['화면', '/'], ['홈 화면', '/'], ['비전', '/'], ['메인', '/'], ['교회 기본 정보', '/'], ['메뉴 구성', '/'], ['SNS', '/'],
 ]
 // 탭을 바꿨을 때 처음 보여 줄 페이지
-const PREVIEW_BY_TAB: Record<string, string> = { settings: '/', weekly: '/', home: '/', about: '/about', worship: '/worship', edu: '/education', board: '/grace' }
+const PREVIEW_BY_TAB: Record<string, string> = { settings: '/', weekly: '/', home: '/', about: '/about', worship: '/worship', edu: '/education', board: '/grace', album: '/album', column: '/column' }
 
 // 주일예배 기본 디자인 10종(public/worship-presets, 1600×1200). 홈페이지 사진 칸은 https 주소만 받아서 전체 주소로 저장
 const WORSHIP_PRESETS = Array.from({ length: 10 }, (_, i) => ({
@@ -691,7 +764,8 @@ const uploadImageAndGetUrl = async (
   const ext = mime === 'image/png' ? 'png' : 'jpg'
   const path = `churchSiteUploads/${uid}/${fieldKey}-${Date.now()}.${ext}`
   const fileRef = storageRef(storage, path)
-  await uploadBytes(fileRef, blob)
+  // 파일 이름이 매번 달라서(시각 포함) 오래 저장해 둬도 됨 → 다시 방문할 때 사진을 새로 안 받음(첫 화면 빨라짐, 2026-12-01)
+  await uploadBytes(fileRef, blob, { contentType: mime, cacheControl: "public, max-age=31536000, immutable" })
   return getDownloadURL(fileRef)
 }
 
@@ -754,7 +828,7 @@ export default function BuilderPage({ onBack }: Props) {
   const [urlCopied, setUrlCopied] = useState(false)
   const [selectedColor, setSelectedColor] = useState('#1B3A6B')
   // 편집 탭 = 홈페이지 메뉴 순서(2026-11-10 재구성). 매주 할 일은 첫 탭 하나에서
-  const [activeTab, setActiveTab] = useState<'weekly' | 'home' | 'about' | 'worship' | 'edu' | 'board' | 'settings'>('weekly')
+  const [activeTab, setActiveTab] = useState<'weekly' | 'home' | 'about' | 'worship' | 'column' | 'edu' | 'album' | 'board' | 'settings'>('weekly')
   const [activeMenus, setActiveMenus] = useState<string[]>(['home', 'worship', 'community', 'news', 'online-worship', 'location'])
   const [form, setForm] = useState(emptyForm)
   const [worshipServices, setWorshipServices] = useState<WorshipService[]>([])
@@ -823,6 +897,11 @@ export default function BuilderPage({ onBack }: Props) {
   // 위쪽 탭(2026-11-17): 교회 홈페이지 편집 / 교회 주보(종이 주보 만들기)
   // plan: 요금제·이용 기간 화면(2026-11-24) — 예전엔 편집 화면 위에 늘 떠 있던 안내를 사이드바 메뉴로 뺌
   // 주소 ?mode=paper 로 들어오면 처음부터 "교회 주보" 화면(주보 관리자 사이드바 "종이 주보 만들기"에서 연결, 2026-11-25)
+  // 편집자 계정(2026-12-02): 주보를 공유해 준 계정의 홈페이지도 같이 편집. 새 사이트는 운영자가 허용(websiteAllowed)해야 만들 수 있음
+  const [isEditorAccount, setIsEditorAccount] = useState(false)
+  const [editorCanCreate, setEditorCanCreate] = useState(false)
+  // 공유받은 홈페이지의 주인 계정들(2026-12-03): 편집자 계정뿐 아니라 일반 교회 계정도 공유받은 홈페이지를 목록에서 엶
+  const [sharedOwners, setSharedOwners] = useState<string[]>([])
   const [builderMode, setBuilderMode] = useState<'site' | 'paper' | 'plan'>(() => {
     try { const m = new URLSearchParams(window.location.search).get('mode'); return m === 'paper' ? 'paper' : m === 'plan' ? 'plan' : 'site' } catch { return 'site' }
   })
@@ -847,7 +926,8 @@ export default function BuilderPage({ onBack }: Props) {
   const [scheduleEnabled, setScheduleEnabled] = useState(false)
   // 앨범 메뉴 ON/OFF(2026-11-25): 기본 ON. OFF면 홈페이지 위쪽 메뉴에서 "앨범"이 빠짐(올린 사진은 그대로)
   const [albumEnabled, setAlbumEnabled] = useState(true)
-  const [schedules, setSchedules] = useState<{ id: string; date: string; title: string }[]>([])
+  const [albumOnHome, setAlbumOnHome] = useState(false) // 메인 화면에도 최신 앨범 4개 표시(2026-12-03, 기본 꺼짐)
+  const [schedules, setSchedules] = useState<{ id: string; date: string; endDate?: string; title: string }[]>([])
   const [praiseIntro, setPraiseIntro] = useState('')
   const [praiseTeams, setPraiseTeams] = useState<{ name: string; time: string; place: string; leader: string; desc: string; photoUrl: string }[]>([])
   const [uploadingPraiseIndex, setUploadingPraiseIndex] = useState<number | null>(null)
@@ -860,11 +940,20 @@ export default function BuilderPage({ onBack }: Props) {
   const [uploadingEduIndex, setUploadingEduIndex] = useState<number | null>(null)
   const [albums, setAlbums] = useState<AlbumItem[]>([])
   const [uploadingAlbumIndex, setUploadingAlbumIndex] = useState<number | null>(null)
+  // 목회 칼럼(2026-12-01): 제목 · 날짜 · 사진 최대 5장. 홈페이지 "말씀/영상 > 목회 칼럼"에 앨범과 같은 카드로
+  const [columnPosts, setColumnPosts] = useState<ColumnItem[]>([])
+  const [uploadingColumnIndex, setUploadingColumnIndex] = useState<number | null>(null)
   const [galleryImages, setGalleryImages] = useState<string[]>([])
   // 히어로(첫 화면 배너) 사진 여러 장 + 2장 이상일 때 넘김 방식. 첫 번째 사진은 heroImageUrl에도
   // 같이 저장해서 원페이지형·카카오 미리보기·검색봇 등 예전 필드를 쓰는 곳이 그대로 동작하게 함
   const [heroImages, setHeroImages] = useState<string[]>([])
   const [heroTransition, setHeroTransition] = useState<'slide' | 'fade'>('slide')
+  // 휴대폰에서 첫 화면 사진마다 보일 부분(사진 주소 → object-position). 드래그로 정함(2026-12-02)
+  const [heroImagePos, setHeroImagePos] = useState<Record<string, string>>({})
+  // 휴대폰 전용 첫 화면 사진(세로 사진). 있으면 휴대폰에선 이것만 보임(2026-12-02)
+  const [heroMobileImages, setHeroMobileImages] = useState<string[]>([])
+  const [uploadingHeroMobile, setUploadingHeroMobile] = useState(false)
+  const [heroPosEdit, setHeroPosEdit] = useState<string | null>(null)
   const [heroTextColor, setHeroTextColor] = useState('#FFFFFF')
   // 이번 주 말씀(주보 없이 홈페이지만 쓰는 교회용): 설교 탭·온라인 예배에 나옴
   const [weeklySermon, setWeeklySermon] = useState<WeeklySermon>(EMPTY_WEEKLY)
@@ -898,6 +987,11 @@ export default function BuilderPage({ onBack }: Props) {
   // 주보를 읽어 올 교회 = 지금 편집 중인 사이트의 소유 교회. 운영자가 다른 교회 사이트를
   // 편집할 때(?site=주소)도 운영자 주보가 아니라 그 교회 주보가 들어가야 하므로 uid가 아닌 ownerId 기준
   const currentOwnerId = (selectedProject && projects.find(p => p.slug === selectedProject)?.ownerId) || uid
+  // 편집자가 공유받은 홈페이지를 보는 중이면 요금제 화면은 숨김(결제는 원래 계정만)
+  // 2026-12-03: 일반 계정이 공유받은 홈페이지를 볼 때도 요금제·결제 화면 숨김(남의 교회 기간을 결제하지 않게). 운영자 대신 편집은 그대로
+  const viewingShared = !!selectedProject && currentOwnerId !== uid && (isEditorAccount || sharedOwners.includes(currentOwnerId || ''))
+  const canShareSite = !!selectedProject && !!uid && currentOwnerId === uid && !isEditorAccount
+  useEffect(() => { if (viewingShared && builderMode === 'plan') setBuilderMode('site') }, [viewingShared, builderMode])
   const navigate = useNavigate()
   // 온라인 주보 관리자(/admin)를 새 탭으로(2026-11-25).
   //  - bulletin 주소: opener를 남긴 채 열어야 이 탭의 로그인(세션)이 새 탭에 복사됨(noopener 금지)
@@ -930,20 +1024,34 @@ export default function BuilderPage({ onBack }: Props) {
     return () => { alive = false }
   }, [currentOwnerId, ownerDocTick])
   const [bulletinDefaults, setBulletinDefaults] = useState<BuilderDefaults | null>(null)
+  // 가장 최근 주보 설교(2026-12-04): "주보와 연동"인데 이번 주 말씀 칸이 그보다 옛날이면 이걸 칸에 보여 줌(홈페이지에 실제로 나가는 내용)
+  const [bulletinSermon, setBulletinSermon] = useState<WeeklySermon | null>(null)
+  const [bulletinNews, setBulletinNews] = useState<BulletinNewsRow[]>([]) // 주보에서 가져온 교회 소식(목록 표시용)
   const [bulletinDefaultsOwner, setBulletinDefaultsOwner] = useState<string | null>(null)
   const prefilledFor = useRef<string | null>(null)
   // 운영자가 먼저 만들고 아직 교회 계정을 연결하지 않은 사이트(2026-11-17): 소유자가 운영자 계정이라
   // 그 주보(스테이온교회)를 읽으면 안 됨 — 편집 칸 자동 채우기·"주보에도 반영" 둘 다 안 함
+  // 편집 공유(2026-12-03): 내 홈페이지를 연 동안만 왼쪽 메뉴에 [편집 공유](운영자가 다른 교회를 보는 중·공유받은 홈페이지·계정 연결 전 사이트는 숨김)
+  const [siteShareOpen, setSiteShareOpen] = useState(false)
   const currentPending = !!(selectedProject && (projects.find(p => p.slug === selectedProject) as { pendingOwner?: boolean } | undefined)?.pendingOwner)
   useEffect(() => {
     if (!currentOwnerId) return
     let cancelled = false
     setBulletinDefaults(null)
     setBulletinDefaultsOwner(null)
+    setBulletinNews([])
+    setBulletinSermon(null)
     if (currentPending) return
     fetchOwnerData(currentOwnerId).then(o => {
       if (cancelled) return
       setBulletinDefaults(builderDefaultsFromBulletin(o))
+      setBulletinSermon(latestBulletinSermon(o))
+      setBulletinNews(o.list.map(x => ({
+        id: x.id, date: String(x.data.date || ''),
+        titles: (Array.isArray(x.data.announcements) ? x.data.announcements : [])
+          .filter((a: { title?: string; content?: string }) => String(a?.title || '').trim() || String(a?.content || '').trim())
+          .map((a: { title?: string; content?: string }) => String(a?.title || a?.content || '').trim().slice(0, 40)),
+      })).filter(r => r.titles.length > 0))
       setBulletinDefaultsOwner(currentOwnerId)
     })
     return () => { cancelled = true }
@@ -958,6 +1066,14 @@ export default function BuilderPage({ onBack }: Props) {
   // 이미 받아 둔 운영자 주보(스테이온교회)를 "그 교회 주보"로 착각해 로고·표어 등이 채워졌음(2026-11-19). 이때는 언제나 주보 없음
   const bulletinReady = !currentPending && !!bulletinDefaults && bulletinDefaultsOwner === currentOwnerId
   const effectiveSource: 'bulletin' | 'custom' | 'website' = dataSource ?? (bulletinReady ? 'bulletin' : 'website')
+  // 주보 ↔ 홈페이지 고친 시각(2026-12-01): 이 계정에 발행한 주보가 있을 때만 보여 줌
+  const [sync, setSync] = useState<SyncDoc | null>(null)
+  useEffect(() => {
+    if (!currentOwnerId || currentPending) { setSync(null); return }
+    return watchSync(currentOwnerId, setSync)
+  }, [currentOwnerId, currentPending])
+  const syncOn = bulletinReady && !!sync
+  const stamp = (k: SharedKey | SharedKey[]) => (syncOn ? <SyncStamp side="site" k={k} sync={sync} className="ml-2 align-middle" /> : null)
   // 교회 소개 사진: 빌더에 올린 사진 → 없으면 "주보 연동"일 때 주보의 교회 사진(홈페이지에 실제로 나오는 것과 같게)
   const buildingFallback = bulletinReady && effectiveSource === 'bulletin' ? (bulletinDefaults?.churchImage || '') : ''
   const buildingSrc = form.buildingImageUrl || buildingFallback
@@ -1042,7 +1158,9 @@ export default function BuilderPage({ onBack }: Props) {
     { key: 'home', label: '홈 화면' },
     { key: 'about', label: '교회소개' },
     { key: 'worship', label: '예배' },
+    { key: 'column', label: '목회 칼럼' }, // 2026-12-01: 홈페이지 "말씀/영상 → 목회 칼럼"과 같은 이름
     { key: 'edu', label: eduMenuLabel.trim() || '교육부서' },
+    { key: 'album', label: '앨범' }, // 2026-12-03: 게시판 탭에서 분리 — 사진(앨범)만 올리고 고침
     { key: 'board', label: '게시판' }, // 2026-11-24: 은혜나눔 게시판 관리(운영자 승인 후 사용)
   ]
   const tabContentRef = useRef<HTMLDivElement>(null)
@@ -1058,14 +1176,14 @@ export default function BuilderPage({ onBack }: Props) {
   }
   const norm = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim()
   // 홈페이지에서 실제로 어느 쪽이 보이는지(utils/churchSiteContent.ts buildSiteContent 기준)
-  const HOMEPAGE_USES_BUILDER: string[] = ['churchName', 'email']
+  // (2026-12-02) 홈페이지에는 언제나 편집 화면에 입력한 값이 먼저 보임(비어 있는 칸만 주보 내용)
   const bulletinHint = (k: keyof BuilderDefaults['text']) => {
     // "주보와 다르게"·"홈페이지만"이면 홈페이지에는 언제나 여기 입력한 값이 나오므로 안내하지 않음
     if (effectiveSource !== 'bulletin') return undefined
     const dv = bulletinDefaults?.text[k]
     const cur = norm(form[k as keyof typeof form])
     if (!dv || !cur || cur === norm(dv)) return undefined
-    return <BulletinDiffHint builderWins={HOMEPAGE_USES_BUILDER.includes(k)} />
+    return <BulletinDiffHint builderWins />
   }
   // 온라인 주보에서 불러오기: 주보에 그 칸 내용이 있고 지금 칸과 다를 때만 이름 줄 오른쪽에 버튼.
   // 주보를 쓰지 않는 교회(주보 없음)는 안 보임. 누르면 팝업으로 불러올 내용을 보여 주고 "불러오기"를 눌러야 칸에 들어감
@@ -1086,7 +1204,7 @@ export default function BuilderPage({ onBack }: Props) {
     )
   }
   const listHint = (cur: string[], def: string[]) =>
-    effectiveSource === 'bulletin' && def.length && cur.length && norm(cur.join('|')) !== norm(def.join('|')) ? <BulletinDiffHint builderWins={false} /> : undefined
+    effectiveSource === 'bulletin' && def.length && cur.length && norm(cur.join('|')) !== norm(def.join('|')) ? <BulletinDiffHint builderWins /> : undefined
 
   const [uploadingLogo, setUploadingLogo] = useState(false)
   const [uploadingHero, setUploadingHero] = useState(false)
@@ -1137,6 +1255,36 @@ export default function BuilderPage({ onBack }: Props) {
       setUploadingHero(false)
     }
   }
+  // 휴대폰 전용 사진 올리기(세로 사진이라 긴 쪽 1920으로 줄임)
+  const handleHeroMobileFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!files.length) return
+    if (!uid) { alert('로그인이 필요합니다.'); return }
+    if (files.some(f => !f.type.startsWith('image/'))) { alert('이미지 파일만 업로드할 수 있습니다.'); return }
+    const remainingSlots = GALLERY_MAX_IMAGES - heroMobileImages.length
+    if (remainingSlots <= 0) { alert(`사진은 최대 ${GALLERY_MAX_IMAGES}장까지 올릴 수 있어요.`); return }
+    const filesToUpload = files.slice(0, remainingSlots)
+    setUploadingHeroMobile(true)
+    try {
+      const urls: string[] = []
+      for (let i = 0; i < filesToUpload.length; i++) {
+        urls.push(await uploadImageAndGetUrl(filesToUpload[i], 1920, 'image/jpeg', 0.75, uid, `hero-m-${Date.now()}-${i}`))
+      }
+      setHeroMobileImages(prev => [...prev, ...urls])
+    } catch {
+      alert('이미지를 업로드하지 못했습니다. 다시 시도해주세요.')
+    } finally {
+      setUploadingHeroMobile(false)
+    }
+  }
+  const moveHeroMobileImage = (i: number, dir: -1 | 1) => setHeroMobileImages(prev => {
+    const j = i + dir
+    if (j < 0 || j >= prev.length) return prev
+    const next = [...prev]
+    ;[next[i], next[j]] = [next[j], next[i]]
+    return next
+  })
   const removeHeroImage = (i: number) => setHeroImages(prev => prev.filter((_, idx) => idx !== i))
   // 순서 바꾸기(맨 앞 사진이 대표 사진 = 처음 보이는 사진)
   const moveHeroImage = (i: number, dir: -1 | 1) => setHeroImages(prev => {
@@ -1443,6 +1591,35 @@ export default function BuilderPage({ onBack }: Props) {
     }
   }
 
+  // 목회 칼럼 편집(2026-12-01): 앨범과 같은 방식, 사진은 최대 5장
+  const addColumn = () => setColumnPosts(prev => [{ id: `col${Date.now().toString(36)}`, title: '', date: new Date().toLocaleDateString('sv-SE'), photos: [], content: '' }, ...prev])
+  const updateColumn = (i: number, patch: Partial<ColumnItem>) => setColumnPosts(prev => prev.map((a, idx) => (idx === i ? { ...a, ...patch } : a)))
+  const removeColumn = (i: number) => {
+    if (!confirm('이 칼럼을 삭제할까요? (저장해야 홈페이지에 반영돼요)')) return
+    setColumnPosts(prev => prev.filter((_, idx) => idx !== i))
+  }
+  const handleColumnPhotos = async (i: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('image/'))
+    e.target.value = ''
+    if (!files.length) return
+    if (!uid) { alert('로그인이 필요합니다.'); return }
+    const remaining = COLUMN_MAX_PHOTOS - (columnPosts[i]?.photos.length || 0)
+    if (remaining <= 0) { alert(`칼럼 한 편에 사진은 최대 ${COLUMN_MAX_PHOTOS}장까지 올릴 수 있어요.`); return }
+    const toUpload = files.slice(0, remaining)
+    if (files.length > remaining) alert(`사진은 최대 ${COLUMN_MAX_PHOTOS}장까지라서, 앞의 ${toUpload.length}장만 올릴게요.`)
+    setUploadingColumnIndex(i)
+    try {
+      for (let k = 0; k < toUpload.length; k++) {
+        const url = await uploadImageAndGetUrl(toUpload[k], 1600, 'image/jpeg', 0.8, uid, `column-${Date.now()}-${k}`)
+        setColumnPosts(prev => prev.map((a, idx) => (idx === i ? { ...a, photos: [...a.photos, url].slice(0, COLUMN_MAX_PHOTOS) } : a)))
+      }
+    } catch {
+      alert('사진을 올리지 못했습니다. 다시 시도해주세요.')
+    } finally {
+      setUploadingColumnIndex(null)
+    }
+  }
+
   // 앨범 편집: 앨범 추가(제목·날짜) → 사진 여러 장 한 번에 올리기
   const addAlbum = () => setAlbums(prev => [...prev, { id: `al${Date.now().toString(36)}`, title: '', date: new Date().toLocaleDateString('sv-SE'), photos: [] }])
   const updateAlbum = (i: number, patch: Partial<AlbumItem>) => setAlbums(prev => prev.map((a, idx) => (idx === i ? { ...a, ...patch } : a)))
@@ -1539,6 +1716,7 @@ export default function BuilderPage({ onBack }: Props) {
     setNewcomerIntro(''); setNewcomerSteps([]); setNewcomerContact('')
     setWeeklySermonEnabled(true); setNextSermon(EMPTY_WEEKLY); setNextSermonEnabled(false)
     setAlbums([])
+    setColumnPosts([])
     setWeeklySermon(EMPTY_WEEKLY)
     setHomeCards(EMPTY_HOME_CARDS)
     setGalleryImages([])
@@ -1624,6 +1802,7 @@ export default function BuilderPage({ onBack }: Props) {
     setPraiseEnabled(site.praiseEnabled === true)
     setScheduleEnabled(site.scheduleEnabled === true)
     setAlbumEnabled((site as { albumEnabled?: boolean }).albumEnabled !== false)
+    setAlbumOnHome((site as { albumOnHome?: boolean }).albumOnHome === true)
     setJuboMenuEnabled((site as { juboMenuEnabled?: boolean }).juboMenuEnabled !== false)
     {
       const t = site as { staffEnabled?: boolean; officersEnabled?: boolean; historyEnabled?: boolean; newcomerEnabled?: boolean }
@@ -1632,7 +1811,7 @@ export default function BuilderPage({ onBack }: Props) {
       setHistoryEnabled(t.historyEnabled !== false)
       setNewcomerEnabled(t.newcomerEnabled !== false)
     }
-    setSchedules((site.schedules || []).map((x, i) => ({ id: x.id || `sch-${i}`, date: x.date || '', title: x.title || '' })))
+    setSchedules((site.schedules || []).map((x, i) => ({ id: x.id || `sch-${i}`, date: x.date || '', endDate: x.endDate || '', title: x.title || '' })))
     setPraiseIntro(site.praiseIntro || '')
     setPraiseTeams((site.praiseTeams || []).map(x => ({ name: x.name || '', time: x.time || '', place: x.place || '', leader: x.leader || '', desc: x.desc || '', photoUrl: x.photoUrl || '' })))
     setNewcomerIntro(site.newcomerIntro || '')
@@ -1643,9 +1822,12 @@ export default function BuilderPage({ onBack }: Props) {
     setNextSermonEnabled(site.nextSermonEnabled === true)
     setEduDepartments((site.eduDepartments || []).map(d => ({ name: d.name || '', target: d.target || '', time: d.time || '', place: d.place || '', leader: d.leader || '', desc: d.desc || '', photoUrl: d.photoUrl || '' })))
     setAlbums((site.albums || []).map((a, i) => ({ id: a.id || `al${i}`, title: a.title || '', date: a.date || '', photos: Array.isArray(a.photos) ? a.photos : [] })))
+    setColumnPosts((site.columnPosts || []).map((a, i) => ({ id: a.id || `col${i}`, title: a.title || '', date: a.date || '', photos: Array.isArray(a.photos) ? a.photos.slice(0, COLUMN_MAX_PHOTOS) : [], content: a.content || '' })))
     setGalleryImages(site.galleryImages || [])
     setHeroImages(site.heroImages?.length ? site.heroImages : site.heroImageUrl ? [site.heroImageUrl] : [])
     setHeroTransition(site.heroTransition === 'fade' ? 'fade' : 'slide')
+    setHeroImagePos(site.heroImagePos && typeof site.heroImagePos === 'object' ? site.heroImagePos : {})
+    setHeroMobileImages(Array.isArray(site.heroMobileImages) ? site.heroMobileImages : [])
     setWeeklySermon({ ...EMPTY_WEEKLY, ...(site.weeklySermon || {}) })
     syncBase.current = makeSyncBase(site.newsItems || [], { ...EMPTY_WEEKLY, ...(site.weeklySermon || {}) })
     setHomeCards(EMPTY_HOME_CARDS.map((e, i) => ({ title: site.homeCards?.[i]?.title || '', desc: site.homeCards?.[i]?.desc || '', hidden: site.homeCards?.[i]?.hidden === true })))
@@ -1699,6 +1881,23 @@ export default function BuilderPage({ onBack }: Props) {
       setUid(user.uid)
       try {
         const sites = await getChurchSitesByOwner(user.uid)
+        // 편집자 계정: 주보를 공유해 준 계정의 홈페이지도 목록에 넣음(소유자는 그대로 그 교회 — 저장해도 안 바뀜)
+        const me = (await getDoc(doc(db, 'users', user.uid)).catch(() => null))?.data()
+        const editor = me?.accountType === 'editor'
+        setIsEditorAccount(editor)
+        setEditorCanCreate(!editor || me?.websiteAllowed === true)
+        // 주보를 공유받은 계정(편집자·일반 교회 계정 모두): 공유해 준 계정의 홈페이지도 목록에 넣음(2026-12-03 일반 계정까지)
+        {
+          const shared = await fetchSharedWithMe().catch(() => [])
+          const owners: string[] = []
+          for (const sh of shared) {
+            if (sh.ownerUid === user.uid) continue
+            const theirs = await getChurchSitesByOwner(sh.ownerUid).catch(() => [])
+            if (theirs.length) owners.push(sh.ownerUid)
+            theirs.forEach(t => { if (!sites.some(x => x.slug === t.slug)) sites.push(t) })
+          }
+          setSharedOwners(owners)
+        }
         // 운영자가 /super > 교회 사이트 관리의 "편집"으로 들어온 경우(?site=주소): 다른 교회 사이트도
         // 목록에 넣고 바로 연다. 소유자(ownerId)는 그대로 그 교회 — 저장해도 소유자가 바뀌지 않음
         const siteParam = new URLSearchParams(window.location.search).get('site')
@@ -1756,6 +1955,9 @@ export default function BuilderPage({ onBack }: Props) {
     heroImageUrl: heroImages[0] || '',
     heroImages: heroImages.slice(0, GALLERY_MAX_IMAGES),
     heroTransition,
+    heroMobileImages: heroMobileImages.slice(0, GALLERY_MAX_IMAGES),
+    // 지금 올라가 있는 사진 것만, 가운데(기본값)는 빼고 저장
+    heroImagePos: Object.fromEntries(Object.entries(heroImagePos).filter(([u, v]) => heroImages.includes(u) && v && v !== '50% 50%')),
     heroTextColor,
     weeklySermon,
     homeCards,
@@ -1792,13 +1994,15 @@ export default function BuilderPage({ onBack }: Props) {
     praiseIntro,
     scheduleEnabled,
     albumEnabled,
+    albumOnHome,
     juboMenuEnabled,
     staffEnabled,
     officersEnabled,
     historyEnabled,
     newcomerEnabled,
     // 날짜·내용 둘 다 있는 일정만, 날짜순으로 저장
-    schedules: schedules.filter(x => x.date && x.title.trim()).map(x => ({ ...x, title: x.title.trim() })).sort((a, z) => a.date.localeCompare(z.date)),
+    // 끝나는 날은 시작보다 뒤일 때만 저장(같거나 앞이면 하루 일정)
+    schedules: schedules.filter(x => x.date && x.title.trim()).map(({ endDate, ...x }) => ({ ...x, title: x.title.trim(), ...(endDate && endDate > x.date ? { endDate } : {}) })).sort((a, z) => a.date.localeCompare(z.date)),
     praiseTeams: praiseTeams.filter(x => x.name.trim()),
     newcomerIntro,
     newcomerSteps: newcomerSteps.filter(x => x.title.trim() || x.desc.trim()),
@@ -1807,6 +2011,7 @@ export default function BuilderPage({ onBack }: Props) {
     nextSermon,
     nextSermonEnabled,
     albums: albums.filter(a => a.title.trim() || a.photos.length > 0),
+    columnPosts: columnPosts.filter(a => a.title.trim()).map(a => ({ ...a, title: a.title.trim(), content: a.content.trim(), photos: a.photos.slice(0, COLUMN_MAX_PHOTOS) })),
     galleryImages: galleryImages.slice(0, GALLERY_MAX_IMAGES),
     sermons: sermons
       .filter(s => s.title.trim())
@@ -1842,6 +2047,8 @@ export default function BuilderPage({ onBack }: Props) {
         const prevSite = projects.find(p => p.slug === selectedProject)
         const patch = await replaceInlineImages(buildSitePatch(), uid)
         await updateChurchSite(selectedProject, patch)
+        // 주보와 함께 쓰는 교회: 이번에 고친 교회 정보 항목의 시각 기록(실패해도 저장엔 영향 없음)
+        try { if (!currentPending && currentOwnerId) recordEdits(currentOwnerId, 'site', siteShared(patch)).catch(() => {}) } catch { /* 기록 실패는 저장과 무관 */ }
         // 유튜브 채널·지난 설교 재생목록 주소를 바꿨으면 그 영상 목록을 바로 새로 받아 사이트 데이터에 저장해 둠(실패해도 저장엔 영향 없음)
         ;([[patch.youtubeLink, prevSite?.youtubeLink], [patch.sermonPlaylistUrl, prevSite?.sermonPlaylistUrl]] as const).forEach(([now, before]) => {
           const ytUrl = (now || '').trim()
@@ -1853,7 +2060,8 @@ export default function BuilderPage({ onBack }: Props) {
       } else {
         // 새 프로젝트 생성 — 로그인 계정 1개당 사이트 1개 정책(주보 플랫폼과 동일).
         // "새로 만들기" 카드는 이미 숨겨두지만, 혹시 모를 우회 경로에 대비한 안전장치
-        if (projects.length > 0) {
+        if (!editorCanCreate) { alert('편집자 계정은 새 홈페이지를 만들 수 없어요. 필요하시면 1:1 문의로 요청해 주세요.'); setSaving(false); return }
+        if (projects.some(p => p.ownerId === uid)) {
           alert('이미 교회 사이트를 보유하고 계셔서 추가로 만들 수 없습니다.')
           setSaving(false)
           return
@@ -1975,6 +2183,9 @@ export default function BuilderPage({ onBack }: Props) {
   const followPreviewFrom = (target: EventTarget | null) => {
     let el = target as HTMLElement | null
     const root = el?.closest('[data-pv-root]')
+    // 편집 칸 밖(달력·선택 팝업처럼 화면 맨 위에 따로 뜨는 것)은 무시(2026-12-01) — 팝업 안을 누를 때마다 미리보기가 움직여서
+    // 달력 이전·다음 달 버튼 클릭이 가끔 씹히던 원인
+    if (!root) return
     while (el && el !== root) {
       const h = el.querySelector('h3')
       if (h) {
@@ -2011,6 +2222,10 @@ export default function BuilderPage({ onBack }: Props) {
 
   return (
     <div className="bp-root" style={{ minHeight: '100vh', background: THEME.surface, position: 'relative' }}>
+      {/* 편집 공유 창(2026-12-03) — 공유 목록은 주보 관리자 [편집 공유 설정]과 같음 */}
+      <SiteShareDialog open={siteShareOpen} onClose={() => setSiteShareOpen(false)}
+        churchName={String(ownerDoc?.churchName || (selectedProject && projects.find(p => p.slug === selectedProject)?.churchName) || '')}
+        department={String(ownerDoc?.department || '')} />
       {/* 1:1 카톡 문의 플로팅 버튼(2026-11-30, 주보 플랫폼과 같은 버튼) */}
       <KakaoChannelButton />
       {/* 모바일(767px 이하) 전용 정리(2026-11-24): 이 화면은 PC 기준 인라인 스타일이라 여기서 한꺼번에 덮어씀.
@@ -2235,7 +2450,7 @@ export default function BuilderPage({ onBack }: Props) {
                 <p style={{ color: THEME.muted, fontSize: 14 }}>기존 프로젝트를 이어서 수정하거나, 새 교회 사이트를 만들어보세요.</p>
               </div>
               {/* 요금제·결제 화면으로(2026-11-19) — 편집 화면 안 "요금제 선택하기"와 같은 곳(/pricing, 홈페이지 포함 요금제 강조) */}
-              <button
+              {!isEditorAccount && <button
                 type="button"
                 onClick={() => navigate('/pricing?from=builder')}
                 style={{
@@ -2245,7 +2460,7 @@ export default function BuilderPage({ onBack }: Props) {
                 }}
               >
                 요금제 · 결제하기 →
-              </button>
+              </button>}
             </div>
 
             {loadingProjects ? (
@@ -2300,13 +2515,14 @@ export default function BuilderPage({ onBack }: Props) {
                     }}>{p.published ? '운영중' : '초안'}</span>
                   </div>
                   {locked && <p style={{ marginTop: 12, fontSize: 12, fontWeight: 600, color: THEME.muted }}>🔒 스테이온에서 준비 중이에요. 열리면 편집할 수 있어요.</p>}
+                  {p.ownerId !== uid && (isEditorAccount || sharedOwners.includes(p.ownerId || '')) && <p style={{ marginTop: 12, fontSize: 12, fontWeight: 700, color: THEME.sky }}>🤝 공유받은 홈페이지 · 요금·결제는 원래 계정에서</p>}
                 </button>
                 )
               })}
 
               {/* new project card — 로그인 계정 1개당 사이트 1개만 허용(주보 플랫폼과 동일한 정책)이라
                   이미 보유한 사이트가 있으면 이 카드 자체를 숨김 */}
-              {projects.length === 0 && (
+              {editorCanCreate && !projects.some(p => p.ownerId === uid) && (
                 <button
                   onClick={() => {
                     setForm(emptyForm)
@@ -2527,6 +2743,7 @@ export default function BuilderPage({ onBack }: Props) {
             {/* 세로가 짧은 화면(노트북 등)에서 아래 메뉴가 잘리지 않게(2026-11-28): 화면 높이까지만, 넘치면 사이드바 안에서 스크롤 */}
             <div className="bp-side-scroll" style={{ position: 'sticky', top: 88, display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 'calc(100vh - 104px)', overflowY: 'auto', overscrollBehavior: 'contain', padding: '2px 6px 8px', margin: '0 -6px', scrollbarWidth: 'thin' }}>
               {([['plan', '💳', '요금제'], ['site', '🌐', '교회 홈페이지'], ['paper', '📄', '교회 종이 주보']] as const)
+                .filter(([v]) => !(v === 'plan' && viewingShared))
                 .map(([v, icon, label]) => {
                   const on = builderMode === v
                   // 새 사이트를 아직 저장 안 했으면(사이트 없음) 요금제·교회 주보는 흐리게 보이기만 하고 못 엶
@@ -2559,6 +2776,10 @@ export default function BuilderPage({ onBack }: Props) {
                 <SidebarItem strong icon="📱" label="온라인 주보" sub="주보 관리자 새 탭으로 ↗" on={false}
                   title="주보 관리자 화면(/admin)을 새 탭으로 열어요" onClick={goOnlineBulletin} />
               </div>
+              {canShareSite && !currentPending && (
+                <SidebarItem strong icon="🤝" label="편집 공유" sub="다른 사람과 같이 편집" on={false}
+                  title="이메일을 넣으면 그 사람도 홈페이지와 주보를 같이 편집할 수 있어요" onClick={() => setSiteShareOpen(true)} />
+              )}
             </div>
           </aside>
 
@@ -2566,7 +2787,7 @@ export default function BuilderPage({ onBack }: Props) {
           {selectedProject && (
             // display는 className으로(flex + 넓은 화면 hidden) — style에 display를 쓰면 hidden을 덮어써서 넓은 화면에서도 보였음
             <div className="bp-mode-toggle flex min-[1280px]:hidden" style={{ gap: 4, background: '#EEF1F5', borderRadius: 14, padding: 4, marginBottom: 20, width: 'fit-content' }}>
-              {([['plan', '💳 요금제', ''], ['site', '🌐 교회 홈페이지', ''], ['paper', '🔒 교회 종이 주보', ' (준비중)']] as const).map(([v, l, long]) => (
+              {([['plan', '💳 요금제', ''], ['site', '🌐 교회 홈페이지', ''], ['paper', '🔒 교회 종이 주보', ' (준비중)']] as const).filter(([v]) => !(v === 'plan' && viewingShared)).map(([v, l, long]) => (
                 <button key={v} type="button" disabled={v === PAPER_BLOCKED} title={v === PAPER_LOCKED_KEY ? '준비중이에요' : undefined}
                   onClick={() => { if (v !== PAPER_BLOCKED) switchBuilderMode(v) }}
                   style={{ border: 'none', borderRadius: 10, padding: '10px 18px', fontSize: 14, fontWeight: 800, fontFamily: 'inherit',
@@ -2574,6 +2795,10 @@ export default function BuilderPage({ onBack }: Props) {
                     background: builderMode === v ? 'white' : 'transparent', color: builderMode === v ? THEME.navy : THEME.muted, boxShadow: builderMode === v ? '0 1px 3px rgba(0,0,0,.08)' : 'none',
                     transition: 'background 0.2s, color 0.2s, box-shadow 0.2s' }}>{l}{long && <span className="bp-mode-long">{long}</span>}</button>
               ))}
+              {canShareSite && !currentPending && (
+                <button type="button" onClick={() => setSiteShareOpen(true)}
+                  style={{ border: 'none', borderRadius: 10, padding: '10px 18px', fontSize: 14, fontWeight: 800, fontFamily: 'inherit', cursor: 'pointer', background: 'transparent', color: THEME.muted }}>🤝 편집 공유</button>
+              )}
             </div>
           )}
           {builderMode === 'paper' && (
@@ -2672,6 +2897,7 @@ export default function BuilderPage({ onBack }: Props) {
                   value={weeklySermon}
                   onChange={setWeeklySermon}
                   fromBulletin={effectiveSource === 'bulletin'}
+                  bulletinSermon={effectiveSource === 'bulletin' && bulletinReady ? bulletinSermon : null}
                   enabled={weeklySermonEnabled}
                   onToggle={setWeeklySermonEnabled}
                 />
@@ -2843,8 +3069,9 @@ export default function BuilderPage({ onBack }: Props) {
               {/* 기본 설정: 교회 이름·주소(홈페이지)·연락처 */}
               {activeTab === 'settings' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                  {syncOn && <SyncSummary side="site" sync={sync} />}
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 24, fontSize: 16 }}>교회 기본 정보</h3>
+                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 24, fontSize: 16 }}>교회 기본 정보{stamp(['logo','contact'])}</h3>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
                       <Field label="교회 이름 *" placeholder="ex. 새벽교회" value={form.churchName} onChange={v => update('churchName', v)} hint={bulletinHint('churchName')} action={bulletinLoad('churchName')} />
                       {!selectedProject && (
@@ -2877,7 +3104,7 @@ export default function BuilderPage({ onBack }: Props) {
               {activeTab === 'about' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>교회 소개</h3>
+                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>교회 소개{stamp(['intro','motto','vision','mission'])}</h3>
                     <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 16 }}>홈페이지 '교회 소개'와 메인 사진 위 표어에 나오는 내용이에요.</p>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                       {/* 표어: 메인 사진 위(교회 이름 아래)와 교회 소개 페이지 맨 위에 나옴 */}
@@ -2891,7 +3118,7 @@ export default function BuilderPage({ onBack }: Props) {
                     </div>
                   </div>
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>오시는 길</h3>
+                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>오시는 길{stamp('address')}</h3>
                     <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 16 }}>홈페이지 '오시는 길'에 지도와 함께 나와요.</p>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 20 }}>
                       <div>
@@ -2917,7 +3144,7 @@ export default function BuilderPage({ onBack }: Props) {
                   </div>
 
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>담임 목사 소개</h3>
+                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>담임 목사 소개{stamp(['pastor','greeting'])}</h3>
                     <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 20 }}>방문자에게 첫인사를 전하는 인사말이에요.</p>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 20 }}>
                       <Field label="담임 목사 성함 *" placeholder="ex. 홍길동" value={form.pastor} onChange={v => update('pastor', v)} hint={bulletinHint('pastor')} action={bulletinLoad('pastor')} />
@@ -2974,7 +3201,7 @@ export default function BuilderPage({ onBack }: Props) {
               {activeTab === 'worship' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>예배 안내</h3>
+                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>예배 안내{stamp('worship')}</h3>
                     {listHint(worshipServices.map(w => `${w.title} ${w.time}`), (bulletinDefaults?.worshipServices || []).map(w => `${w.title} ${w.time}`))}
                     <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 20 }}>주일예배, 수요예배, 금요철야처럼 원하는 이름으로 구분을 만들고, 그 안에 1부·2부 같은 세부 예배를 등록하세요. 구분마다 실제 사이트에도 각각의 카드로 나뉘어서 보여져요.</p>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 20 }}>
@@ -3156,7 +3383,7 @@ export default function BuilderPage({ onBack }: Props) {
               {activeTab === 'worship' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>유튜브 채널</h3>
+                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>유튜브 채널{stamp('sns')}</h3>
                     <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 16, lineHeight: 1.6 }}>채널 주소를 넣으면 실시간 방송 중일 때 <b>온라인 예배</b> 화면에 바로 나오고, 채널에 올린 영상이 <b>온라인 예배</b>와 <b>설교 → 지난 설교</b>에 나와요.</p>
                     <Field label="유튜브 채널 링크" placeholder="https://youtube.com/@채널아이디" value={form.youtubeLink} onChange={v => update('youtubeLink', v)} hint={bulletinHint('youtubeLink')} action={bulletinLoad('youtubeLink')} />
                     <div style={{ marginTop: 16 }}>
@@ -3424,53 +3651,7 @@ export default function BuilderPage({ onBack }: Props) {
               {activeTab === 'weekly' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    <NewsManager items={newsItems} onChange={setNewsItems} />
-                  </div>
-                  {/* 앨범: 홈페이지 위쪽 "앨범" 메뉴(주보 오른쪽). 앨범마다 제목·날짜·사진 여러 장 */}
-                  <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, marginBottom: 6 }}>
-                      <h3 style={{ fontWeight: 700, color: THEME.navy, fontSize: 16 }}>앨범</h3>
-                      <OnOffSwitch on={albumEnabled} onChange={setAlbumEnabled} />
-                    </div>
-                    {albumEnabled
-                      ? <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 20, lineHeight: 1.6 }}>수련회·성탄절 같은 행사 사진을 앨범으로 묶어 올려 보세요. 홈페이지 위쪽 "앨범" 메뉴(주보 오른쪽)에 카드로, 최신 날짜 순으로 보여요. 앨범 하나에 사진은 최대 {ALBUM_MAX_PHOTOS}장까지 올릴 수 있어요.</p>
-                      : <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 20, lineHeight: 1.6 }}>꺼져 있어요. 홈페이지 위쪽 메뉴에 <b>앨범이 보이지 않아요</b>. 올려 둔 앨범은 지워지지 않고, 다시 켜면 그대로 보여요.</p>}
-                    <div className="space-y-4">
-                      {albums.map((a, i) => (
-                        <div key={a.id} className="rounded-2xl border border-slate-200 p-4 sm:p-5">
-                          <div className="flex items-center justify-between mb-3">
-                            <b className="text-[15px] text-slate-800">{a.title || `앨범 ${i + 1}`}</b>
-                            <button type="button" onClick={() => removeAlbum(i)} className="text-[13px] font-bold text-red-500 px-2 py-1 rounded-lg hover:bg-red-50">앨범 삭제</button>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_200px] gap-3">
-                            <PersonInput label="앨범 제목" placeholder="예: 2026 여름 수련회" value={a.title} onChange={v => updateAlbum(i, { title: v })} strong />
-                            <div>
-                              <span className="block text-[13px] font-bold text-slate-600 mb-1.5">날짜</span>
-                              <DatePickerField compact value={a.date} onChange={v => updateAlbum(i, { date: v })} />
-                            </div>
-                          </div>
-                          <div className="mt-4 grid grid-cols-3 sm:grid-cols-5 gap-2">
-                            {a.photos.map((src, k) => (
-                              <div key={src + k} className="relative aspect-square overflow-hidden rounded-xl bg-slate-100">
-                                <img src={src} alt="" className="w-full h-full object-cover" />
-                                {k === 0 && <span className="absolute left-1.5 top-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-bold text-white">대표</span>}
-                                <button type="button" aria-label="사진 삭제" onClick={() => updateAlbum(i, { photos: a.photos.filter((_, x) => x !== k) })}
-                                  className="absolute right-1.5 top-1.5 w-6 h-6 rounded-full bg-black/60 text-white text-sm leading-none">×</button>
-                              </div>
-                            ))}
-                            {a.photos.length < ALBUM_MAX_PHOTOS && (
-                              <label className={`aspect-square rounded-xl border-2 border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-[13px] font-bold ${uploadingAlbumIndex === i ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:border-blue-400 hover:text-blue-600'}`}>
-                                <span className="text-2xl leading-none mb-1">{uploadingAlbumIndex === i ? '…' : '+'}</span>
-                                {uploadingAlbumIndex === i ? '올리는 중' : '사진 추가'}
-                                <input type="file" accept="image/*" multiple className="hidden" disabled={uploadingAlbumIndex !== null} onChange={e => handleAlbumPhotos(i, e)} />
-                              </label>
-                            )}
-                          </div>
-                          <p className="mt-2 text-[12px] text-slate-400">첫 번째 사진이 앨범 목록의 대표 사진이 돼요. ({a.photos.length}/{ALBUM_MAX_PHOTOS}장)</p>
-                        </div>
-                      ))}
-                    </div>
-                    <PersonAddButton label="앨범 추가" onClick={addAlbum} />
+                    <NewsManager items={newsItems} onChange={setNewsItems} bulletinNews={effectiveSource !== 'website' && !currentPending ? bulletinNews : []} />
                   </div>
                   {/* 교회 일정: ON이면 홈페이지 위쪽 메뉴 "교회 일정"(앨범 오른쪽)에 달력 + 이 달의 일정 목록으로 보임, OFF면 숨김 */}
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
@@ -3493,6 +3674,14 @@ export default function BuilderPage({ onBack }: Props) {
                             <div style={{ width: 190, flexShrink: 0 }}>
                               <DatePickerField compact value={x.date} onChange={v => setSchedules(list => list.map((y, j) => j === i ? { ...y, date: v } : y))} />
                             </div>
+                            {/* 여러 날 일정(2026-12-01): 끝나는 날을 고르면 그 사이 날짜에 모두 표시. 비우면 하루 */}
+                            <span style={{ color: THEME.muted, fontSize: 13, fontWeight: 700 }}>~</span>
+                            <div style={{ width: 190, flexShrink: 0, position: 'relative' }}>
+                              <DatePickerField compact placeholder="끝나는 날 (선택)" value={x.endDate || ''} onChange={v => setSchedules(list => list.map((y, j) => j === i ? { ...y, endDate: v } : y))} />
+                              {x.endDate && <button type="button" aria-label="끝나는 날 지우기" onClick={() => setSchedules(list => list.map((y, j) => j === i ? { ...y, endDate: '' } : y))}
+                                style={{ position: 'absolute', right: 34, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', color: '#9CA3AF', fontSize: 15, cursor: 'pointer' }}>×</button>}
+                              {x.endDate && x.endDate <= x.date && <p style={{ position: 'absolute', top: '100%', left: 2, fontSize: 11, color: '#F04452', marginTop: 2 }}>시작일보다 뒤 날짜를 골라 주세요</p>}
+                            </div>
                             <input
                               value={x.title}
                               onChange={e => setSchedules(list => list.map((y, j) => j === i ? { ...y, title: e.target.value } : y))}
@@ -3504,7 +3693,7 @@ export default function BuilderPage({ onBack }: Props) {
                           </div>
                         ))}
                         <PersonAddButton label="일정 추가" onClick={() => setSchedules(list => [...list, { id: `sch-${Date.now()}`, date: new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10), title: '' }])} />
-                        <p style={{ color: THEME.muted, fontSize: 12 }}>저장하면 날짜순으로 정렬돼요. 날짜와 내용이 모두 있어야 홈페이지에 보여요.</p>
+                        <p style={{ color: THEME.muted, fontSize: 12 }}>저장하면 날짜순으로 정렬돼요. 날짜와 내용이 모두 있어야 홈페이지에 보여요. 수련회처럼 며칠 이어지는 일정은 <b>끝나는 날</b>을 고르면 한 줄로 충분해요.</p>
                       </div>
                     )}
                   </div>
@@ -3517,7 +3706,7 @@ export default function BuilderPage({ onBack }: Props) {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 6 }}>
-                      <h3 style={{ fontWeight: 700, color: THEME.navy, fontSize: 16 }}>섬기는 사람들</h3>
+                      <h3 style={{ fontWeight: 700, color: THEME.navy, fontSize: 16 }}>섬기는 사람들{stamp('staff')}</h3>
                       <OnOffSwitch on={staffEnabled} onChange={setStaffEnabled} />
                     </div>
                     {!staffEnabled && <p style={{ fontSize: 12, fontWeight: 700, color: '#DC2626', marginBottom: 8 }}>꺼져 있어요. 저장하면 홈페이지에 섬기는 사람들이 보이지 않아요.</p>}
@@ -3559,7 +3748,7 @@ export default function BuilderPage({ onBack }: Props) {
                       return (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
                           <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <h3 style={{ fontWeight: 700, color: THEME.navy, fontSize: 16 }}>중직자 (장로·권사)</h3>
+                            <h3 style={{ fontWeight: 700, color: THEME.navy, fontSize: 16 }}>중직자 (장로·권사){stamp('officers')}</h3>
                             <OnOffSwitch on={officersEnabled} onChange={setOfficersEnabled} />
                           </span>
                           {canLoad && (
@@ -3599,14 +3788,132 @@ export default function BuilderPage({ onBack }: Props) {
 
               {/* 교육부서 */}
               {/* 게시판 탭(2026-11-24): 은혜나눔 게시판 — 켜기·이름·글 관리. 운영자 승인 후 사용. 글은 사이트 주소별 저장이라 저장된 사이트에서만 */}
+              {/* 목회 칼럼 탭(2026-12-01): 매주 업데이트 탭에서 따로 뺌 */}
+              {activeTab === 'column' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                  {/* 목회 칼럼(2026-12-01): 홈페이지 "말씀/영상 > 목회 칼럼"(한 편 이상 있을 때만 메뉴에 보임). 제목 · 날짜 · 사진 최대 5장 */}
+                  <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
+                    <h3 style={{ fontWeight: 700, color: THEME.navy, fontSize: 16, marginBottom: 6 }}>목회 칼럼</h3>
+                    <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 20, lineHeight: 1.6 }}>목회 칼럼을 글과 사진(최대 {COLUMN_MAX_PHOTOS}장)으로 올려 보세요. 홈페이지 위쪽 <b>말씀/영상 → 목회 칼럼</b>에 앨범처럼 카드로, 최신 날짜 순으로 보여요. 한 편 이상 있을 때만 메뉴에 나타나요. 저장하고 배포해야 홈페이지에 반영돼요.</p>
+                    <PersonAddButton label="칼럼 추가" onClick={addColumn} />
+                    <div className="space-y-4 mt-4">
+                      {columnPosts.map((a, i) => (
+                        <div key={a.id} className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+                          <div className="flex items-center justify-between mb-3">
+                            <b className="text-[15px] text-slate-800">{a.title || '새 칼럼'}</b>
+                            <button type="button" onClick={() => removeColumn(i)} className="text-[13px] font-bold text-red-500 px-2 py-1 rounded-lg hover:bg-red-50">칼럼 삭제</button>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_200px] gap-3">
+                            <PersonInput label="제목" placeholder="예: 감사가 넘치는 계절" value={a.title} onChange={v => updateColumn(i, { title: v })} strong />
+                            <div>
+                              <span className="block text-[13px] font-bold text-slate-600 mb-1.5">올린 날짜</span>
+                              <DatePickerField compact value={a.date} onChange={v => updateColumn(i, { date: v })} />
+                            </div>
+                          </div>
+                          <label className="block mt-3">
+                            <span className="block text-[13px] font-bold text-slate-600 mb-1.5">본문 (선택)</span>
+                            <textarea value={a.content} onChange={e => updateColumn(i, { content: e.target.value })} rows={6}
+                              placeholder="칼럼 글을 적어 주세요. 사진만 올려도 괜찮아요."
+                              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 resize-y" />
+                          </label>
+                          <div className="mt-4 grid grid-cols-3 sm:grid-cols-5 gap-2">
+                            {a.photos.map((src, k) => (
+                              <div key={src + k} className="relative aspect-square overflow-hidden rounded-xl bg-slate-100">
+                                <img src={src} alt="" className="w-full h-full object-cover" />
+                                {k === 0 && <span className="absolute left-1.5 top-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-bold text-white">대표</span>}
+                                <button type="button" aria-label="사진 삭제" onClick={() => updateColumn(i, { photos: a.photos.filter((_, x) => x !== k) })}
+                                  className="absolute right-1.5 top-1.5 w-6 h-6 rounded-full bg-black/60 text-white text-sm leading-none">×</button>
+                              </div>
+                            ))}
+                            {a.photos.length < COLUMN_MAX_PHOTOS && (
+                              <label className={`aspect-square rounded-xl border-2 border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-[13px] font-bold ${uploadingColumnIndex === i ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:border-blue-400 hover:text-blue-600'}`}>
+                                <span className="text-2xl leading-none mb-1">{uploadingColumnIndex === i ? '…' : '+'}</span>
+                                {uploadingColumnIndex === i ? '올리는 중' : '사진 추가'}
+                                <input type="file" accept="image/*" multiple className="hidden" disabled={uploadingColumnIndex !== null} onChange={e => handleColumnPhotos(i, e)} />
+                              </label>
+                            )}
+                          </div>
+                          <p className="mt-2 text-[12px] text-slate-400">첫 번째 사진이 목록의 대표 사진이 돼요. ({a.photos.length}/{COLUMN_MAX_PHOTOS}장){!a.title.trim() && <span className="text-red-500"> · 제목을 적어야 홈페이지에 보여요</span>}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {activeTab === 'board' && (
-                selectedProject ? (() => {
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                {selectedProject ? (() => {
                   const cur = projects.find(p => p.slug === selectedProject) as { graceEnabled?: boolean; graceLabel?: string; graceDesc?: string } | undefined
                   return <GraceAdminCard slug={selectedProject} enabled={cur?.graceEnabled === true} label={cur?.graceLabel || ''} desc={cur?.graceDesc || ''}
                     onSaved={(patch) => setProjects(prev => prev.map(p => (p.slug === selectedProject ? ({ ...p, ...patch } as typeof p) : p)))} />
                 })() : (
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px', fontSize: 13.5, color: THEME.muted }}>교회 사이트를 먼저 저장하면 게시판을 설정할 수 있어요.</div>
-                )
+                )}
+                </div>
+              )}
+
+              {/* 앨범 탭(2026-12-03): 게시판 탭에서 분리. 홈페이지 위쪽 메뉴도 "앨범" · "게시판"으로 따로 */}
+              {activeTab === 'album' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                  {/* 앨범(2026-12-01 매주 업데이트 탭에서 게시판 탭으로 옮김 → 2026-12-03 앨범 탭으로) */}
+                  {/* 앨범: 홈페이지 위쪽 "앨범" 메뉴(주보 오른쪽). 앨범마다 제목·날짜·사진 여러 장 */}
+                  <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, marginBottom: 6 }}>
+                      <h3 style={{ fontWeight: 700, color: THEME.navy, fontSize: 16 }}>앨범</h3>
+                      <OnOffSwitch on={albumEnabled} onChange={setAlbumEnabled} />
+                    </div>
+                    {albumEnabled
+                      ? <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 20, lineHeight: 1.6 }}>수련회·성탄절 같은 행사 사진을 앨범으로 묶어 올려 보세요. 홈페이지 위쪽 "앨범" 메뉴에 카드로, 최신 날짜 순으로 보여요. 앨범 하나에 사진은 최대 {ALBUM_MAX_PHOTOS}장까지 올릴 수 있어요.</p>
+                      : <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 20, lineHeight: 1.6 }}>꺼져 있어요. 홈페이지 위쪽 메뉴에 <b>앨범이 보이지 않아요</b>. 올려 둔 앨범은 지워지지 않고, 다시 켜면 그대로 보여요.</p>}
+                    {/* 메인 화면에도 표시(2026-12-03): 켜면 메인 "주보 · 소식" 아래에 최신 앨범 4개, more + 는 앨범 화면으로 */}
+                    {albumEnabled && (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 20, padding: '14px 16px', borderRadius: 12, background: '#F8FAFC', border: `1px solid ${THEME.border}` }}>
+                        <div>
+                          <p style={{ fontWeight: 700, color: THEME.navy, fontSize: 14 }}>메인 화면에도 표시</p>
+                          <p style={{ color: THEME.muted, fontSize: 12.5, marginTop: 2, lineHeight: 1.5 }}>켜면 홈페이지 첫 화면 "주보 · 소식" 아래에 <b>최신 앨범 4개</b>가 보여요. more + 를 누르면 앨범 화면으로 가요.</p>
+                        </div>
+                        <OnOffSwitch on={albumOnHome} onChange={setAlbumOnHome} />
+                      </div>
+                    )}
+                    <div className="space-y-4">
+                      {albums.map((a, i) => (
+                        <div key={a.id} className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+                          <div className="flex items-center justify-between mb-3">
+                            <b className="text-[15px] text-slate-800">{a.title || `앨범 ${i + 1}`}</b>
+                            <button type="button" onClick={() => removeAlbum(i)} className="text-[13px] font-bold text-red-500 px-2 py-1 rounded-lg hover:bg-red-50">앨범 삭제</button>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_200px] gap-3">
+                            <PersonInput label="앨범 제목" placeholder="예: 2026 여름 수련회" value={a.title} onChange={v => updateAlbum(i, { title: v })} strong />
+                            <div>
+                              <span className="block text-[13px] font-bold text-slate-600 mb-1.5">날짜</span>
+                              <DatePickerField compact value={a.date} onChange={v => updateAlbum(i, { date: v })} />
+                            </div>
+                          </div>
+                          <div className="mt-4 grid grid-cols-3 sm:grid-cols-5 gap-2">
+                            {a.photos.map((src, k) => (
+                              <div key={src + k} className="relative aspect-square overflow-hidden rounded-xl bg-slate-100">
+                                <img src={src} alt="" className="w-full h-full object-cover" />
+                                {k === 0 && <span className="absolute left-1.5 top-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-bold text-white">대표</span>}
+                                <button type="button" aria-label="사진 삭제" onClick={() => updateAlbum(i, { photos: a.photos.filter((_, x) => x !== k) })}
+                                  className="absolute right-1.5 top-1.5 w-6 h-6 rounded-full bg-black/60 text-white text-sm leading-none">×</button>
+                              </div>
+                            ))}
+                            {a.photos.length < ALBUM_MAX_PHOTOS && (
+                              <label className={`aspect-square rounded-xl border-2 border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-[13px] font-bold ${uploadingAlbumIndex === i ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:border-blue-400 hover:text-blue-600'}`}>
+                                <span className="text-2xl leading-none mb-1">{uploadingAlbumIndex === i ? '…' : '+'}</span>
+                                {uploadingAlbumIndex === i ? '올리는 중' : '사진 추가'}
+                                <input type="file" accept="image/*" multiple className="hidden" disabled={uploadingAlbumIndex !== null} onChange={e => handleAlbumPhotos(i, e)} />
+                              </label>
+                            )}
+                          </div>
+                          <p className="mt-2 text-[12px] text-slate-400">첫 번째 사진이 앨범 목록의 대표 사진이 돼요. ({a.photos.length}/{ALBUM_MAX_PHOTOS}장)</p>
+                        </div>
+                      ))}
+                    </div>
+                    <PersonAddButton label="앨범 추가" onClick={addAlbum} />
+                  </div>
+                </div>
               )}
 
               {activeTab === 'edu' && (
@@ -3821,7 +4128,7 @@ export default function BuilderPage({ onBack }: Props) {
                   </div>
 
                   <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
-                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 20, fontSize: 16 }}>SNS 링크</h3>
+                    <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 20, fontSize: 16 }}>SNS 링크{stamp('sns')}</h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                       <Field label="카카오채널 링크" placeholder="https://pf.kakao.com/..." value={form.kakaoLink} onChange={v => update('kakaoLink', v)} />
                       <Field label="인스타그램 링크" placeholder="https://instagram.com/..." value={form.instagramLink} onChange={v => update('instagramLink', v)} hint={bulletinHint('instagramLink')} action={bulletinLoad('instagramLink')} />
@@ -3918,6 +4225,10 @@ export default function BuilderPage({ onBack }: Props) {
                             <span style={{ position: 'absolute', top: 6, left: 6, padding: '2px 8px', borderRadius: 999, background: i === 0 ? THEME.navy : 'rgba(0,0,0,0.55)', color: 'white', fontSize: 11, fontWeight: 700 }}>
                               {i === 0 ? '대표' : i + 1}
                             </span>
+                            <button type="button" onClick={() => setHeroPosEdit(url)}
+                              style={{ position: 'absolute', bottom: 6, left: 6, padding: '3px 8px', borderRadius: 999, background: heroImagePos[url] && heroImagePos[url] !== '50% 50%' ? THEME.navy : 'rgba(0,0,0,0.6)', color: 'white', border: 'none', cursor: 'pointer', fontSize: 11, fontWeight: 700 }}>
+                              📱 {heroImagePos[url] && heroImagePos[url] !== '50% 50%' ? '위치 정함' : '휴대폰 위치'}
+                            </button>
                             <button type="button" onClick={() => removeHeroImage(i)} aria-label="삭제"
                               style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: '50%', background: 'rgba(0,0,0,0.6)', color: 'white', border: 'none', cursor: 'pointer', fontSize: 13, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
                             {heroImages.length > 1 && (
@@ -3937,8 +4248,61 @@ export default function BuilderPage({ onBack }: Props) {
                         {uploadingHero ? '업로드 중...' : '사진 추가'}
                         <input type="file" accept="image/*" multiple onChange={handleHeroFileChange} disabled={uploadingHero || heroImages.length >= GALLERY_MAX_IMAGES} style={{ display: 'none' }} />
                       </label>
-                      <span style={{ fontSize: 12, color: THEME.muted }}>{heroImages.length}/{GALLERY_MAX_IMAGES}장 · ◀ ▶ 로 순서를 바꿀 수 있어요</span>
+                      <span style={{ fontSize: 12, color: THEME.muted }}>{heroImages.length}/{GALLERY_MAX_IMAGES}장 · ◀ ▶ 로 순서를 바꿀 수 있어요 · 📱 를 눌러 휴대폰에서 보일 부분을 정해요</span>
                     </div>
+                    {/* 휴대폰 전용 사진(2026-12-02) */}
+                    <div style={{ marginTop: 18, padding: 16, borderRadius: 12, background: '#F9FAFB', border: `1px solid ${THEME.border}` }}>
+                      <p style={{ fontSize: 14, fontWeight: 700, color: THEME.text }}>📱 휴대폰용 사진 <span style={{ fontWeight: 500, color: THEME.muted }}>(선택 · 최대 {GALLERY_MAX_IMAGES}장)</span></p>
+                      <p style={{ fontSize: 12, color: THEME.muted, margin: '4px 0 12px', lineHeight: 1.7 }}>
+                        휴대폰 첫 화면에만 보이는 사진이에요. 올리면 휴대폰에서는 위 사진 대신 이 사진이 나오고, PC는 그대로예요.<br />
+                        <b>권장: 세로 사진 1080 × 1550px 정도</b> · 건물·십자가가 사진 가운데에 오게 찍은 사진이 잘 어울려요. 아래쪽엔 교회 이름·문구가 올라가요.
+                      </p>
+                      {heroMobileImages.length > 0 && (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 10, marginBottom: 12 }}>
+                          {heroMobileImages.map((url, i) => (
+                            <div key={url} style={{ position: 'relative', aspectRatio: '390 / 560' }}>
+                              <img src={url} alt={`휴대폰 사진 ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 10, border: `1px solid ${THEME.border}` }} />
+                              <span style={{ position: 'absolute', top: 6, left: 6, padding: '2px 8px', borderRadius: 999, background: i === 0 ? THEME.navy : 'rgba(0,0,0,0.55)', color: 'white', fontSize: 11, fontWeight: 700 }}>{i === 0 ? '대표' : i + 1}</span>
+                              <button type="button" onClick={() => setHeroMobileImages(prev => prev.filter((_, idx) => idx !== i))} aria-label="삭제"
+                                style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: '50%', background: 'rgba(0,0,0,0.6)', color: 'white', border: 'none', cursor: 'pointer', fontSize: 13, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
+                              {heroMobileImages.length > 1 && (
+                                <div style={{ position: 'absolute', bottom: 6, right: 6, display: 'flex', gap: 4 }}>
+                                  {([[-1, '◀'], [1, '▶']] as const).map(([dir, label]) => (
+                                    <button key={dir} type="button" onClick={() => moveHeroMobileImage(i, dir)} disabled={(dir === -1 && i === 0) || (dir === 1 && i === heroMobileImages.length - 1)}
+                                      style={{ width: 22, height: 20, borderRadius: 6, background: 'rgba(0,0,0,0.6)', color: 'white', border: 'none', cursor: 'pointer', fontSize: 9, opacity: (dir === -1 && i === 0) || (dir === 1 && i === heroMobileImages.length - 1) ? 0.3 : 1 }}>{label}</button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        <label style={{ padding: '9px 16px', borderRadius: 8, border: `1px solid ${THEME.border}`, background: 'white', fontSize: 13, fontWeight: 600, color: THEME.text, cursor: heroMobileImages.length >= GALLERY_MAX_IMAGES ? 'not-allowed' : 'pointer', opacity: heroMobileImages.length >= GALLERY_MAX_IMAGES ? 0.5 : 1 }}>
+                          {uploadingHeroMobile ? '업로드 중...' : '휴대폰용 사진 추가'}
+                          <input type="file" accept="image/*" multiple onChange={handleHeroMobileFileChange} disabled={uploadingHeroMobile || heroMobileImages.length >= GALLERY_MAX_IMAGES} style={{ display: 'none' }} />
+                        </label>
+                        <span style={{ fontSize: 12, color: THEME.muted }}>{heroMobileImages.length ? `${heroMobileImages.length}장 · 휴대폰에선 이 사진만 보여요` : '안 올리면 휴대폰에서도 위 사진이 나와요(📱 휴대폰 위치로 보일 부분 조정)'}</span>
+                      </div>
+                    </div>
+                    {heroPosEdit && heroImages.includes(heroPosEdit) && (
+                      <div onClick={() => setHeroPosEdit(null)} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+                        <div onClick={e => e.stopPropagation()} style={{ background: 'white', borderRadius: 20, padding: 24, width: '100%', maxWidth: 360, boxShadow: '0 20px 50px rgba(0,0,0,0.25)' }}>
+                          <p style={{ fontSize: 16, fontWeight: 800, color: THEME.text }}>휴대폰에서 보일 부분</p>
+                          <p style={{ fontSize: 12.5, color: THEME.muted, margin: '6px 0 14px', lineHeight: 1.6 }}>휴대폰 첫 화면은 세로로 길어서 사진 양옆이 잘려요. 사진을 끌어서 꼭 보여야 하는 부분(간판 · 십자가 등)을 틀 안에 넣어 주세요. PC 화면은 그대로예요.</p>
+                          <div style={{ display: 'flex', justifyContent: 'center' }}>
+                            <div style={{ width: 240 }}>
+                              {/* 휴대폰 첫 화면 비율(가로 390 : 세로 560) */}
+                              <ImageFocusPicker src={heroPosEdit} value={heroImagePos[heroPosEdit] || '50% 50%'} ratio={390 / 560}
+                                onChange={v => setHeroImagePos(prev => ({ ...prev, [heroPosEdit]: v }))} />
+                            </div>
+                          </div>
+                          <button type="button" onClick={() => setHeroPosEdit(null)}
+                            style={{ marginTop: 16, width: '100%', height: 44, borderRadius: 12, background: THEME.navy, color: 'white', border: 'none', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>완료</button>
+                          <p style={{ fontSize: 11.5, color: THEME.muted, marginTop: 8, textAlign: 'center' }}>[저장] 또는 [배포]를 눌러야 홈페이지에 반영돼요</p>
+                        </div>
+                      </div>
+                    )}
                     {heroImages.length > 1 && (
                       <div style={{ marginTop: 16 }}>
                         <p style={{ fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 8 }}>사진 넘김 방식 <span style={{ fontWeight: 400, color: THEME.muted }}>(5초마다 자동으로 바뀌어요)</span></p>

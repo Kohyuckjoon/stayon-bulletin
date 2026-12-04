@@ -157,7 +157,8 @@ export const onSiteDeployTrigger = onDocumentCreated(
         `<div style="margin-top:24px;text-align:center"><a href="${url}" style="display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 24px;border-radius:12px">홈페이지 열기</a></div>` +
         "</div></div>";
 
-      await sendAdminEmail(`[STAYON 교회 홈페이지] ${title}`, html);
+      await sendAdminEmail(`[STAYON 교회 홈페이지] ${title}`, html,
+        "홈페이지 플랫폼 관리자");
       await snapRef.set({snapshot: site, deployedAt: admin.firestore.FieldValue.serverTimestamp(), deployedBy: uid});
       console.log(`[배포 알림] ${slug} · 바뀐 곳 ${rows.length}`);
     } catch (e) {

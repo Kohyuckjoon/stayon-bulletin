@@ -39,6 +39,28 @@ for (const name of ["app.html", "pricing.html", "website.html"]) {
   fs.writeFileSync(path.join(DIST, name), shell);
 }
 
+// 편집자 초대 링크(/invite/코드, 2026-12-03): 카톡에 붙였을 때 초대 전용 커버·문구가 나오게 껍데기의 미리보기 정보만 바꾼 invite.html
+// (firebase.json에서 /invite/** → /invite.html). 화면은 그대로 앱이 그림(SignUp 편집자 가입)
+{
+  const INVITE_TITLE = "온라인주보 스테이온(STAYON) | 편집자로 가입하기";
+  const INVITE_DESC = "초대 링크로 가입하면 교회·부서를 고르지 않고 바로 주보와 홈페이지를 같이 편집할 수 있어요.";
+  const INVITE_IMG = `${SITE}/stayon_editor_invite_cover.png`;
+  let inv = shell
+    .replace(/<title>[^<]*<\/title>/, `<title>${INVITE_TITLE}</title>`)
+    .replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${INVITE_TITLE}$2`)
+    .replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${INVITE_DESC}$2`)
+    .replace(/\s*<meta property="og:url" content="[^"]*" \/>/, "")
+    .replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${INVITE_IMG}$2`)
+    .replace(/(<meta property="og:image:width" content=")[^"]*(")/, "$11774$2")
+    .replace(/(<meta property="og:image:height" content=")[^"]*(")/, "$1887$2")
+    .replace(/(<meta name="twitter:title" content=")[^"]*(")/, `$1${INVITE_TITLE}$2`)
+    .replace(/(<meta name="twitter:description" content=")[^"]*(")/, `$1${INVITE_DESC}$2`)
+    .replace(/(<meta name="twitter:image" content=")[^"]*(")/, `$1${INVITE_IMG}$2`);
+  // 초대 주소는 검색에 나올 필요가 없음
+  inv = inv.replace("</head>", '  <meta name="robots" content="noindex, nofollow" />\n  </head>');
+  fs.writeFileSync(path.join(DIST, "invite.html"), inv);
+}
+
 const MIME = {
   ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json",
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml",

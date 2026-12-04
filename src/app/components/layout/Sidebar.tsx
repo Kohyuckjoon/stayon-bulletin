@@ -23,6 +23,8 @@ const NAV_ITEMS = [
   // 신청 관리(2026-11-25): 1년 결제 신청 · 1년 완납 환급 요청 · 1개월 무료 쿠폰 — 처리 대기 건수를 옆에 숫자로
   { label: "신청 관리", path: "/super/requests", match: (p: string) => p.includes("/super/requests") },
   { label: "편집 공유 현황", path: "/super/shares", match: (p: string) => p.includes("/super/shares") },
+  { label: "회원 탈퇴 현황", path: "/super/withdrawn", match: (p: string) => p.includes("/super/withdrawn") }, // 2026-12-03
+  { label: "개인정보 점검", path: "/super/privacy", match: (p: string) => p.includes("/super/privacy") }, // 수련회 주민번호 암호화(2026-12-01)
 ];
 
 export const AdminSidebar = () => {

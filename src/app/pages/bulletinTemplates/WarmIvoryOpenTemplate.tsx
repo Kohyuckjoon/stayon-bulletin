@@ -6,6 +6,7 @@
 //  - 예배 안내(수요/금요/새벽/오후)는 화면 폭을 꽉 채우는 전체폭 짙은 네이비 섹션.
 // 사역자 상세/순서 상세 모달은 BulletinView.tsx가 공통으로 계속 관리한다.
 import { useState } from "react";
+import { useNavigate } from "react-router";
 import { RetreatBanner } from "../../components/RetreatBanner";
 import {
   Clock,
@@ -24,6 +25,7 @@ import { PastoralColumnSection } from "../bulletin/PastoralColumnSection";
 interface WarmIvoryOpenTemplateProps {
   bulletin: any;
   bulletinId?: string;
+  praiseHref?: string; // 이번 주 찬양 화면 주소(2026-12-03). 없으면 유튜브로 바로
   expandedQuestionIds: Set<string>;
   toggleQuestion: (id: string) => void;
   setExpandedQuestionIds: (ids: Set<string>) => void;
@@ -58,6 +60,7 @@ function SectionHead({ label, title, right }: { label: string; title: string; ri
 export function WarmIvoryOpenTemplate({
   bulletin,
   bulletinId,
+  praiseHref,
   expandedQuestionIds,
   toggleQuestion,
   setExpandedQuestionIds,
@@ -65,6 +68,7 @@ export function WarmIvoryOpenTemplate({
   copied,
   handleCopyAccount,
 }: WarmIvoryOpenTemplateProps) {
+  const navigate = useNavigate();
   const headerBgImage = bulletin.backgroundImage || "/stayon_kakao_pr.png";
   // "찬양 영상 미리보기"의 "더보기" - 같은 화면에서 아래로 펼쳐서 extraHymns 카드뷰를 보여준다.
   const [showAllHymns, setShowAllHymns] = useState(false);
@@ -269,10 +273,10 @@ export function WarmIvoryOpenTemplate({
         {/* 찬양 영상 */}
         {bulletin.youtubeId && (
           <div data-pv="praise" className="border-b-2" style={{ borderColor: SECTION_LINE }}>
+            {/* 2026-12-03: 누르면 이번 주 찬양 화면(/view/:id/praise)으로. 편집 미리보기에서는 예전처럼 유튜브 */}
             <a
-              href={bulletin.youtubeId.startsWith("http") ? bulletin.youtubeId : `https://www.youtube.com/results?search_query=${bulletin.youtubeId}`}
-              target="_blank"
-              rel="noreferrer"
+              href={praiseHref || (bulletin.youtubeId.startsWith("http") ? bulletin.youtubeId : `https://www.youtube.com/results?search_query=${bulletin.youtubeId}`)}
+              {...(praiseHref ? { onClick: (e: { preventDefault: () => void }) => { e.preventDefault(); navigate(praiseHref); } } : { target: "_blank", rel: "noreferrer" })}
               className="flex items-center justify-between gap-3 px-6 py-7"
             >
               <div className="flex items-center gap-3">

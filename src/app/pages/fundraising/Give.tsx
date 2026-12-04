@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useParams } from "react-router";
 import { addDoc, collection, doc, onSnapshot, orderBy, query, serverTimestamp } from "firebase/firestore";
 import { QRCodeSVG } from "qrcode.react";
@@ -37,11 +37,11 @@ const mdKo = (s: string) => (s ? `${Number(s.slice(5, 7))}월 ${Number(s.slice(8
 const yearOf = (f: Fund) => (f.startDate || f.endDate || String(new Date().getFullYear())).slice(0, 4);
 
 // 소원 이름으로 고르는 기본 그림(사진이 없을 때)
-function WishIcon({ name, className }: { name: string; className?: string }) {
+function WishIcon({ name, className, style }: { name: string; className?: string; style?: CSSProperties }) {
   const n = name.replace(/\s/g, "");
   const I = /가방|백팩/.test(n) ? Backpack : /운동화|신발|구두/.test(n) ? Footprints : /정장|셔츠|외투|코트|패딩|옷|점퍼/.test(n) ? Shirt
     : /책|도서|문제집/.test(n) ? BookOpen : /노트북|컴퓨터|태블릿/.test(n) ? Laptop : /자전거/.test(n) ? Bike : /기저귀|분유|아기/.test(n) ? Baby : Gift;
-  return <I className={className} strokeWidth={1.8} />;
+  return <I className={className} style={style} strokeWidth={1.8} />;
 }
 
 // 공개 데이터 실시간 구독
@@ -438,13 +438,24 @@ function DoneScreen({ fund, name, goal, onNext }: { fund: Fund; name: string; go
 }
 
 // ── 06 교회 입구 9:16 화면 ─────────────────────────────
-// 화면(모니터) 크기에 맞춰 9:16 판을 꽉 차게 그리고, 글자 크기는 판 너비 기준(cqw)이라 어떤 모니터에서도 같은 비율.
+// 화면(모니터) 크기에 맞춰 9:16 판을 꽉 차게 그리고, 크기는 모두 판 너비 기준(1u = 판 너비의 1%)이라 어떤 모니터에서도 같은 비율.
 // 새로고침 없이 실시간으로 게이지·최근 소식이 바뀜
+// 구형 TV·사이니지 브라우저 대응(2026-12-01): 삼성 사이니지(Tizen, 삼성 인터넷 6)는 cqw·dvh·aspect-ratio·@layer(Tailwind 클래스)를
+// 몰라서 화면이 깨졌음 → 이 화면만 Tailwind 클래스 없이 인라인 스타일 + 픽셀(창 크기로 직접 계산)로 그림. 모양은 그대로
 export function GiveDisplay() {
   const { projectId = "" } = useParams();
   const { fund, wishes, missing } = useFund(projectId);
   const [pulse, setPulse] = useState(0);
   const lastRecent = useRef<number>(0);
+  // 판 크기: 창 안에 들어가는 가장 큰 9:16
+  const boardW = () => Math.min(window.innerWidth, (window.innerHeight * 9) / 16);
+  const [W, setW] = useState(boardW);
+  useEffect(() => {
+    const on = () => setW(boardW());
+    window.addEventListener("resize", on);
+    window.addEventListener("orientationchange", on);
+    return () => { window.removeEventListener("resize", on); window.removeEventListener("orientationchange", on); };
+  }, []);
   useEffect(() => {
     const t = fund?.recent?.at?.toMillis?.() || 0;
     if (t && lastRecent.current && t !== lastRecent.current) setPulse((p) => p + 1);
@@ -453,102 +464,109 @@ export function GiveDisplay() {
   useEffect(() => { if (fund) document.title = `${fund.title} · ${fund.churchName}`; }, [fund]);
   if (missing) return <Loading text="모금 페이지를 찾을 수 없어요." />;
   if (!fund) return <Loading />;
+  const u = (n: number) => `${((n * W) / 100).toFixed(2)}px`; // 판 너비의 n%
   const goal = wishes.reduce((a, w) => a + w.goal, 0);
   const shown = fund.totals.shown || fund.totals.reported;
   const p = pct(shown, goal);
   const url = `${window.location.origin}/give/${projectId}`;
+  const row: CSSProperties = { display: "flex", alignItems: "center" };
+  const num: CSSProperties = { fontVariantNumeric: "tabular-nums" };
+  const ell: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+  const P = (st: CSSProperties = {}): CSSProperties => ({ margin: 0, ...st });
   return (
-    <div className="flex h-[100dvh] w-full items-center justify-center overflow-hidden" style={{ background: "#E7EBEC" }}>
-      <div className="relative overflow-hidden" style={{ width: "min(100vw, calc(100dvh * 9 / 16))", aspectRatio: "9 / 16", background: "linear-gradient(180deg, #F7F9F9 0%, #EBF0EF 100%)", containerType: "inline-size" }}>
+    <div style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", background: "#E7EBEC", fontFamily: "sans-serif", WebkitFontSmoothing: "antialiased" }}> {/* fixed: 구형 브라우저의 기본 여백(body margin)과 상관없이 화면 꽉 채움 */}
+      <div style={{ position: "relative", overflow: "hidden", width: `${W}px`, height: `${(W * 16) / 9}px`, background: "linear-gradient(180deg, #F7F9F9 0%, #EBF0EF 100%)", boxSizing: "border-box" }}>
         <style>{`
           @keyframes lrBreath { 0%,100%{transform:scale(1)} 50%{transform:scale(1.035)} }
           @keyframes lrGlow { 0%,100%{opacity:.35} 50%{opacity:.9} }
           @keyframes lrShine { 0%{transform:translateX(-140%) skewX(-18deg)} 55%,100%{transform:translateX(260%) skewX(-18deg)} }
-          @keyframes lrFloat { 0%{transform:translateY(4cqw) scale(.7);opacity:0} 12%{opacity:.5} 80%{opacity:.35} 100%{transform:translateY(-120cqw) scale(1.15);opacity:0} }
-          @keyframes lrNudge { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-1.1cqw)} }
+          @keyframes lrFloat { 0%{transform:translateY(${u(4)}) scale(.7);opacity:0} 12%{opacity:.5} 80%{opacity:.35} 100%{transform:translateY(-${u(120)}) scale(1.15);opacity:0} }
+          @keyframes lrNudge { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-${u(1.1)})} }
+          @keyframes lrUp { 0%{transform:translateY(${u(2)});opacity:0} 100%{transform:translateY(0);opacity:1} }
+          @keyframes lrPulse { 0%,100%{opacity:1} 50%{opacity:.45} }
         `}</style>
         {/* 배경에서 천천히 떠오르는 하트들(은은하게 반복) */}
-        <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden>
-          {[{l:"12cqw",d:"0s",dur:"9s",sz:"5cqw",c:"rgba(216,102,91,0.16)"},{l:"44cqw",d:"3.2s",dur:"11s",sz:"3.6cqw",c:"rgba(30,107,99,0.14)"},{l:"72cqw",d:"1.6s",dur:"10s",sz:"4.6cqw",c:"rgba(227,176,85,0.18)"},{l:"86cqw",d:"5s",dur:"12s",sz:"3cqw",c:"rgba(216,102,91,0.12)"}].map((h,i)=>(
-            <Heart key={i} className="absolute bottom-0" style={{ left:h.l, width:h.sz, height:h.sz, color:h.c, fill:h.c, animation:`lrFloat ${h.dur} ease-in ${h.d} infinite` }} />
+        <div style={{ pointerEvents: "none", position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 0, overflow: "hidden" }} aria-hidden>
+          {[{l:12,d:"0s",dur:"9s",sz:5,c:"rgba(216,102,91,0.16)"},{l:44,d:"3.2s",dur:"11s",sz:3.6,c:"rgba(30,107,99,0.14)"},{l:72,d:"1.6s",dur:"10s",sz:4.6,c:"rgba(227,176,85,0.18)"},{l:86,d:"5s",dur:"12s",sz:3,c:"rgba(216,102,91,0.12)"}].map((h,i)=>(
+            <Heart key={i} style={{ position: "absolute", bottom: 0, left:u(h.l), width:u(h.sz), height:u(h.sz), color:h.c, fill:h.c, animation:`lrFloat ${h.dur} ease-in ${h.d} infinite` }} />
           ))}
         </div>
-        <div className="relative z-10 flex h-full flex-col" style={{ padding: "4.8cqw 6cqw 4.5cqw" }}>
-          <p className="font-black tracking-[0.14em]" style={{ color: G.green, fontSize: "3cqw" }}>{fund.title.toUpperCase()} {yearOf(fund)}</p>
-          <h1 className="mt-[1cqw] whitespace-pre-line break-keep font-black leading-[1.16]" style={{ color: G.ink, fontSize: "6.9cqw", wordBreak: "keep-all" }}>{fund.headline || `${fund.title}에\n함께해 주세요`}</h1>
-          <div className="relative mt-[2.4cqw] flex items-center overflow-hidden rounded-[5cqw] text-white" style={{ background: "linear-gradient(145deg, #1C5C55 0%, #123F3A 100%)", padding: "4.2cqw 5cqw", gap: "4.8cqw", boxShadow: "0 1.4cqw 3.6cqw rgba(18,63,58,0.3)" }}>
-            <span className="pointer-events-none absolute inset-y-0 w-[40%]" style={{ left: 0, background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.14), transparent)", animation: "lrShine 7s ease-in-out infinite" }} aria-hidden />
-            <div className="relative shrink-0" style={{ width: "27cqw", height: "27cqw", animation: "lrBreath 4.5s ease-in-out infinite" }}>
-              <svg viewBox="0 0 100 100" className="h-full w-full" style={{ transform: "rotate(-90deg)" }}>
+        <div style={{ position: "relative", zIndex: 10, display: "flex", flexDirection: "column", height: "100%", boxSizing: "border-box", padding: `${u(4.8)} ${u(6)} ${u(4.5)}` }}>
+          <p style={P({ color: G.green, fontSize: u(3), fontWeight: 900, letterSpacing: "0.14em" })}>{fund.title.toUpperCase()} {yearOf(fund)}</p>
+          <h1 style={P({ marginTop: u(1), whiteSpace: "pre-line", wordBreak: "keep-all", fontWeight: 900, lineHeight: 1.16, color: G.ink, fontSize: u(6.9) })}>{fund.headline || `${fund.title}에\n함께해 주세요`}</h1>
+          <div style={{ ...row, position: "relative", marginTop: u(2.4), overflow: "hidden", borderRadius: u(5), color: "white", background: "linear-gradient(145deg, #1C5C55 0%, #123F3A 100%)", padding: `${u(4.2)} ${u(5)}`, boxShadow: `0 ${u(1.4)} ${u(3.6)} rgba(18,63,58,0.3)` }}>
+            <span style={{ pointerEvents: "none", position: "absolute", top: 0, bottom: 0, width: "40%", left: 0, background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.14), transparent)", animation: "lrShine 7s ease-in-out infinite" }} aria-hidden />
+            <div style={{ position: "relative", flexShrink: 0, width: u(27), height: u(27), marginRight: u(4.8), animation: "lrBreath 4.5s ease-in-out infinite" }}>
+              <svg viewBox="0 0 100 100" width="100%" height="100%" style={{ display: "block", transform: "rotate(-90deg)" }}>
                 <circle cx="50" cy="50" r="43" fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="8.5" />
-                <circle cx="50" cy="50" r="43" fill="none" stroke="#FFFFFF" strokeWidth="8.5" strokeLinecap="round" strokeDasharray={2 * Math.PI * 43} strokeDashoffset={2 * Math.PI * 43 * (1 - Math.min(p, 100) / 100)} style={{ transition: "stroke-dashoffset 1.1s ease-out", filter: "drop-shadow(0 0 1.2cqw rgba(255,255,255,0.65))", animation: "lrGlow 3s ease-in-out infinite" }} />
+                <circle cx="50" cy="50" r="43" fill="none" stroke="#FFFFFF" strokeWidth="8.5" strokeLinecap="round" strokeDasharray={2 * Math.PI * 43} strokeDashoffset={2 * Math.PI * 43 * (1 - Math.min(p, 100) / 100)} style={{ transition: "stroke-dashoffset 1.1s ease-out", filter: `drop-shadow(0 0 ${u(1.2)} rgba(255,255,255,0.65))`, animation: "lrGlow 3s ease-in-out infinite" }} />
               </svg>
-              <div className="absolute inset-0 flex items-center justify-center">
-                <span className="font-black leading-none tabular-nums" style={{ fontSize: "8.4cqw" }}>{p}<span style={{ fontSize: "4.4cqw" }}>%</span></span>
+              <div style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <span style={{ ...num, fontWeight: 900, lineHeight: 1, fontSize: u(8.4) }}>{p}<span style={{ fontSize: u(4.4) }}>%</span></span>
               </div>
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="font-bold" style={{ fontSize: "3.6cqw", color: "#BFE3DA" }}>함께 모은 사랑</p>
-              <p className="mt-[0.8cqw] font-black tabular-nums leading-none" style={{ fontSize: "6.6cqw" }}>{won(shown)}</p>
-              <p className="mt-[1cqw] font-bold tabular-nums" style={{ fontSize: "3.2cqw", color: "rgba(255,255,255,0.72)" }}>목표 {won(goal)}</p>
-              <span className="mt-[2cqw] inline-flex items-center rounded-full font-bold" style={{ background: "rgba(255,255,255,0.14)", fontSize: "3cqw", padding: "1.1cqw 2.8cqw", gap: "1.4cqw" }}>
-                <Heart style={{ width: "3.2cqw", height: "3.2cqw" }} fill="#FFB4A8" color="#FFB4A8" />{fund.totals.count}명이 함께했어요
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <p style={P({ fontWeight: 700, fontSize: u(3.6), color: "#BFE3DA" })}>함께 모은 사랑</p>
+              <p style={P({ ...num, marginTop: u(0.8), fontWeight: 900, lineHeight: 1, fontSize: u(6.6) })}>{won(shown)}</p>
+              <p style={P({ ...num, marginTop: u(1), fontWeight: 700, fontSize: u(3.2), color: "rgba(255,255,255,0.72)" })}>목표 {won(goal)}</p>
+              <span style={{ ...row, display: "inline-flex", marginTop: u(2), borderRadius: 999, fontWeight: 700, background: "rgba(255,255,255,0.14)", fontSize: u(3), padding: `${u(1.1)} ${u(2.8)}` }}>
+                <Heart style={{ width: u(3.2), height: u(3.2), marginRight: u(1.4) }} fill="#FFB4A8" color="#FFB4A8" />{fund.totals.count}명이 함께했어요
               </span>
             </div>
           </div>
-          <div className="mt-[1.8cqw] grid grid-cols-2" style={{ gap: "1.8cqw" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gridGap: u(1.8), marginTop: u(1.8) }}>
             {wishes.slice(0, 6).map((w) => {
               const wp = pct(w.raised, w.goal); const full = w.goal > 0 && w.raised >= w.goal;
               return (
-                <div key={w.id} className="relative rounded-[4cqw]" style={{ padding: "2.6cqw", background: full ? "#FFF5F3" : "white", boxShadow: full ? "0 0.8cqw 2.4cqw rgba(200,75,66,0.16)" : "0 0.8cqw 2.4cqw rgba(16,24,32,0.07)" }}>
-                  <div className="flex items-start justify-between">
-                    <span className="flex items-center justify-center overflow-hidden rounded-[2.2cqw]" style={{ width: "6cqw", height: "6cqw", background: full ? G.redBg : G.greenBg, color: full ? "#C84B42" : G.green }}>
-                      {w.imageUrl ? <img src={w.imageUrl} alt="" className="h-full w-full object-cover" /> : <WishIcon name={w.name} className="h-[62%] w-[62%]" />}
+                <div key={w.id} style={{ position: "relative", minWidth: 0, borderRadius: u(4), padding: u(2.6), background: full ? "#FFF5F3" : "white", boxShadow: full ? `0 ${u(0.8)} ${u(2.4)} rgba(200,75,66,0.16)` : `0 ${u(0.8)} ${u(2.4)} rgba(16,24,32,0.07)` }}>
+                  <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
+                    <span style={{ display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", borderRadius: u(2.2), width: u(6), height: u(6), background: full ? G.redBg : G.greenBg, color: full ? "#C84B42" : G.green }}>
+                      {w.imageUrl ? <img src={w.imageUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} /> : <WishIcon name={w.name} style={{ width: u(3.7), height: u(3.7) }} />}
                     </span>
-                    {full && <span className="rounded-full font-black text-white" style={{ background: "#C84B42", fontSize: "2.3cqw", padding: "0.8cqw 2.2cqw" }}>모금 완료</span>}
+                    {full && <span style={{ borderRadius: 999, fontWeight: 900, color: "white", background: "#C84B42", fontSize: u(2.3), padding: `${u(0.8)} ${u(2.2)}` }}>모금 완료</span>}
                   </div>
-                  <p className="mt-[1.5cqw] truncate font-black" style={{ color: G.ink, fontSize: "4.2cqw" }}>{w.name}</p>
-                  <div className="mt-[1.4cqw] overflow-hidden rounded-full" style={{ height: "2.4cqw", background: "#EBEEEE" }}>
-                    <div className="h-full rounded-full transition-[width] duration-1000" style={{ width: `${wp}%`, background: full ? "#C84B42" : G.greenDark }} />
+                  <p style={P({ ...ell, marginTop: u(1.5), fontWeight: 900, color: G.ink, fontSize: u(4.2) })}>{w.name}</p>
+                  <div style={{ marginTop: u(1.4), overflow: "hidden", borderRadius: 999, height: u(2.4), background: "#EBEEEE" }}>
+                    <div style={{ height: "100%", borderRadius: 999, width: `${wp}%`, transition: "width 1s", background: full ? "#C84B42" : G.greenDark }} />
                   </div>
-                  <div className="mt-[1.4cqw] flex items-end justify-between">
-                    <span className="font-bold tabular-nums" style={{ color: G.sub, fontSize: "2.9cqw" }}>{(w.raised).toLocaleString("ko-KR")} / {w.goal.toLocaleString("ko-KR")}원</span>
-                    <span className="font-black tabular-nums" style={{ color: full ? "#C84B42" : G.greenDark, fontSize: "4.2cqw" }}>{wp}%</span>
+                  <div style={{ marginTop: u(1.4), display: "flex", alignItems: "flex-end", justifyContent: "space-between" }}>
+                    <span style={{ ...num, fontWeight: 700, color: G.sub, fontSize: u(2.9) }}>{(w.raised).toLocaleString("ko-KR")} / {w.goal.toLocaleString("ko-KR")}원</span>
+                    <span style={{ ...num, fontWeight: 900, color: full ? "#C84B42" : G.greenDark, fontSize: u(4.2) }}>{wp}%</span>
                   </div>
                 </div>
               );
             })}
           </div>
           {fund.randomGift.enabled && (
-            <div className="mt-[1.8cqw] flex items-center rounded-[4cqw]" style={{ background: "#FFF8EA", padding: "2.5cqw 3.2cqw", gap: "3cqw", boxShadow: "0 0.8cqw 2.4cqw rgba(227,176,85,0.18)" }}>
-              <span className="flex shrink-0 items-center justify-center rounded-[2.4cqw]" style={{ width: "7.4cqw", height: "7.4cqw", background: "#F7E3B4", color: G.goldInk }}><Gift className="h-[60%] w-[60%]" strokeWidth={1.8} /></span>
-              <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-[1.5cqw]"><span className="font-black" style={{ color: G.ink, fontSize: "4.1cqw" }}>{fund.randomGift.label || "랜덤 선물"}</span><span className="rounded-full font-bold" style={{ background: "#FCE6BD", color: G.goldInk, fontSize: "2.2cqw", padding: "0.6cqw 1.8cqw" }}>어디든 OK</span></p>
-                {fund.randomGift.desc && <p className="mt-[0.8cqw] truncate font-medium" style={{ color: G.sub, fontSize: "2.9cqw" }}>{fund.randomGift.desc}</p>}
+            <div style={{ ...row, marginTop: u(1.8), borderRadius: u(4), background: "#FFF8EA", padding: `${u(2.5)} ${u(3.2)}`, boxShadow: `0 ${u(0.8)} ${u(2.4)} rgba(227,176,85,0.18)` }}>
+              <span style={{ display: "flex", flexShrink: 0, alignItems: "center", justifyContent: "center", borderRadius: u(2.4), width: u(7.4), height: u(7.4), marginRight: u(3), background: "#F7E3B4", color: G.goldInk }}><Gift style={{ width: u(4.4), height: u(4.4) }} strokeWidth={1.8} /></span>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <p style={P({ ...row })}><span style={{ fontWeight: 900, color: G.ink, fontSize: u(4.1), marginRight: u(1.5) }}>{fund.randomGift.label || "랜덤 선물"}</span><span style={{ borderRadius: 999, fontWeight: 700, background: "#FCE6BD", color: G.goldInk, fontSize: u(2.2), padding: `${u(0.6)} ${u(1.8)}` }}>어디든 OK</span></p>
+                {fund.randomGift.desc && <p style={P({ ...ell, marginTop: u(0.8), fontWeight: 500, color: G.sub, fontSize: u(2.9) })}>{fund.randomGift.desc}</p>}
               </div>
-              <div className="text-right"><p className="font-black tabular-nums" style={{ color: G.goldInk, fontSize: "4.8cqw" }}>{won(fund.totals.random)}</p><p className="font-medium" style={{ color: G.sub, fontSize: "2.8cqw" }}>모였어요</p></div>
+              <div style={{ textAlign: "right", marginLeft: u(3) }}><p style={P({ ...num, fontWeight: 900, color: G.goldInk, fontSize: u(4.8) })}>{won(fund.totals.random)}</p><p style={P({ fontWeight: 500, color: G.sub, fontSize: u(2.8) })}>모였어요</p></div>
             </div>
           )}
           {fund.recent?.wishName && (
-            <div key={pulse} className="mt-[1.8cqw] flex items-center rounded-[4cqw] bg-white animate-in slide-in-from-bottom-2 duration-500" style={{ padding: "2.5cqw 3.5cqw", gap: "2.5cqw", boxShadow: "0 0.8cqw 2.4cqw rgba(16,24,32,0.07)" }}>
-              <Heart className={pulse ? "animate-pulse" : ""} style={{ width: "4cqw", height: "4cqw", color: "#C84B42" }} fill="#C84B42" />
-              <p className="font-bold" style={{ color: G.ink, fontSize: "3.8cqw" }}>방금 <span style={{ color: G.green }}>{fund.recent.wishName}</span>에 사랑이 더해졌어요</p>
+            <div key={pulse} style={{ ...row, marginTop: u(1.8), borderRadius: u(4), background: "white", padding: `${u(2.5)} ${u(3.5)}`, boxShadow: `0 ${u(0.8)} ${u(2.4)} rgba(16,24,32,0.07)`, animation: "lrUp .5s ease-out" }}>
+              <Heart style={{ width: u(4), height: u(4), marginRight: u(2.5), color: "#C84B42", flexShrink: 0, animation: pulse ? "lrPulse 2s ease-in-out infinite" : undefined }} fill="#C84B42" />
+              <p style={P({ fontWeight: 700, color: G.ink, fontSize: u(3.8) })}>방금 <span style={{ color: G.green }}>{fund.recent.wishName}</span>에 사랑이 더해졌어요</p>
             </div>
           )}
           {fund.displayShowQr && (<>
-            <div className="flex-1" style={{ minHeight: "3.5cqw" }} />
-            <div className="flex items-center rounded-[4.5cqw] bg-white" style={{ padding: "3cqw", gap: "4cqw", boxShadow: "0 1cqw 3cqw rgba(16,24,32,0.1)", animation: "lrNudge 3.2s ease-in-out infinite" }}>
-              <div className="shrink-0 rounded-[1.5cqw] bg-white" style={{ width: "18cqw", height: "18cqw" }}>
-                <QRCodeSVG value={url} style={{ width: "100%", height: "100%" }} marginSize={0} level="M" />
+            <div style={{ flex: 1, minHeight: u(3.5) }} />
+            <div style={{ ...row, borderRadius: u(4.5), background: "white", padding: u(3), boxShadow: `0 ${u(1)} ${u(3)} rgba(16,24,32,0.1)`, animation: "lrNudge 3.2s ease-in-out infinite" }}>
+              <div style={{ flexShrink: 0, borderRadius: u(1.5), background: "white", width: u(18), height: u(18), marginRight: u(4) }}>
+                <QRCodeSVG value={url} style={{ width: "100%", height: "100%", display: "block" }} marginSize={0} level="M" />
               </div>
               <div>
-                <p className="font-black leading-tight" style={{ color: G.ink, fontSize: "5.6cqw" }}>휴대폰 카메라로<br />찍어보세요</p>
-                <p className="mt-[1.5cqw] font-bold" style={{ color: G.sub, fontSize: "3.2cqw" }}>앱 설치 없이 바로 함께할 수 있어요</p>
+                <p style={P({ fontWeight: 900, lineHeight: 1.25, color: G.ink, fontSize: u(5.6) })}>휴대폰 카메라로<br />찍어보세요</p>
+                <p style={P({ marginTop: u(1.5), fontWeight: 700, color: G.sub, fontSize: u(3.2) })}>앱 설치 없이 바로 함께할 수 있어요</p>
               </div>
             </div></>
           )}
         </div>
-        {!fund.displayShowQr && <Sparkles className="absolute bottom-[4cqw] right-[4cqw] text-[#C9D6D3]" style={{ width: "6cqw", height: "6cqw" }} />}
+        {!fund.displayShowQr && <Sparkles style={{ position: "absolute", bottom: u(4), right: u(4), width: u(6), height: u(6), color: "#C9D6D3" }} />}
       </div>
     </div>
   );

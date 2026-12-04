@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "react-router";
+import { isRrnQuestion, isValidRrn, formatRrn, maskRrn, encryptRrn } from "../../../utils/rrnCrypto"; // 주민번호 암호화(2026-12-01)
 import { getRetreat, retreatApplyState, retreatDateText, submitApplication, RETREAT_FIELD_LABELS, type Retreat, type RetreatFieldKey } from "../../../utils/retreat";
 
 // 수련회 성도 화면(2026-11-24) — /retreat/{id}.
@@ -338,16 +339,24 @@ function ApplyForm({ r, onCancel, onDone }: { r: Retreat; onCancel: () => void; 
     if (!v.name?.trim()) return setErr("이름을 입력해 주세요");
     if (!/^[0-9-\s]{9,}$/.test(v.phone || "")) return setErr("연락처를 정확히 입력해 주세요");
     for (const q of r.form.questions) if (q.label.trim() && q.required && !v[`q:${q.id}`]?.trim()) return setErr(`'${q.label}'에 답해 주세요`);
+    for (const q of r.form.questions) if (q.label.trim() && isRrnQuestion(q) && v[`q:${q.id}`]?.trim() && !isValidRrn(v[`q:${q.id}`])) return setErr(`'${q.label}'을(를) 13자리로 정확히 적어 주세요`);
     if (!agree) return setErr("개인정보 수집 · 이용에 동의해 주세요");
     setSending(true);
     try {
       const answers: Record<string, string> = {};
-      r.form.questions.filter((q) => q.label.trim()).forEach((q) => { answers[q.id] = (v[`q:${q.id}`] || "").trim(); });
+      const rrnEnc: Record<string, string> = {};
+      for (const q of r.form.questions.filter((x) => x.label.trim())) {
+        const val = (v[`q:${q.id}`] || "").trim();
+        // 주민번호 칸: 이 기기에서 암호화해서 보내고, 답변 칸에는 가린 값만
+        if (isRrnQuestion(q) && val) { rrnEnc[q.id] = await encryptRrn(val); answers[q.id] = maskRrn(val); }
+        else answers[q.id] = val;
+      }
       const pick = (k: RetreatFieldKey) => (on(k) ? (v[k] || "").trim() : "");
       await submitApplication(r.id, {
         name: v.name.trim(), phone: v.phone.trim(),
         gender: pick("gender"), group: pick("group"), attendance: pick("attendance"), depositor: pick("depositor"), memo: pick("memo"),
         answers, agree: true,
+        ...(Object.keys(rrnEnc).length ? { rrnEnc } : {}),
       });
       onDone();
     } catch (e) {
@@ -381,8 +390,16 @@ function ApplyForm({ r, onCancel, onDone }: { r: Retreat; onCancel: () => void; 
           <p className="text-[15px] font-bold break-keep" style={{ color: INK }}>
             <span className="mr-1.5 font-black" style={{ color: ACCENT }}>Q.</span>{q.label}{q.required && <span className="ml-1 text-[12px] font-bold" style={{ color: "#B4533C" }}>필수</span>}
           </p>
+          {isRrnQuestion(q) ? (
+            <>
+              <input inputMode="numeric" autoComplete="off" className="mt-2.5 w-full rounded-xl px-3.5 py-3 text-[15px] tracking-wider outline-none" style={{ backgroundColor: PAGE_BG, border: `1px solid ${SECTION_LINE}`, color: INK }}
+                value={v[`q:${q.id}`] || ""} onChange={(e) => set(`q:${q.id}`, formatRrn(e.target.value))} placeholder="000000-0000000" maxLength={14} />
+              <p className="mt-1.5 text-[11.5px] font-semibold break-keep" style={{ color: MUTED }}>🔒 이 기기에서 암호화해서 보내요. 교회 담당자만 볼 수 있고, 수련회가 끝나고 30일 뒤 자동으로 지워져요.</p>
+            </>
+          ) : (
           <textarea rows={2} className="mt-2.5 w-full resize-y rounded-xl px-3.5 py-3 text-[15px] outline-none" style={{ backgroundColor: PAGE_BG, border: `1px solid ${SECTION_LINE}`, color: INK }}
             value={v[`q:${q.id}`] || ""} onChange={(e) => set(`q:${q.id}`, e.target.value)} placeholder="답변을 적어 주세요" />
+          )}
         </div>
       ))}
       {on("memo") && <div><label className={label} style={{ color: MUTED }}>{RETREAT_FIELD_LABELS.memo}</label><textarea className={`${input} min-h-[88px] resize-y`} style={inputStyle} value={v.memo || ""} onChange={(e) => set("memo", e.target.value)} /></div>}

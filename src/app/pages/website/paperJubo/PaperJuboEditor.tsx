@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ref as sRef, uploadBytes, getDownloadURL } from "firebase/storage";
+import { storage } from "../../../../firebase";
 import { loadPaperJubo, savePaperJubo } from "../../../../utils/paperJubo";
 import { PaperSheet, PAPER_FONTS_HREF, PAPER_FONT_FACES, SHEET_W_MM, SHEET_H_MM } from "./PaperSheet";
 import { PJ_THEMES, themeIdOf } from "./themes";
-import { BLOCK_LABELS, PAGE_NAMES, emptyBlock, emptyJubo, sampleJubo, sampleFor, type PaperJubo, type PjBlock, type PjBlockType, type PjRow } from "./types";
+import { BLOCK_LABELS, PAGE_NAMES, HAS_OWN_SAMPLE, emptyBlock, emptyJubo, sampleJubo, sampleFor, type PaperJubo, type PjBlock, type PjBlockType, type PjRow } from "./types";
 
 // 홈페이지 편집 화면 > "교회 주보" 탭: 종이 주보(A4 한 장 양면 → 반 접어 4면) 만들기(2026-11-17)
 // 왼쪽: 면 고르기 · 칸 편집(순서 위/아래, 다른 면으로 옮기기, 추가·삭제) / 오른쪽: 실제 인쇄 모양 미리보기
@@ -162,8 +164,8 @@ export function PaperJuboEditor({ storeKey, ownerId, churchName, sample }: { sto
             })}
           </div>
           {/* 21 표 정리형처럼 따로 만든 예시가 있는 디자인: 그 예시 내용으로 한 번에 채우기(지금 내용은 바뀜 → 확인 후) */}
-          {themeIdOf(pj.template) === "table" && (
-            <button type="button" onClick={() => { if (!confirm("지금 적힌 내용이 이 디자인의 예시 내용으로 바뀌어요. 저장하기 전까지는 되돌릴 수 있어요(새로고침). 바꿀까요?")) return; setPj(sampleFor("table")); setDirty(true); setPageIdx(0); setOpenId(null); }}
+          {HAS_OWN_SAMPLE.includes(themeIdOf(pj.template)) && (
+            <button type="button" onClick={() => { if (!confirm("지금 적힌 내용이 이 디자인의 예시 내용으로 바뀌어요. 저장하기 전까지는 되돌릴 수 있어요(새로고침). 바꿀까요?")) return; setPj({ ...sampleFor(themeIdOf(pj.template)), color: pj.color }); setDirty(true); setPageIdx(0); setOpenId(null); }}
               style={{ ...small, marginTop: 10, marginRight: 12, padding: "7px 12px", fontWeight: 700, color: C.navy }}>이 디자인의 예시 내용으로 채우기</button>
           )}
           <label style={{ marginTop: 10, display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: C.muted }}>
@@ -211,12 +213,12 @@ export function PaperJuboEditor({ storeKey, ownerId, churchName, sample }: { sto
                   </select>
                   <button type="button" onClick={() => remove(i)} style={{ ...small, color: "#DC2626" }}>삭제</button>
                 </div>
-                {openId === b.id && <BlockEditor b={b} onChange={(fn) => updateBlock(b.id, fn)} />}
+                {openId === b.id && <BlockEditor b={b} storeKey={storeKey} oneCol={page.columns !== 2} onChange={(fn) => updateBlock(b.id, fn)} />}
               </div>
             ))}
           </div>
           <div style={{ marginTop: 12, display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {(["heading", "list", "order", "kv", "text", "table", "cover"] as PjBlockType[]).map((t) => (
+            {(["heading", "list", "order", "kv", "text", "table", "image", "summary", "cover"] as PjBlockType[]).map((t) => (
               <button key={t} type="button" onClick={() => add(t)} style={{ ...small, padding: "7px 10px", borderStyle: "dashed", color: C.navy, fontWeight: 700 }}>+ {BLOCK_LABELS[t]}</button>
             ))}
           </div>
@@ -259,7 +261,47 @@ export function PaperJuboEditor({ storeKey, ownerId, churchName, sample }: { sto
 }
 
 // ── 칸 편집 ──────────────────────────────────────────────
-function BlockEditor({ b, onChange }: { b: PjBlock; onChange: (fn: (b: PjBlock) => void) => void }) {
+// 그림 올리기(2026-12-03): 긴 변 2400px로 줄여 Storage paperJubo/{저장 열쇠}/ 에 올리고 주소를 넣음. PNG(투명 배경 로고 등)는 PNG 그대로
+function ImageField({ title, value, storeKey, onUrl, hint }: { title: string; value: string; storeKey: string; onUrl: (u: string) => void; hint?: string }) {
+  const [busy, setBusy] = useState(false);
+  const pick = async (file: File) => {
+    setBusy(true);
+    try {
+      const png = file.type === "image/png";
+      const bmp = await createImageBitmap(file);
+      const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+      const g = cv.getContext("2d")!;
+      if (!png) { g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height); }
+      g.drawImage(bmp, 0, 0, cv.width, cv.height);
+      const blob = await new Promise<Blob | null>((r) => cv.toBlob(r, png ? "image/png" : "image/jpeg", 0.9));
+      if (!blob) throw new Error("이미지 변환 실패");
+      const r = sRef(storage, `paperJubo/${storeKey}/${Date.now()}.${png ? "png" : "jpg"}`);
+      await uploadBytes(r, blob, { contentType: blob.type });
+      onUrl(await getDownloadURL(r));
+    } catch (e) {
+      console.error("종이 주보 그림 올리기 실패:", e);
+      alert("그림을 올리지 못했어요. 다시 시도해 주세요.");
+    } finally { setBusy(false); }
+  };
+  return (
+    <div>
+      <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#374151", marginBottom: 4 }}>{title}</span>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {value && <img src={value} alt="" style={{ width: 56, height: 56, objectFit: "contain", border: `1px solid ${C.border}`, borderRadius: 8, background: "#fff" }} />}
+        <label style={{ ...small, padding: "7px 12px", fontWeight: 700, color: C.navy, opacity: busy ? 0.6 : 1, cursor: busy ? "default" : "pointer" }}>
+          {busy ? "올리는 중…" : value ? "다른 그림으로 바꾸기" : "그림 올리기"}
+          <input type="file" accept="image/*" hidden disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pick(f); }} />
+        </label>
+        {value && <button type="button" onClick={() => onUrl("")} style={{ ...small, color: "#DC2626" }}>빼기</button>}
+      </div>
+      {hint && <p style={{ margin: "4px 0 0", fontSize: 11, color: C.muted }}>{hint}</p>}
+    </div>
+  );
+}
+
+function BlockEditor({ b, storeKey, oneCol, onChange }: { b: PjBlock; storeKey: string; oneCol: boolean; onChange: (fn: (b: PjBlock) => void) => void }) {
   const label = (t: string) => <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#374151", marginBottom: 4 }}>{t}</span>;
   const wrap: React.CSSProperties = { padding: 14, display: "flex", flexDirection: "column", gap: 10, background: "white" };
   if (b.type === "cover" && b.cover) {
@@ -274,7 +316,8 @@ function BlockEditor({ b, onChange }: { b: PjBlock; onChange: (fn: (b: PjBlock) 
         {f("slogan", "표어 아래 문구", "“여호와를 기뻐하라!”")}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: 8 }}>{f("verse", "말씀")}{f("verseRef", "말씀 출처", "시편37:4")}</div>
         <label>{label("짧은 줄 (한 줄에 하나)")}<textarea style={{ ...input, minHeight: 80 }} value={c.lines.join("\n")} onChange={(e) => onChange((x) => { x.cover!.lines = e.target.value.split("\n"); })} /></label>
-        {f("imageUrl", "표지 사진 주소 (선택)", "https://...")}
+        <ImageField title="표지 그림 · 사진 (선택)" value={c.imageUrl} storeKey={storeKey} onUrl={(u) => onChange((x) => { x.cover!.imageUrl = u; })} />
+        <ImageField title="교회 로고 (선택, 22 그림 · 설교요약형 표지에서 교회 이름 아래)" value={c.logoUrl || ""} storeKey={storeKey} onUrl={(u) => onChange((x) => { x.cover!.logoUrl = u; })} hint="배경이 투명한 PNG가 가장 깔끔해요. 로고가 없으면 영문 이름이 나와요." />
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>{f("denomination", "교단")}{f("churchName", "교회 이름")}</div>
         {f("englishName", "영문 이름")}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>{f("pastor", "담임목사", "담임목사 : 홍길동")}{f("phone", "전화")}</div>
@@ -297,6 +340,53 @@ function BlockEditor({ b, onChange }: { b: PjBlock; onChange: (fn: (b: PjBlock) 
       <button type="button" onClick={() => onChange((x) => { x.rows = [...(x.rows || []), { label: "", value: "" }]; })} style={{ ...small, marginTop: 6, color: C.navy, fontWeight: 700 }}>+ 줄 추가</button>
     </div>
   );
+  const pairBox = oneCol && (
+    <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "#374151" }}>
+      <input type="checkbox" checked={!!b.pair} onChange={(e) => onChange((x) => { x.pair = e.target.checked; })} /> 바로 아래 칸과 나란히 놓기(이 칸이 왼쪽)
+    </label>
+  );
+  if (b.type === "image") {
+    return (
+      <div style={wrap}>
+        <ImageField title="그림" value={b.imageUrl || ""} storeKey={storeKey} onUrl={(u) => onChange((x) => { x.imageUrl = u; })} hint="성도님이 그린 그림이나 안내 그림을 올려 주세요. 비율은 그대로 두고 칸 안에 맞춰요." />
+        <label>{label("높이")}
+          <select style={input} value={b.size || "l"} onChange={(e) => onChange((x) => { x.size = e.target.value as PjBlock["size"]; })}>
+            <option value="s">작게</option><option value="m">보통</option><option value="l">크게</option><option value="xl">아주 크게(면의 절반 이상)</option>
+          </select>
+        </label>
+        <label>{label("제목 (선택, 비우면 그림만)")}<input style={input} value={b.title} onChange={(e) => onChange((x) => { x.title = e.target.value; })} /></label>
+        {pairBox}
+      </div>
+    );
+  }
+  if (b.type === "summary") {
+    return (
+      <div style={wrap}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          <label>{label("제목 위 작은 줄")}<input style={input} value={b.subtitle || ""} placeholder="비참함 속에 감추어진" onChange={(e) => onChange((x) => { x.subtitle = e.target.value; })} /></label>
+          <label>{label("큰 제목")}<input style={input} value={b.title} placeholder="하나님의 뜻" onChange={(e) => onChange((x) => { x.title = e.target.value; })} /></label>
+        </div>
+        <label>{label("본문 말씀")}<input style={input} value={b.note || ""} placeholder="다니엘 1:1-9" onChange={(e) => onChange((x) => { x.note = e.target.value; })} /></label>
+        <div>
+          {label("요점 (번호는 자동)")}
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {(b.rows || []).map((r, i) => (
+              <div key={i} style={{ border: `1px solid ${C.border}`, borderRadius: 8, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input style={input} value={r.label} placeholder={`${i + 1}. 소제목`} onChange={(e) => onChange((x) => { x.rows![i].label = e.target.value; })} />
+                  <button type="button" onClick={() => onChange((x) => { x.rows!.splice(i, 1); })} style={{ ...small, color: "#DC2626", flexShrink: 0 }}>삭제</button>
+                </div>
+                <textarea style={{ ...input, minHeight: 56 }} value={r.value} placeholder="내용" onChange={(e) => onChange((x) => { x.rows![i].value = e.target.value; })} />
+              </div>
+            ))}
+          </div>
+          <button type="button" onClick={() => onChange((x) => { x.rows = [...(x.rows || []), { label: "", value: "" }]; })} style={{ ...small, marginTop: 6, color: C.navy, fontWeight: 700 }}>+ 요점 추가</button>
+        </div>
+        <label>{label("질문 상자 제목")}<input style={input} value={b.qTitle || ""} placeholder="오늘, 나에게 주시는 질문" onChange={(e) => onChange((x) => { x.qTitle = e.target.value; })} /></label>
+        <label>{label("질문 (비우면 상자를 빼요)")}<textarea style={{ ...input, minHeight: 60 }} value={b.text || ""} onChange={(e) => onChange((x) => { x.text = e.target.value; })} /></label>
+      </div>
+    );
+  }
   return (
     <div style={wrap}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 160px", gap: 8 }}>
@@ -324,6 +414,8 @@ function BlockEditor({ b, onChange }: { b: PjBlock; onChange: (fn: (b: PjBlock) 
       {b.type === "text" && (
         <label>{label("내용")}<textarea style={{ ...input, minHeight: 160 }} value={b.text || ""} onChange={(e) => onChange((x) => { x.text = e.target.value; })} /></label>
       )}
+      {b.type === "text" && <ImageField title="글 아래 그림 (선택, 21 · 22 디자인에서 로고 등)" value={b.imageUrl || ""} storeKey={storeKey} onUrl={(u) => onChange((x) => { x.imageUrl = u; })} />}
+      {pairBox}
     </div>
   );
 }

@@ -15,12 +15,13 @@ import { QuickMenu } from "../components/QuickMenu";
 import { isOperatorEmail } from "../../utils/operator"; // 운영자 대신 편집(2026-11-30)
 import { actingUid, isActingShared, setActingUid, fetchSharedWithMe, type SharedAccount } from "../../utils/actingAccount"; // 편집 공유(2026-11-29)
 import { ShareEditorsDialog } from "../components/ShareEditorsDialog";
+import { getChurchSitesByOwner } from "../../utils/churchSite"; // 편집자: 공유해 준 계정의 홈페이지 여부(2026-12-02)
 import { SidebarItem } from "../components/EditorSidebar"; // 교회 이름에 마우스 올리면 로그아웃 메뉴
 import {
   Plus, FileText, History as HistoryIcon, LogOut, Calendar, Eye, Smartphone, Download, Send,
   CheckCircle2, BookOpen, Globe, Copy, Zap, ChevronRight, ShieldCheck, Lock, Megaphone,
   X, Sparkles, Youtube, ExternalLink, ChevronLeft, Briefcase, ChevronDown, MapPin, Music2,
-  Clapperboard, Users,
+  Clapperboard, Users, ImagePlus, HeartHandshake,
 } from "lucide-react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
@@ -86,16 +87,49 @@ export function AdminDashboard() {
   const [sharedWithMe, setSharedWithMe] = useState<SharedAccount[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
   const actingShared = isActingShared();
+  // 편집자 계정(2026-12-02): 교회·부서 없이 공유받은 주보만 편집하는 계정(users/{내 uid}.accountType === "editor")
+  // → 늘 공유받은 주보로 들어가고, 공유받은 주보가 하나도 없으면 안내 화면
+  const [isEditorAccount, setIsEditorAccount] = useState(false);
+  const [editorNoShare, setEditorNoShare] = useState(false);
+  // 편집자 계정의 홈페이지 기능: 운영자가 /super 회원 목록에서 허용(websiteAllowed)해야 보임
+  const [editorWebsiteAllowed, setEditorWebsiteAllowed] = useState(false);
+  // 주보를 공유해 준 계정에 홈페이지가 있으면 그 홈페이지는 같이 편집 가능 → 바로가기 보임
+  const [sharerHasSite, setSharerHasSite] = useState(false);
+  const hideWebsite = isEditorAccount && !editorWebsiteAllowed && !sharerHasSite;
   useEffect(() => onAuthStateChanged(auth, (u) => {
     if (!u) return;
-    fetchSharedWithMe().then((list) => {
+    Promise.all([
+      fetchSharedWithMe(),
+      getDoc(doc(db, "users", u.uid)).then((d) => { setEditorWebsiteAllowed(d.data()?.websiteAllowed === true); return d.data()?.accountType === "editor"; }).catch(() => false),
+    ]).then(([list, editor]) => {
       setSharedWithMe(list);
+      setIsEditorAccount(editor);
+      if (editor) {
+        Promise.all(list.map((x) => getChurchSitesByOwner(x.ownerUid).catch(() => [])))
+          .then((r) => setSharerHasSite(r.some((sites) => sites.length > 0)));
+      }
       // 공유가 해제된 부서를 아직 보고 있으면 내 계정으로 되돌림
       // 운영자는 공유 없이도 /super 회원 목록에서 교회 주보로 들어올 수 있어서 되돌리지 않음(2026-11-30)
-      if (isActingShared() && !isOperatorEmail(u.email) && !list.some((x) => x.ownerUid === actingUid())) { setActingUid(null); window.location.reload(); }
+      if (isActingShared() && !isOperatorEmail(u.email) && !list.some((x) => x.ownerUid === actingUid())) {
+        setActingUid(editor && list[0] ? list[0].ownerUid : null); window.location.reload(); return;
+      }
+      if (editor && !isActingShared()) {
+        if (list[0]) { setActingUid(list[0].ownerUid); window.location.reload(); }
+        else setEditorNoShare(true);
+      }
     }).catch((e) => { console.warn("[편집 공유] 공유 목록을 못 불러옴", e); setSharedWithMe([]); });
   }), []);
   const switchAccount = (owner: string | null) => { setActingUid(owner); window.location.reload(); };
+  // 러브링(모금 프로젝트, 2026-12-02): /super/fundraisers 에서 허용한 교회만 버튼이 보임(이 교회 계정에 연결된 프로젝트가 있을 때)
+  // 공유받은 부서 계정은 모금 관리 권한이 없어서 숨김(운영자 대신 편집은 보임)
+  const [loveringIds, setLoveringIds] = useState<string[]>([]);
+  useEffect(() => onAuthStateChanged(auth, (u) => {
+    if (!u || (isActingShared() && !isOperatorEmail(u.email))) { setLoveringIds([]); return; }
+    getDocs(query(collection(db, "fundraisers"), where("ownerUid", "==", actingUid())))
+      .then((snap) => setLoveringIds(snap.docs.map((d) => d.id)))
+      .catch(() => setLoveringIds([]));
+  }), []);
+  const openLovering = () => openBuilder(loveringIds.length === 1 ? `/admin/fundraising/${loveringIds[0]}` : "/admin/fundraising");
   const fixedViewUrl = auth.currentUser ? `${window.location.origin}/view/${actingUid()}` : "";
 
   const bannerSlides = [
@@ -538,10 +572,10 @@ export function AdminDashboard() {
             {/* 좌측: 로고 및 사용자 정보 영역 — 마우스를 올리면(휴대폰은 누르면) "로그아웃" 메뉴 */}
             <QuickMenu
               align="left"
-              width={200}
+              width={288} // 2026-12-03: 200이면 설명이 잘리고 교회·부서 이름이 두 줄로 꺾여서 넓힘(좁은 화면은 QuickMenu가 화면 폭에 맞춤)
               items={[
                 // 편집 공유(2026-11-29): 내 계정이면 [편집 공유 설정], 공유받은 부서가 있으면 그 부서로 전환
-                ...(actingShared
+                ...(isEditorAccount ? [] : actingShared
                   ? [{ label: "내 계정으로 돌아가기", desc: "내 부서 주보로 돌아가요", icon: <Users className="w-4 h-4" />, tone: "blue" as const, onSelect: () => switchAccount(null) }]
                   : [{ label: "편집 공유 설정", desc: "다른 계정도 이 주보를 편집", icon: <Users className="w-4 h-4" />, tone: "blue" as const, onSelect: () => setShareOpen(true) }]),
                 ...sharedWithMe.filter((x) => x.ownerUid !== actingUid()).map((x) => ({
@@ -615,6 +649,19 @@ export function AdminDashboard() {
                     <span className="text-[9px] font-black tracking-wider text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-full shrink-0">준비중</span>
                   </DropdownMenuItem>
 
+                  {/* 러브링(2026-12-02): 운영자가 허용한 교회에만 보임 */}
+                  {loveringIds.length > 0 && (
+                    <DropdownMenuItem onClick={openLovering} className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50">
+                      <div className="w-9 h-9 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0">
+                        <HeartHandshake className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-bold text-sm text-slate-900">러브링 프로젝트</p>
+                        <p className="text-[11px] text-slate-400 truncate">셋팅 · 관리 화면</p>
+                      </div>
+                    </DropdownMenuItem>
+                  )}
+
                   {/* 1) 수련회 장소 찾기: 항상 이용 가능, 외부 링크로 새 탭 오픈 */}
                   <DropdownMenuItem
                     onClick={() => window.open("https://place.stayon-platform.com/venues", "_blank", "noopener,noreferrer")}
@@ -662,8 +709,8 @@ export function AdminDashboard() {
                     <ExternalLink className="w-3.5 h-3.5 text-slate-300 shrink-0" />
                   </DropdownMenuItem>
 
-                  {/* 교회 사이트 제작: 오픈(2026-11-25) — 홈페이지 편집 화면(/website-builder)으로 이동 */}
-                  <DropdownMenuItem
+                  {/* 교회 사이트 제작: 오픈(2026-11-25) — 홈페이지 편집 화면(/website-builder)으로 이동. 편집자 계정은 숨김(2026-12-02) */}
+                  {!hideWebsite && <DropdownMenuItem
                     onClick={() => openBuilder("/website-builder")}
                     className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50"
                   >
@@ -675,7 +722,7 @@ export function AdminDashboard() {
                       <p className="text-[11px] text-slate-400 truncate">주보 내용으로 우리 교회 홈페이지 만들기</p>
                     </div>
                     <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                  </DropdownMenuItem>
+                  </DropdownMenuItem>}
 
                   {/* 4) 청빙 게시판: 기존 기능 플래그(jobBoardEnabled)를 그대로 따름 — 켜지면 활성, 꺼지면 자물쇠+비활성 */}
                   {jobBoardEnabled ? (
@@ -720,12 +767,27 @@ export function AdminDashboard() {
       </div>
 
       {/* 주보 편집 공유(2026-11-29): 공유 설정 창 · 공유받은 부서를 편집 중일 때 안내 띠 */}
+      {/* 편집자 계정인데 공유받은 주보가 없을 때(공유 해제 등) — 자기 주보가 없어서 안내만 */}
+      {editorNoShare && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-50 p-6">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-7 text-center shadow-xl ring-1 ring-slate-100">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50"><Users className="h-6 w-6 text-blue-600" /></div>
+            <h2 className="text-lg font-black text-slate-900">공유받은 주보가 없어요</h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-slate-500">편집자 계정은 공유받은 주보만 편집할 수 있어요.<br />주보 담당자에게 [편집 공유 설정]에서<br /><b className="text-slate-700">{auth.currentUser?.email}</b> 을(를) 넣어 달라고 해 주세요.</p>
+            <div className="mt-5 flex gap-2">
+              <button type="button" onClick={() => window.location.reload()} className="h-11 flex-1 rounded-xl bg-blue-600 text-sm font-bold text-white hover:bg-blue-700">다시 확인</button>
+              <button type="button" onClick={() => { setActingUid(null); void auth.signOut(); }} className="h-11 flex-1 rounded-xl bg-slate-100 text-sm font-bold text-slate-600 hover:bg-slate-200">로그아웃</button>
+            </div>
+          </div>
+        </div>
+      )}
       <ShareEditorsDialog open={shareOpen} onOpenChange={setShareOpen} churchName={String(userData?.churchName || "")} department={String(userData?.department || "")} />
       {actingShared && (
         <div className="container mx-auto max-w-5xl px-4 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-100 bg-blue-50 px-4 py-2.5">
-            <p className="text-[13px] font-bold text-blue-800">{isOperatorEmail(auth.currentUser?.email) && !sharedWithMe.some((x) => x.ownerUid === actingUid()) ? "운영자로 " : "공유받은 "}<span className="text-blue-600">{[userData?.churchName, userData?.department].filter(Boolean).join(" ") || "부서"}</span> 주보를 편집하고 있어요.</p>
-            <button type="button" onClick={() => switchAccount(null)} className="rounded-full bg-white px-3 py-1 text-[12px] font-bold text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100">내 계정으로 돌아가기</button>
+            <p className="text-[13px] font-bold text-blue-800">{/* 편집자 계정이면 지금 로그인한 계정을 같이 보여 줌(2026-12-03) — 위 교회 이름은 공유해 준 교회라 헷갈림 */}{isEditorAccount && <span className="mr-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-black text-violet-600 ring-1 ring-violet-200">편집자 · {auth.currentUser?.email}</span>}{isOperatorEmail(auth.currentUser?.email) && !sharedWithMe.some((x) => x.ownerUid === actingUid()) ? "운영자로 " : "공유받은 "}<span className="text-blue-600">{[userData?.churchName, userData?.department].filter(Boolean).join(" ") || "부서"}</span> 주보를 편집하고 있어요.</p>
+            {/* 편집자 계정은 자기 주보가 없어서 "내 계정으로 돌아가기"를 숨김(2026-12-02) */}
+            {!isEditorAccount && <button type="button" onClick={() => switchAccount(null)} className="rounded-full bg-white px-3 py-1 text-[12px] font-bold text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100">내 계정으로 돌아가기</button>}
           </div>
         </div>
       )}
@@ -749,11 +811,16 @@ export function AdminDashboard() {
         <div className="ad-panel" style={{ display: "flex", flexDirection: "column", gap: 2, background: "#EEF1F5", borderRadius: 18, padding: 6, border: "1px solid #E2E8F0" }}>
           {([
             // 두 줄(2026-11-25): 위 = 이름, 아래 = 짧은 설명(준비중 · 새 창 등) — 오른쪽에 작은 꼬리표를 붙이지 않아 좁아 보이지 않게
-            { icon: <Globe className="w-4 h-4" />, label: "교회 홈페이지 편집", sub: "새 탭으로 열려요 ↗", go: () => openBuilder("/website-builder") },
+            // 편집자 계정(주보 편집 전용)은 홈페이지 관련 바로가기를 숨김(2026-12-02)
+            ...(hideWebsite ? [] : [{ icon: <Globe className="w-4 h-4" />, label: "교회 홈페이지 편집", sub: "새 탭으로 열려요 ↗", go: () => openBuilder("/website-builder") }]),
             // 종이 주보 만들기 → 홈페이지 편집 화면의 "교회 주보"(올린 종이 주보 목록 + 종이 주보 디자인)로 바로(2026-11-25)
-            { icon: <FileText className="w-4 h-4" />, label: "종이 주보 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/website-builder?mode=paper") },
+            ...(hideWebsite ? [] : [{ icon: <FileText className="w-4 h-4" />, label: "종이 주보 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/website-builder?mode=paper") }]),
             // 설교 쇼츠 만들기(2026-11-29): 유튜브 설교로 1분 쇼츠. 지금은 준비중(운영자만 풀어서 사용)
             { icon: <Clapperboard className="w-4 h-4" />, label: "설교 쇼츠 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/admin/shorts") },
+            // 인스타 이미지 만들기(2026-12-02): 찬양 콘티 · 예배 안내 등 글자만 넣고 PNG로 내려받기
+            { icon: <ImagePlus className="w-4 h-4" />, label: "인스타 이미지 만들기", sub: "찬양 콘티 · 예배 안내 이미지", go: () => openBuilder("/admin/insta") },
+            // 러브링(2026-12-02): 운영자가 허용한 교회에만 보임 → 셋팅 · 관리자 화면(새 탭)
+            ...(loveringIds.length ? [{ icon: <HeartHandshake className="w-4 h-4" />, label: "러브링 프로젝트", sub: "셋팅 · 관리 화면 ↗", go: openLovering }] : []),
             { icon: <MapPin className="w-4 h-4" />, label: "수련회 장소 찾기", sub: "새 창으로 열려요 ↗", go: () => window.open("https://place.stayon-platform.com/venues", "_blank", "noopener,noreferrer") },
             { icon: <Briefcase className="w-4 h-4" />, label: "외부사역팀 섭외", sub: "새 창으로 열려요 ↗", go: () => window.open("https://place.stayon-platform.com/teams", "_blank", "noopener,noreferrer") },
             // 청빙 게시판: 잠시 숨김(2026-11-25). 다시 보이려면 아래 줄 주석 해제

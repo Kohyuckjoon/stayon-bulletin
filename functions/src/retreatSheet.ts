@@ -10,6 +10,7 @@ import {onDocumentCreated} from "firebase-functions/v2/firestore";
 import * as admin from "firebase-admin";
 import {google} from "googleapis";
 import {sendCustomerEmail} from "./utils/adminNotify";
+import {rrnProtectUpdate, maskRrnText} from "./retreatRrn";
 
 type Q = {id: string; label: string};
 type App = Record<string, unknown> & {answers?: Record<string, string>};
@@ -55,7 +56,9 @@ const rowOf = (a: App, qs: Q[]) => [
   kst(a.createdAt), String(a.name || ""), String(a.phone || ""),
   String(a.gender || ""), String(a.group || ""), String(a.attendance || ""),
   String(a.depositor || ""), a.paid ? "확인" : "",
-  ...qs.map((q) => String(a.answers?.[q.id] || "")), String(a.memo || ""),
+  // 주민번호는 시트에 절대 원래 번호로 안 들어가게 한 번 더 가림(2026-12-01)
+  ...qs.map((q) => maskRrnText(String(a.answers?.[q.id] || ""))),
+  maskRrnText(String(a.memo || "")),
 ];
 
 /**
@@ -152,9 +155,19 @@ async function notifyByEmail(r: admin.firestore.DocumentData, a: App) {
 export const onRetreatApplication = onDocumentCreated(
   {document: "retreats/{rid}/applications/{aid}", region: "asia-northeast3"},
   async (event) => {
-    const a = event.data?.data() as App | undefined;
+    let a = event.data?.data() as App | undefined;
     if (!a) return;
     const rid = event.params.rid;
+    // 주민번호 보호(2026-12-01): 원래 번호가 남아 있으면(예전 화면·다른 질문 칸에 적은 경우) 먼저 암호화하고 가린 값으로
+    try {
+      const up = rrnProtectUpdate(a);
+      if (up && event.data) {
+        await event.data.ref.update(up);
+        a = (await event.data.ref.get()).data() as App;
+      }
+    } catch (e) {
+      functions.logger.error("retreat rrn protect failed", e);
+    }
     const r = (await admin.firestore().doc(`retreats/${rid}`).get()).data();
     if (!r) return;
     try {

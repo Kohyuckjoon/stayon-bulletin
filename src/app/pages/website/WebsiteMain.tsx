@@ -299,14 +299,14 @@ function HeroSlider() {
 }
 
 // 스테이온과 함께 하는 교회 카드 슬라이드(2026-11-30)
-// 한 화면 3개(sm 2개 · 모바일 1개), 5초마다 한 칸씩 이동, 끝나면 처음으로 자연스럽게 이어짐. 마우스를 올리면 멈춤
+// 한 화면 3개(태블릿·휴대폰 2개, 2026-12-03 휴대폰 1개 → 2개), 5초마다 한 칸씩 이동, 끝나면 처음으로 자연스럽게 이어짐. 마우스를 올리면 멈춤
 function PartnerCarousel({ sites }: { sites: { slug: string; churchName: string }[] }) {
     const [perView, setPerView] = useState(3);
     const [idx, setIdx] = useState(0);
     const [anim, setAnim] = useState(true);
     const [paused, setPaused] = useState(false);
     useEffect(() => {
-        const calc = () => setPerView(window.innerWidth >= 1024 ? 3 : window.innerWidth >= 640 ? 2 : 1);
+        const calc = () => setPerView(window.innerWidth >= 1024 ? 3 : 2); // 2026-12-03: 휴대폰도 한 화면 2개
         calc(); window.addEventListener("resize", calc);
         return () => window.removeEventListener("resize", calc);
     }, []);
@@ -329,18 +329,18 @@ function PartnerCarousel({ sites }: { sites: { slug: string; churchName: string 
         return (
             <div key={key} className="shrink-0 px-1.5 sm:px-2" style={{ width: `${100 / perView}%` }}>
                 <a href={`https://${site.slug}.stayon-platform.com`} target="_blank" rel="noopener noreferrer"
-                    className="group flex h-full flex-col items-center rounded-2xl border border-gray-200 bg-white px-5 py-6 text-center transition hover:-translate-y-0.5 hover:border-[#3182F6] hover:shadow-lg hover:shadow-blue-500/10">
-                    <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl bg-gray-50">
+                    className="group flex h-full flex-col items-center rounded-2xl border border-gray-200 bg-white px-3 py-5 text-center sm:px-5 sm:py-6 transition hover:-translate-y-0.5 hover:border-[#3182F6] hover:shadow-lg hover:shadow-blue-500/10">
+                    <span className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-gray-50 sm:h-16 sm:w-16">
                         {denom ? (
-                            <img src={denominationLogoSrc(denom.id)} alt={denom.name} className="h-12 w-12 object-contain" loading="lazy"
+                            <img src={denominationLogoSrc(denom.id)} alt={denom.name} className="h-10 w-10 object-contain sm:h-12 sm:w-12" loading="lazy"
                                 onError={(e) => { e.currentTarget.style.display = "none"; }} />
                         ) : (
                             <span className="text-2xl font-black text-gray-400">{site.churchName.slice(0, 1)}</span>
                         )}
                     </span>
-                    <span className="mt-3 block w-full truncate text-[17px] font-black text-gray-900 group-hover:text-[#3182F6]">{site.churchName}</span>
+                    <span className="mt-3 block w-full truncate text-[15px] font-black sm:text-[17px] text-gray-900 group-hover:text-[#3182F6]">{site.churchName}</span>
                     <span className="mt-0.5 block w-full truncate text-xs text-gray-400">{denom ? denominationDisplayName(denom, (site as { denominationFullName?: unknown }).denominationFullName === true) : "\u00a0"}</span>
-                    <span className="mt-4 inline-flex items-center gap-1 text-[13px] font-bold text-[#3182F6]">홈페이지 보기 <ArrowRight className="h-3.5 w-3.5" /></span>
+                    <span className="mt-3 inline-flex items-center gap-1 text-[12px] font-bold sm:mt-4 sm:text-[13px] text-[#3182F6]">홈페이지 보기 <ArrowRight className="h-3.5 w-3.5" /></span>
                 </a>
             </div>
         );
@@ -826,37 +826,38 @@ export function WebsiteMain() {
                     </div>
 
                     {processMode === 'self' ? (
-                        <div key="self" className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6 relative">
+                        <div key="self" className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-6 relative">
+                            {/* 2026-12-03: 휴대폰은 한 줄 2개(세 번째 카드는 한 줄 전체) */}
                             {processSteps.map((proc, i) => (
-                                <div key={proc.num} className="bg-[#F8F9FA] p-6 sm:p-8 rounded-[1.5rem] sm:rounded-[2rem] border border-gray-100 relative animate-in fade-in slide-in-from-bottom-3 fill-mode-both duration-500" style={{ animationDelay: `${i * 80}ms` }}>
-                                    <div className="flex items-center justify-between mb-6">
-                                        <div className="w-12 h-12 rounded-2xl bg-white text-[#3182F6] flex items-center justify-center shadow-2xs border border-gray-100">
+                                <div key={proc.num} className={`bg-[#F8F9FA] p-4 sm:p-8 rounded-[1.25rem] sm:rounded-[2rem] border border-gray-100 relative animate-in ${i === 2 ? 'col-span-2 md:col-span-1' : ''} fade-in slide-in-from-bottom-3 fill-mode-both duration-500`} style={{ animationDelay: `${i * 80}ms` }}>
+                                    <div className="flex items-center justify-between mb-4 sm:mb-6">
+                                        <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-white text-[#3182F6] flex items-center justify-center shadow-2xs border border-gray-100">
                                             <proc.icon className="w-5 h-5" />
                                         </div>
-                                        <span className="text-3xl font-black text-gray-200">{proc.num}</span>
+                                        <span className="text-2xl sm:text-3xl font-black text-gray-200">{proc.num}</span>
                                     </div>
-                                    <h3 className="text-lg font-extrabold text-gray-900 mb-2.5">{proc.title}</h3>
-                                    <p className="text-gray-500 text-sm leading-relaxed break-keep">{proc.desc}</p>
+                                    <h3 className="text-[15px] sm:text-lg font-extrabold text-gray-900 mb-1.5 sm:mb-2.5 break-keep">{proc.title}</h3>
+                                    <p className="text-gray-500 text-[13px] sm:text-sm leading-relaxed break-keep">{proc.desc}</p>
                                 </div>
                             ))}
                         </div>
                     ) : (
                         <div key="request">
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6 relative">
+                            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-6 relative">
                                 {[
                                     { num: '01', icon: MessageCircle, title: '카카오톡으로 요청', desc: "STAYON 카카오톡 채널로 \"홈페이지 만들어 주세요\" 한마디면 돼요." },
                                     { num: '02', icon: Camera, title: '자료만 보내 주세요', desc: '교회 사진, 주보, 예배 시간처럼 가지고 계신 자료를 사진으로 보내 주시면 돼요.' },
                                     { num: '03', icon: Rocket, title: 'STAYON이 만들어 드려요', desc: '제작부터 오픈까지 저희가 해 드려요. 제작 비용은 없습니다.' },
                                 ].map((proc, i) => (
-                                    <div key={proc.num} className="bg-[#F5F9FF] p-6 sm:p-8 rounded-[1.5rem] sm:rounded-[2rem] border border-blue-100/70 relative animate-in fade-in slide-in-from-bottom-3 fill-mode-both duration-500" style={{ animationDelay: `${i * 80}ms` }}>
-                                        <div className="flex items-center justify-between mb-6">
-                                            <div className="w-12 h-12 rounded-2xl bg-[#3182F6] text-white flex items-center justify-center shadow-md shadow-blue-500/20">
+                                    <div key={proc.num} className={`bg-[#F5F9FF] p-4 sm:p-8 rounded-[1.25rem] sm:rounded-[2rem] border border-blue-100/70 relative animate-in ${i === 2 ? 'col-span-2 md:col-span-1' : ''} fade-in slide-in-from-bottom-3 fill-mode-both duration-500`} style={{ animationDelay: `${i * 80}ms` }}>
+                                        <div className="flex items-center justify-between mb-4 sm:mb-6">
+                                            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-[#3182F6] text-white flex items-center justify-center shadow-md shadow-blue-500/20">
                                                 <proc.icon className="w-5 h-5" />
                                             </div>
-                                            <span className="text-3xl font-black text-blue-100">{proc.num}</span>
+                                            <span className="text-2xl sm:text-3xl font-black text-blue-100">{proc.num}</span>
                                         </div>
-                                        <h3 className="text-lg font-extrabold text-gray-900 mb-2.5">{proc.title}</h3>
-                                        <p className="text-gray-500 text-sm leading-relaxed break-keep">{proc.desc}</p>
+                                        <h3 className="text-[15px] sm:text-lg font-extrabold text-gray-900 mb-1.5 sm:mb-2.5 break-keep">{proc.title}</h3>
+                                        <p className="text-gray-500 text-[13px] sm:text-sm leading-relaxed break-keep">{proc.desc}</p>
                                     </div>
                                 ))}
                             </div>
@@ -884,7 +885,7 @@ export function WebsiteMain() {
                                 스테이온과 함께 하고 있는 교회
                             </h2>
                         </div>
-                        {/* 2026-11-30: 한 줄 카드 — 한 화면에 3개(태블릿 2개 · 휴대폰 1개), 5초마다 옆으로 넘어감. 링크는 모두 그대로 있어 검색엔진도 읽음 */}
+                        {/* 2026-11-30: 한 줄 카드 — 한 화면에 3개(태블릿·휴대폰 2개), 5초마다 옆으로 넘어감. 링크는 모두 그대로 있어 검색엔진도 읽음 */}
                         <PartnerCarousel sites={partnerSites} />
                     </div>
                 </section>
@@ -900,15 +901,16 @@ export function WebsiteMain() {
                     <p className="text-gray-500 mt-3 text-sm md:text-base break-keep">어르신부터 새가족까지 누구나 한눈에 알아볼 수 있는 직관적인 구성</p>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-8">
-                    {featureCards.map((feat) => (
-                        <div key={feat.step} className="bg-white p-6 sm:p-8 rounded-[1.5rem] sm:rounded-[2rem] border border-gray-100 shadow-2xs flex flex-col justify-between hover:shadow-md transition-shadow">
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-8">
+                    {/* 2026-12-03: 휴대폰은 한 줄 2개(세 번째 카드는 한 줄 전체) */}
+                    {featureCards.map((feat, i) => (
+                        <div key={feat.step} className={`bg-white p-4 sm:p-8 rounded-[1.25rem] sm:rounded-[2rem] ${i === 2 ? 'col-span-2 md:col-span-1' : ''} border border-gray-100 shadow-2xs flex flex-col justify-between hover:shadow-md transition-shadow`}>
                             <div>
-                                <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#3182F6] flex items-center justify-center mb-6">
+                                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-blue-50 text-[#3182F6] flex items-center justify-center mb-4 sm:mb-6">
                                     <feat.icon className="w-5 h-5" />
                                 </div>
-                                <h3 className="text-lg font-extrabold text-gray-900 mb-2.5">{feat.title}</h3>
-                                <p className="text-gray-500 text-sm leading-relaxed break-keep">{feat.desc}</p>
+                                <h3 className="text-[15px] sm:text-lg font-extrabold text-gray-900 mb-1.5 sm:mb-2.5 break-keep">{feat.title}</h3>
+                                <p className="text-gray-500 text-[13px] sm:text-sm leading-relaxed break-keep">{feat.desc}</p>
                             </div>
                         </div>
                     ))}
@@ -926,14 +928,15 @@ export function WebsiteMain() {
                         <p className="text-gray-500 mt-3 text-sm md:text-base break-keep">온라인상의 첫인상이 곧 교회의 신뢰도와 전도로 이어집니다.</p>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
-                        {whyCards.map((card) => (
-                            <div key={card.title} className="bg-[#F8F9FA] p-6 sm:p-8 rounded-[1.5rem] sm:rounded-[2rem] border border-gray-100">
-                                <div className="w-12 h-12 bg-white shadow-2xs rounded-2xl flex items-center justify-center text-[#3182F6] mb-6">
-                                    <card.icon className="w-6 h-6" />
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-6">
+                        {/* 2026-12-03: 휴대폰은 한 줄 2개(세 번째 카드는 한 줄 전체) */}
+                        {whyCards.map((card, i) => (
+                            <div key={card.title} className={`bg-[#F8F9FA] p-4 sm:p-8 rounded-[1.25rem] sm:rounded-[2rem] border border-gray-100 ${i === 2 ? 'col-span-2 md:col-span-1' : ''}`}>
+                                <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white shadow-2xs rounded-2xl flex items-center justify-center text-[#3182F6] mb-4 sm:mb-6">
+                                    <card.icon className="w-5 h-5 sm:w-6 sm:h-6" />
                                 </div>
-                                <h3 className="text-base font-extrabold mb-2.5 text-gray-900">{card.title}</h3>
-                                <p className="text-gray-500 text-sm leading-relaxed break-keep">{card.desc}</p>
+                                <h3 className="text-[15px] sm:text-base font-extrabold mb-1.5 sm:mb-2.5 text-gray-900 break-keep">{card.title}</h3>
+                                <p className="text-gray-500 text-[13px] sm:text-sm leading-relaxed break-keep">{card.desc}</p>
                             </div>
                         ))}
                     </div>

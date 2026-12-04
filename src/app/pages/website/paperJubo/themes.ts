@@ -33,6 +33,8 @@ export const PJ_THEMES: PjTheme[] = [
   { id: "photo", no: "20", name: "교회 사진 표지", font: SANS, accent: "#2F6F5E", ink: "#1F2328", muted: "#5C6560", line: "#E1E6E4", title: "thin" },
   // 21(2026-11-27): 검은 선 표 위주, 큰 그림 표지. 광고·성경통독·설교·암송표를 표로 정리하는 교회용
   { id: "table", no: "21", name: "표 정리형", font: SANS, accent: "#1A1A1A", ink: "#1A1A1A", muted: "#555555", line: "#BDBDBD", title: "under", titleInk: true },
+  // 22(2026-12-03): 21과 같은 검은 선 계열. 가운데 정렬 표지(로고 · 그림) + 설교 요약 + 뒷면 큰 그림. 그림은 교회가 직접 올림
+  { id: "picture", no: "22", name: "그림 · 설교요약형", font: SANS, titleFont: SERIF, accent: "#1A1A1A", ink: "#1A1A1A", muted: "#555555", line: "#BDBDBD", title: "under", titleInk: true },
 ];
 
 // 예전 저장값 "modern"(포인트 색 + 밑줄 제목)은 가장 비슷한 02 모던 네이비로 보여 줌

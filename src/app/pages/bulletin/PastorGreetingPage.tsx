@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router";
 import { ArrowLeft, MessageCircleHeart, Phone, Mail } from "lucide-react";
-import { doc, getDoc } from "firebase/firestore";
-import { db } from "../../../firebase";
 import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
-import { hasTierOrAbove } from "../../../utils/subscriptionTier";
+import { fetchPlanTier, planAllows } from "../../../utils/planGate"; // 등급은 공개 사본에서(2026-12-04)
 import { BulletinMenu } from "./BulletinMenu";
 
 // 메뉴 > 담임목사 인사말 (스탠다드 요금제 이상). 사진/이름/직분은 "섬기시는분 안내 설정 >
@@ -34,9 +32,8 @@ export function PastorGreetingPage() {
       setBulletin(data);
       if (data?.authorId) {
         try {
-          const uSnap = await getDoc(doc(db, "users", data.authorId));
-          const status = uSnap.exists() ? (uSnap.data() as any)?.status : undefined;
-          if (!cancelled) setEntitled(hasTierOrAbove(status, "standard"));
+          const status = await fetchPlanTier(data.authorId); // 공개 등급(2026-12-04) — 로그인 안 한 성도도 읽힘
+          if (!cancelled) setEntitled(planAllows(status, "standard"));
         } catch {
           if (!cancelled) setEntitled(false);
         }

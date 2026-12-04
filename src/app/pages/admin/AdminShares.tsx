@@ -3,7 +3,7 @@ import { collection, getDocs, doc, getDoc, setDoc, arrayRemove } from "firebase/
 import { Search, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { db } from "../../../firebase";
-import { emailHash } from "../../../utils/actingAccount";
+import { emailHash, fetchShareStatus, type ShareState } from "../../../utils/actingAccount";
 
 // /super > 편집 공유 현황(2026-11-29)
 // 어느 부서(계정)가 누구에게 주보 편집을 공유했는지 보고, 운영자가 대신 해제할 수 있음
@@ -16,6 +16,8 @@ export const AdminShares = () => {
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  // 가입 여부(2026-12-02): true 가입됨 / false 가입 대기(초대만 받고 아직 가입 전)
+  const [joined, setJoined] = useState<Record<string, ShareState>>({});
 
   const load = async () => {
     setLoading(true);
@@ -37,7 +39,9 @@ export const AdminShares = () => {
           updatedAt: ts ? `${ts.getFullYear()}-${String(ts.getMonth() + 1).padStart(2, "0")}-${String(ts.getDate()).padStart(2, "0")}` : "",
         };
       }));
-      setRows(list.filter((r) => r.editors.length > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      const shown = list.filter((r) => r.editors.length > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      setRows(shown);
+      fetchShareStatus(Array.from(new Set(shown.flatMap((r) => r.editors)))).then(setJoined);
     } catch (e) {
       console.error(e);
       toast.error("공유 현황을 불러오지 못했어요.");
@@ -99,7 +103,11 @@ export const AdminShares = () => {
                   <div className="flex flex-col gap-1">
                     {r.editors.map((e) => (
                       <div key={e} className="flex items-center justify-between gap-2 rounded-md bg-slate-50 px-2.5 py-1">
-                        <span className="truncate text-slate-700">{e}</span>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-slate-700">{e}</span>
+                          {joined[e] === false && <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-black text-amber-600" title="초대만 받고 아직 STAYON에 가입하지 않았어요">가입 대기</span>}
+                          {joined[e] === "withdrawn" && <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-black text-rose-600" title="탈퇴 처리된 계정(로그인 계정만 남고 회원 정보 없음) — /super 회원 탈퇴 현황 참고">탈퇴함</span>}
+                        </span>
                         <button type="button" onClick={() => revoke(r, e)} disabled={busy === `${r.ownerUid}:${e}`}
                           className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-bold text-red-500 hover:bg-red-50 disabled:opacity-40">
                           <Trash2 className="h-3.5 w-3.5" /> 해제

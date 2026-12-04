@@ -47,7 +47,9 @@ function Panel({ ctx, page, pageNo }: { ctx: Ctx; page: PjPage; pageNo: number }
             <div style={{ flex: 1, minWidth: 0 }}>{page.blocks.filter((b) => b.col === 2).map((b) => <Block key={b.id} ctx={ctx} b={b} />)}</div>
           </>
         ) : (
-          <div style={{ flex: 1, minWidth: 0 }}>{page.blocks.map((b) => <Block key={b.id} ctx={ctx} b={b} />)}</div>
+          <div style={{ flex: 1, minWidth: 0 }}>{pairUp(page.blocks).map((g) => g.length === 2
+            ? <div key={g[0].id} style={{ display: "flex", gap: px(20), alignItems: "flex-start" }}>{g.map((b) => <div key={b.id} style={{ flex: 1, minWidth: 0 }}><Block ctx={ctx} b={b} /></div>)}</div>
+            : <Block key={g[0].id} ctx={ctx} b={g[0]} />)}</div>
         )}
         {page.blocks.length === 0 && <p style={{ flex: 1, color: "#9ca3af", textAlign: "center", marginTop: "40mm" }}>{pageNo}면 — 칸을 추가해 주세요</p>}
       </div>
@@ -58,6 +60,17 @@ function Panel({ ctx, page, pageNo }: { ctx: Ctx; page: PjPage; pageNo: number }
     </div>
   );
 }
+
+// 1단 면: "다음 칸과 나란히"(pair)를 켠 칸은 바로 다음 칸과 한 줄에 놓음
+function pairUp(blocks: PjBlock[]): PjBlock[][] {
+  const out: PjBlock[][] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    if (blocks[i].pair && blocks[i + 1]) { out.push([blocks[i], blocks[i + 1]]); i++; } else out.push([blocks[i]]);
+  }
+  return out;
+}
+
+const IMG_H: Record<string, number> = { s: 40, m: 62, l: 90, xl: 118 }; // 그림 칸 높이(mm)
 
 function Title({ ctx, title, subtitle }: { ctx: Ctx; title: string; subtitle?: string }) {
   const { t, a } = ctx;
@@ -112,8 +125,82 @@ function Block({ ctx, b }: { ctx: Ctx; b: PjBlock }) {
   const { t, a } = ctx;
   const wrap: CSSProperties = { breakInside: "avoid", marginBottom: px(16) };
   const numColor = t.id === "classic" ? t.ink : a;
+  const boxy = t.id === "table" || t.id === "picture"; // 21 · 22: 검은 선 · 상자 계열
   let body: ReactNode = null;
-  if (b.type === "list") {
+  if (b.type === "image") {
+    const h = `${IMG_H[b.size || "l"] || IMG_H.l}mm`;
+    return (
+      <div style={wrap}>
+        {b.title && <Title ctx={ctx} title={b.title} subtitle={b.subtitle} />}
+        {b.imageUrl
+          ? <div style={{ height: h, backgroundImage: `url('${b.imageUrl}')`, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }} />
+          : <PhotoBox ctx={ctx} url="" label="그림을 올려 주세요" style={{ height: h, borderRadius: px(8) }} />}
+      </div>
+    );
+  } else if (b.type === "summary") {
+    // 설교 요약: 작은 머리말 · 부제 · 큰 제목 · 본문 · 번호 요점(소제목 + 내용) · 아래 질문 상자
+    const pts = (b.rows || []).filter((r) => r.label || r.value);
+    const serif = t.titleFont || t.font;
+    return (
+      <div style={{ ...wrap, marginBottom: px(10) }}>
+        <div style={{ display: "flex", alignItems: "center", gap: px(8), fontSize: "8pt", fontWeight: 700, letterSpacing: px(3), color: t.muted }}>
+          <span style={{ flex: 1, borderTop: `${px(1)} solid ${t.line}` }} />설교 요약<span style={{ flex: 1, borderTop: `${px(1)} solid ${t.line}` }} />
+        </div>
+        <div style={{ textAlign: "center", fontFamily: serif, marginTop: px(8) }}>
+          {b.subtitle && <div style={{ fontSize: "11pt", fontWeight: 600 }}>{b.subtitle}</div>}
+          <div style={{ fontSize: "22pt", fontWeight: 900, lineHeight: 1.2, letterSpacing: px(2) }}>{b.title}</div>
+          {b.note && <div style={{ display: "inline-block", marginTop: px(6), border: `${px(1)} solid ${t.ink}`, borderRadius: 999, padding: `${px(1)} ${px(12)}`, fontFamily: t.font, fontSize: "8.5pt", fontWeight: 700 }}>{b.note}</div>}
+        </div>
+        <div style={{ marginTop: px(12), display: "flex", flexDirection: "column", gap: px(9) }}>
+          {pts.map((r, i) => (
+            <div key={i} style={{ display: "flex", gap: px(8) }}>
+              <span style={{ flexShrink: 0, width: px(20), height: px(20), borderRadius: 999, background: a, color: "#fff", fontSize: "8pt", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", marginTop: px(1) }}>{i + 1}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                {r.label && <div style={{ fontWeight: 900, fontSize: "9.5pt" }}>{r.label}</div>}
+                {r.value && <div style={{ whiteSpace: "pre-wrap", textAlign: "justify", wordBreak: "keep-all" }}>{r.value}</div>}
+              </div>
+            </div>
+          ))}
+        </div>
+        {(b.qTitle || b.text) && (
+          <div style={{ marginTop: px(14), border: `${px(1.5)} solid ${t.ink}`, padding: `${px(8)} ${px(12)}`, textAlign: "center" }}>
+            {b.qTitle && <div style={{ fontSize: "8.5pt", fontWeight: 700, color: t.muted, marginBottom: px(3) }}>{b.qTitle}</div>}
+            {b.text && <div style={{ fontWeight: 900, whiteSpace: "pre-wrap", wordBreak: "keep-all", lineHeight: 1.6 }}>{b.text}</div>}
+          </div>
+        )}
+      </div>
+    );
+  } else if (b.type === "list" && t.id === "picture") {
+    // 22: 소식은 네모 상자 안, 제목은 상자 위 가운데
+    const items = (b.items || []).filter((x) => x.trim());
+    return (
+      <div style={wrap}>
+        <div style={{ border: `${px(1.5)} solid ${t.ink}`, padding: `${px(8)} ${px(12)}` }}>
+          {b.title && <div style={{ textAlign: "center", fontWeight: 900, fontSize: "10.5pt", letterSpacing: px(2), borderBottom: `${px(1)} solid ${t.line}`, paddingBottom: px(4), marginBottom: px(6) }}>{b.title}</div>}
+          {items.map((it, i) => (
+            <div key={i} style={{ display: "flex", gap: px(6), marginBottom: px(3) }}>
+              {b.marker !== "none" && <span style={{ flexShrink: 0, minWidth: b.marker === "number" ? px(14) : undefined, fontWeight: 700 }}>{b.marker === "number" ? `${i + 1}.` : "·"}</span>}
+              <span style={{ whiteSpace: "pre-wrap" }}>{it}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  } else if (b.type === "kv" && t.id === "picture") {
+    // 22: 예배 안내 — 이름 │ 시간
+    return (
+      <div style={wrap}>
+        <Title ctx={ctx} title={b.title} subtitle={b.subtitle} />
+        {(b.rows || []).filter((r) => r.label || r.value).map((r, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "center", padding: `${px(3)} 0` }}>
+            <span style={{ flex: 1, fontWeight: 700, textAlign: "right", paddingRight: px(10) }}>{r.label}</span>
+            <span style={{ width: 0, alignSelf: "stretch", borderLeft: `${px(1.5)} solid ${t.ink}` }} />
+            <span style={{ flex: 1, paddingLeft: px(10) }}>{r.value}</span>
+          </div>
+        ))}
+      </div>
+    );
+  } else if (b.type === "list") {
     const items = (b.items || []).filter((x) => x.trim());
     body = (
       <div>
@@ -162,15 +249,16 @@ function Block({ ctx, b }: { ctx: Ctx; b: PjBlock }) {
         </table>
       </div>
     );
-  } else if (b.type === "text" && t.id === "table") {
+  } else if (b.type === "text" && boxy) {
     // 21 표 정리형: 제목은 네모 상자 안 가운데, 글은 가운데 정렬
     return (
       <div style={wrap}>
         {b.title && <div style={{ border: `${px(1.5)} solid ${t.ink}`, padding: `${px(4)} ${px(8)}`, textAlign: "center", fontWeight: 900, fontSize: "10.5pt", letterSpacing: px(2), marginBottom: px(6) }}>{b.title}</div>}
         <p style={{ margin: 0, whiteSpace: "pre-wrap", textAlign: "center", lineHeight: 1.7 }}>{b.text}</p>
+        {b.imageUrl && <div style={{ marginTop: px(10), height: "22mm", backgroundImage: `url('${b.imageUrl}')`, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }} />}
       </div>
     );
-  } else if (b.type === "order" && t.id === "table") {
+  } else if (b.type === "order" && boxy) {
     // 21 표 정리형: 점선 대신 줄마다 가는 밑줄
     body = (
       <div>
@@ -242,12 +330,12 @@ function coverData(c: PjCover) {
   };
 }
 
-function PhotoBox({ ctx, url, style }: { ctx: Ctx; url: string; style: CSSProperties }) {
+function PhotoBox({ ctx, url, style, label = "표지 사진을 넣어 주세요" }: { ctx: Ctx; url: string; style: CSSProperties; label?: string }) {
   if (url) return <div style={{ ...style, backgroundImage: `url('${url}')`, backgroundSize: "cover", backgroundPosition: "center" }} />;
   return (
     <div style={{ ...style, background: "#DCE3E0", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: px(8), color: "#5C6560" }}>
       <svg aria-hidden width={px(48)} height={px(48)} viewBox="0 0 24 24" fill="none" stroke="#5C6560" strokeWidth="1.5"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="11" r="2" /><path d="M21 17l-5-5-9 7" /></svg>
-      {ctx.guide && <span style={{ fontSize: "9.75pt" }}>표지 사진을 넣어 주세요</span>}
+      {ctx.guide && <span style={{ fontSize: "9.75pt" }}>{label}</span>}
     </div>
   );
 }
@@ -390,6 +478,30 @@ function Cover({ ctx, c }: { ctx: Ctx; c: PjCover }) {
           {c.date && <div style={{ textAlign: "center", fontSize: "10.5pt", fontWeight: 900, marginTop: px(8) }}>{c.date}</div>}
           {(v.lines.length > 0 || c.address || c.pastor || c.phone) && (
             <div style={{ marginTop: px(12), borderTop: `${px(1)} solid ${t.ink}`, paddingTop: px(6), fontSize: "7.8pt", lineHeight: 1.6 }}>
+              {v.lines.map((l, i) => <div key={i}>{l}</div>)}
+              {[c.address, c.pastor, c.phone && `TEL ${c.phone}`].filter(Boolean).length > 0 && <div>{[c.address, c.pastor, c.phone && `TEL ${c.phone}`].filter(Boolean).join(" | ")}</div>}
+            </div>
+          )}
+        </div>
+      );
+
+    case "picture": // 22: 가운데 정렬 — 교단 · 교회 이름 · 로고, 가운데 큰 그림, 설교 제목(명조) · 날짜, 아래 헌금 계좌 · 주소
+      return (
+        <div style={{ ...fill, padding: `${px(36)} ${px(40)} ${px(30)}`, alignItems: "center", textAlign: "center" }}>
+          {c.denomination && <div style={{ fontSize: "8.5pt", fontWeight: 700, letterSpacing: px(2) }}>{c.denomination}</div>}
+          <div style={{ fontSize: "24pt", fontWeight: 900, lineHeight: 1.15, letterSpacing: px(2) }}>{c.churchName}</div>
+          {c.logoUrl
+            ? <div style={{ marginTop: px(6), width: "100%", height: "11mm", backgroundImage: `url('${c.logoUrl}')`, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }} />
+            : c.englishName && <div style={{ marginTop: px(2), fontSize: "7.5pt", fontWeight: 700, letterSpacing: px(4) }}>{c.englishName}</div>}
+          {c.imageUrl
+            ? <div style={{ flex: 1, minHeight: 0, width: "100%", margin: `${px(14)} 0`, backgroundImage: `url('${c.imageUrl}')`, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }} />
+            : <PhotoBox ctx={ctx} url="" label="표지 그림을 올려 주세요" style={{ flex: 1, minHeight: 0, width: "100%", margin: `${px(14)} 0`, borderRadius: px(8) }} />}
+          {v.label && <div style={{ fontSize: "9pt", fontWeight: 700, color: muted }}>{v.label}</div>}
+          {v.main && <div style={{ fontFamily: t.titleFont || t.font, fontSize: "20pt", fontWeight: 900, lineHeight: 1.3, wordBreak: "keep-all" }}>{v.main}</div>}
+          {v.slogan && <div style={{ fontSize: "10pt", marginTop: px(4) }}>{v.slogan}</div>}
+          {c.date && <div style={{ fontSize: "10pt", fontWeight: 700, marginTop: px(8) }}>{c.date}</div>}
+          {(v.lines.length > 0 || c.address || c.pastor || c.phone) && (
+            <div style={{ marginTop: px(12), width: "100%", borderTop: `${px(1)} solid ${t.ink}`, paddingTop: px(6), fontSize: "7.8pt", lineHeight: 1.6 }}>
               {v.lines.map((l, i) => <div key={i}>{l}</div>)}
               {[c.address, c.pastor, c.phone && `TEL ${c.phone}`].filter(Boolean).length > 0 && <div>{[c.address, c.pastor, c.phone && `TEL ${c.phone}`].filter(Boolean).join(" | ")}</div>}
             </div>

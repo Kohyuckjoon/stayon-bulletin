@@ -7,10 +7,11 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { QRCodeCanvas } from "qrcode.react";
 import {
-  LayoutGrid, Gift, QrCode, ListChecks, Smartphone, GripVertical, ImageIcon, Trash2, Info, Check, Download, Copy,
+  LayoutGrid, Gift, QrCode, ListChecks, Smartphone, GripVertical, ImageIcon, Trash2, Info, Check, Download, Copy, Settings,
 } from "lucide-react";
 import { auth, db, storage } from "../../../firebase";
 import { isOperatorEmail } from "../../../utils/operator";
+import { DatePickerField } from "../../components/DatePickerField";
 
 // 모금 프로젝트(러브링 등) 교회 관리자 화면 — /admin/fundraising, /admin/fundraising/:projectId
 // 시안 07(모니터링) · 08(소원·랜덤 선물 관리) · 09(입금 계좌·QR) + 입금 알림 내역.
@@ -27,6 +28,7 @@ interface Project {
   bank: Bank; displayMode: "instant" | "confirmed"; randomGift: RandomGift; displayShowQr?: boolean; kakaoCover?: string;
   qrIssuedAt?: { toDate?: () => Date } | null;
   headline: string; notice: string; // 성도 화면·9:16 화면 큰 제목 / 맨 아래 안내 문구
+  setupDone: boolean; // /super 에서 "러브링 허용"으로 만든 프로젝트는 교회가 셋팅을 마치기 전까지 false(2026-12-02)
 }
 interface Wish { id: string; name: string; desc: string; imageUrl: string; goal: number; order: number; visible: boolean }
 interface Donation { id: string; wishId: string; amount: number; name: string; anonymous: boolean; status: DStatus; createdAt?: { toDate?: () => Date } | null }
@@ -127,6 +129,7 @@ function useProject(pid: string) {
         displayShowQr: d.displayShowQr !== false, kakaoCover: d.kakaoCover || "",
         qrIssuedAt: d.qrIssuedAt || null,
         headline: d.headline || "", notice: d.notice || "",
+        setupDone: (d as { setupDone?: boolean }).setupDone !== false,
       });
     });
     const u2 = onSnapshot(query(collection(db, "fundraisers", pid, "wishes"), orderBy("order")), (s) => {
@@ -338,6 +341,81 @@ function DonationTable({ project, wishes, donations }: { project: Project; wishe
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ── 화면: 셋팅 (2026-12-02) ─────────────────────────────
+// 교회가 직접 넣는 기본 정보(교회 이름 · 프로젝트 제목 · 기간). 처음 들어오면(setupDone=false) 이 화면부터 열림
+// 성도 화면 "열기"는 스테이온(운영자)이 /super 에서 함
+function Setup({ project, wishCount, onTab }: { project: Project; wishCount: number; onTab: (t: Tab) => void }) {
+  const first = !project.setupDone;
+  const [churchName, setChurchName] = useState(project.churchName);
+  const [title, setTitle] = useState(project.title || "러브링");
+  const [startDate, setStartDate] = useState(project.startDate);
+  const [endDate, setEndDate] = useState(project.endDate);
+  const [saving, setSaving] = useState(false);
+  const inputCls = "mt-2 h-14 w-full rounded-2xl border px-4 text-[16px] outline-none focus:border-[#3182F6]";
+  const save = async () => {
+    if (!churchName.trim()) { notify({ tone: "error", title: "교회 이름을 넣어 주세요", desc: "" }); return; }
+    if (!title.trim()) { notify({ tone: "error", title: "프로젝트 제목을 넣어 주세요", desc: "" }); return; }
+    if (!startDate || !endDate) { notify({ tone: "error", title: "모금 기간을 골라 주세요", desc: "시작 날짜와 끝나는 날짜가 모두 필요해요." }); return; }
+    if (startDate > endDate) { notify({ tone: "error", title: "끝나는 날짜가 시작 날짜보다 빨라요", desc: "" }); return; }
+    setSaving(true);
+    try {
+      const data: Record<string, unknown> = { churchName: churchName.trim().slice(0, 40), title: title.trim().slice(0, 40), startDate, endDate, setupDone: true, updatedAt: serverTimestamp() };
+      // 입금 메모 안내가 비어 있으면 제목으로 채움(계좌 화면에서 바꿀 수 있음)
+      if (!project.bank.memoGuide || project.bank.memoGuide === "러브링 + 이름") data["bank.memoGuide"] = `${title.trim()} + 이름`;
+      await updateDoc(doc(db, "fundraisers", project.id), data);
+      notify({ tone: "success", title: "저장했어요", desc: first ? "이제 소원을 넣어 주세요." : "" });
+      if (first) onTab("wishes");
+    } catch (e) {
+      console.error(e);
+      notify({ tone: "error", title: "저장하지 못했어요", desc: "잠시 후 다시 시도해 주세요." });
+    } finally {
+      setSaving(false);
+    }
+  };
+  const steps = [
+    { n: 1, t: "기본 정보", d: "교회 이름 · 제목 · 기간", tab: "setup" as Tab, done: project.setupDone },
+    { n: 2, t: "소원 넣기", d: "모금할 소원 항목", tab: "wishes" as Tab, done: wishCount > 0 },
+    { n: 3, t: "입금 계좌 · QR", d: "계좌를 넣으면 QR이 바로 나와요", tab: "account" as Tab, done: !!project.bank.account },
+  ];
+  return (
+    <div className="max-w-3xl">
+      <h1 className="text-[28px] font-black" style={{ color: C.ink }}>{first ? "러브링 셋팅을 시작해요" : "셋팅"}</h1>
+      <p className="mt-1 text-[15px]" style={{ color: C.sub }}>{first ? "세 단계만 넣으면 준비가 끝나요. 다 넣은 뒤 스테이온에 말씀해 주시면 성도 화면을 열어 드려요." : "교회 이름 · 프로젝트 제목 · 모금 기간을 바꿀 수 있어요. 성도 화면과 9:16 화면에 바로 반영돼요."}</p>
+      <div className="mt-6 grid gap-3 sm:grid-cols-3">
+        {steps.map((x) => (
+          <button key={x.n} type="button" onClick={() => onTab(x.tab)} className="rounded-2xl bg-white p-4 text-left hover:shadow-md">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-full text-sm font-black" style={x.done ? { background: C.greenBg, color: C.green } : { background: C.blueBg, color: C.blue }}>{x.done ? <Check className="h-4 w-4" /> : x.n}</span>
+            <p className="mt-2 font-bold" style={{ color: C.ink }}>{x.t}</p>
+            <p className="mt-0.5 text-sm" style={{ color: C.muted }}>{x.d}</p>
+          </button>
+        ))}
+      </div>
+      <Card className="mt-6 p-6 sm:p-8">
+        <p className="text-lg font-black" style={{ color: C.ink }}>1. 기본 정보</p>
+        <div className="mt-4 grid gap-5 sm:grid-cols-2">
+          <label className="block">
+            <span className="text-[15px] font-bold" style={{ color: C.sub }}>교회 이름 (화면에 보여요)</span>
+            <input value={churchName} onChange={(e) => setChurchName(e.target.value)} placeholder="예: 해운대제일교회" className={inputCls} style={{ borderColor: C.line, color: C.ink }} />
+          </label>
+          <label className="block">
+            <span className="text-[15px] font-bold" style={{ color: C.sub }}>프로젝트 제목</span>
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="예: 러브링" className={inputCls} style={{ borderColor: C.line, color: C.ink }} />
+          </label>
+          <div>
+            <span className="text-[15px] font-bold" style={{ color: C.sub }}>시작 날짜</span>
+            <div className="mt-2"><DatePickerField value={startDate} onChange={setStartDate} /></div>
+          </div>
+          <div>
+            <span className="text-[15px] font-bold" style={{ color: C.sub }}>끝나는 날짜</span>
+            <div className="mt-2"><DatePickerField value={endDate} onChange={setEndDate} /></div>
+          </div>
+        </div>
+        <button type="button" onClick={save} disabled={saving} className="mt-6 h-14 w-full rounded-2xl text-[17px] font-bold text-white disabled:opacity-50" style={{ background: C.blue }}>{saving ? "저장 중…" : first ? "저장하고 소원 넣으러 가기" : "저장"}</button>
+      </Card>
     </div>
   );
 }
@@ -862,7 +940,7 @@ function DonationsPage({ project, wishes, donations }: { project: Project; wishe
 }
 
 // ── 레이아웃(왼쪽 메뉴) ─────────────────────────────
-type Tab = "monitor" | "wishes" | "account" | "donations";
+type Tab = "setup" | "monitor" | "wishes" | "account" | "donations";
 export function FundraisingAdmin() {
   const { projectId = "" } = useParams();
   const navigate = useNavigate();
@@ -870,8 +948,15 @@ export function FundraisingAdmin() {
   const stats = useStats(project, wishes, donations);
   const [tab, setTab] = useState<Tab>(() => {
     const h = window.location.hash.slice(1) as Tab;
-    return ["monitor", "wishes", "account", "donations"].includes(h) ? h : "monitor";
+    return ["setup", "monitor", "wishes", "account", "donations"].includes(h) ? h : "monitor";
   });
+  // 셋팅 전(러브링 허용만 된 상태)이면 처음엔 셋팅 화면부터(주소에 #탭이 없을 때만)
+  const firstSetupChecked = useRef(false);
+  useEffect(() => {
+    if (!project || firstSetupChecked.current) return;
+    firstSetupChecked.current = true;
+    if (!project.setupDone && !window.location.hash) setTab("setup");
+  }, [project]);
   const qrSmallRef = useRef<HTMLCanvasElement | null>(null);
   const go = (t: Tab) => { setTab(t); window.history.replaceState(null, "", `#${t}`); window.scrollTo({ top: 0 }); };
 
@@ -891,6 +976,7 @@ export function FundraisingAdmin() {
   if (!project) return <div className="flex min-h-screen items-center justify-center text-sm" style={{ background: C.bg, color: C.muted }}>불러오는 중…</div>;
 
   const nav: { key: Tab | "display"; label: string; icon: React.ReactNode; badge?: number; badgeRed?: boolean }[] = [
+    { key: "setup", label: project.setupDone ? "셋팅" : "셋팅 (처음 시작)", icon: <Settings className="h-5 w-5" /> },
     { key: "monitor", label: "모니터링", icon: <LayoutGrid className="h-5 w-5" /> },
     { key: "wishes", label: "소원 · 랜덤 선물 관리", icon: <Gift className="h-5 w-5" />, badge: wishes.length },
     { key: "account", label: "입금 계좌 · QR", icon: <QrCode className="h-5 w-5" /> },
@@ -907,10 +993,10 @@ export function FundraisingAdmin() {
           <span className="flex h-11 w-11 items-center justify-center rounded-xl text-lg font-black text-white" style={{ background: C.blue }}>S</span>
           <div>
             <p className="text-lg font-black" style={{ color: C.ink }}>StayOn Admin</p>
-            <p className="text-sm" style={{ color: C.sub }}>{project.title} 모금 관리자</p>
+            <p className="text-sm" style={{ color: C.sub }}>{project.title || "러브링"} 모금 관리자</p>
           </div>
         </div>
-        <p className="mt-6 px-6 text-sm" style={{ color: C.muted }}>{project.title} · {project.churchName} <span className="ml-1 rounded-md px-1.5 py-0.5 text-xs font-bold" style={{ background: project.status === "open" ? C.greenBg : C.bg, color: project.status === "open" ? C.green : C.muted }}>{statusLabel}</span></p>
+        <p className="mt-6 px-6 text-sm" style={{ color: C.muted }}>{project.title || "러브링"} · {project.churchName} <span className="ml-1 rounded-md px-1.5 py-0.5 text-xs font-bold" style={{ background: project.status === "open" ? C.greenBg : C.bg, color: project.status === "open" ? C.green : C.muted }}>{statusLabel}</span></p>
         <nav className="mt-3 flex gap-1 overflow-x-auto px-4 pb-4 lg:flex-col lg:overflow-visible lg:pb-0">
           {nav.map((n) => {
             const on = n.key === tab;
@@ -940,6 +1026,7 @@ export function FundraisingAdmin() {
             {project.status === "draft" ? "아직 준비 중이에요. 소원·계좌를 다 넣으면 스테이온에 열어 달라고 말씀해 주세요. 열리기 전에는 성도가 입금 알림을 보낼 수 없어요." : "모금이 종료됐어요. 성도는 더 이상 입금 알림을 보낼 수 없어요."}
           </div>
         )}
+        {tab === "setup" && <Setup key={project.id} project={project} wishCount={wishes.length} onTab={go} />}
         {tab === "monitor" && <Monitoring project={project} wishes={wishes} donations={donations} stats={stats} onTab={go} qrSmallRef={qrSmallRef} />}
         {tab === "wishes" && <WishesEditor project={project} wishes={wishes} stats={stats} uid={user.uid} />}
         {tab === "account" && <AccountQr project={project} qrSmallRef={qrSmallRef} />}

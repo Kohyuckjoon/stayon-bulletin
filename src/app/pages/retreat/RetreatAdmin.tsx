@@ -5,6 +5,31 @@ import { auth, db } from "../../../firebase";
 // 날짜: 주보 날짜와 같은 토스·머티리얼 스타일 달력 팝업
 import { DatePickerField, TimePickerField } from "../../components/DatePickerField";
 import { exportToGoogleSheet, getGoogleToken } from "../../../utils/googleSheetExport";
+import { getFunctions, httpsCallable } from "firebase/functions";
+import { isRrnQuestion, maskRrnInText } from "../../../utils/rrnCrypto"; // 주민번호 보호(2026-12-01)
+
+// 주민번호 칸: 가린 값 + [보기](서버가 권한 확인 후 원래 번호를 돌려주고, 누가 봤는지 기록). 20초 뒤 다시 가림
+function RrnReveal({ retreatId, appId, qid, masked }: { retreatId: string; appId: string; qid: string; masked: string }) {
+  const [val, setVal] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (!val) return; const t = setTimeout(() => setVal(null), 20000); return () => clearTimeout(t); }, [val]);
+  const reveal = async () => {
+    setBusy(true);
+    try {
+      const fn = httpsCallable<{ retreatId: string; appId: string; qid: string }, { value: string }>(getFunctions(auth.app, "asia-northeast3"), "retreatRrnReveal");
+      setVal((await fn({ retreatId, appId, qid })).data.value);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "번호를 불러오지 못했어요.");
+    } finally { setBusy(false); }
+  };
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <span className="tracking-wider">{val || masked}</span>
+      {val ? <button type="button" onClick={() => setVal(null)} className="rounded bg-slate-200 px-1.5 text-[11px] font-bold text-slate-600">가리기</button>
+        : <button type="button" disabled={busy} onClick={reveal} className="rounded bg-emerald-50 px-1.5 text-[11px] font-bold text-emerald-700 disabled:opacity-50">{busy ? "…" : "🔒 보기"}</button>}
+    </span>
+  );
+}
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import {
   createRetreat, deleteApplication, listRetreatsByOwner, startNextRetreat, listApplications, newQuestionId, retreatDateText, saveRetreat,
@@ -28,7 +53,7 @@ function retreatRows(r: Retreat, apps: RetreatApplication[]): string[][] {
   const head = ["신청 시각", "이름", "연락처", "성별", "소속", "참석", "입금자명", "입금 확인", ...qs.map((q) => q.label), "하고 싶은 말"];
   return [head, ...apps.map((a) => [
     a.createdAt?.toDate?.().toLocaleString("ko-KR") || "", a.name, a.phone, a.gender || "", a.group || "", a.attendance || "", a.depositor || "", a.paid ? "확인" : "",
-    ...qs.map((q) => a.answers?.[q.id] || ""), a.memo || "",
+    ...qs.map((q) => maskRrnInText(a.answers?.[q.id] || "")), maskRrnInText(a.memo || ""),
   ])];
 }
 function useSheetExport(r: Retreat | null, apps: RetreatApplication[] | null, onChange: (patch: Partial<Retreat>) => void) {
@@ -284,7 +309,7 @@ export function RetreatAdmin() {
     const head = ["신청 시각", "이름", "연락처", "성별", "소속", "참석", "입금자명", "입금 확인", ...qs.map((q) => q.label), "하고 싶은 말"];
     const rows = (apps || []).map((a) => [
       a.createdAt?.toDate?.().toLocaleString("ko-KR") || "", a.name, a.phone, a.gender || "", a.group || "", a.attendance || "", a.depositor || "", a.paid ? "확인" : "",
-      ...qs.map((q) => a.answers?.[q.id] || ""), a.memo || "",
+      ...qs.map((q) => maskRrnInText(a.answers?.[q.id] || "")), maskRrnInText(a.memo || ""),
     ]);
     const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
     const blob = new Blob(["﻿" + [head, ...rows].map((row) => row.map(esc).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
@@ -502,6 +527,7 @@ export function RetreatAdmin() {
               <label className="flex items-center gap-1 text-xs font-bold text-slate-500 px-1"><input type="checkbox" checked={q.required} onChange={(e) => up((x) => { x.form.questions[i].required = e.target.checked; })} className="accent-blue-600" />필수</label>
               <button type="button" onClick={() => up((x) => { x.form.questions.splice(i, 1); })} className="rounded-lg px-2 py-2 text-xs text-slate-400 hover:text-red-500">✕</button>
             </div>
+            {isRrnQuestion(q) && <p className="mt-0.5 pl-1 text-[11.5px] font-semibold text-emerald-700">🔒 주민번호 칸으로 받아요 — 암호화해서 보관하고, 신청자 표·엑셀·구글 시트에는 가려서(900101-1******) 나와요. 수련회 끝나고 30일 뒤 자동 삭제. 꼭 필요할 때만 받아 주세요(보험은 보통 생년월일로 충분해요).</p>}
             {(() => { const d = baseFieldDup(q.label, r.form.fields); return d ? <p className="mt-0.5 pl-1 text-[11.5px] font-semibold text-amber-600">⚠ 기본으로 받는 "{d}" 항목과 겹쳐요. 신청자가 두 번 적게 돼요.</p> : null; })()}
             </div>
           ))}
@@ -597,10 +623,12 @@ export function RetreatAdmin() {
                             {qa.map((q) => (
                               <div key={q.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 border-b border-slate-200/70 py-1 last:border-b-0 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
                                 <span className="text-slate-500">{q.label}</span>
-                                <span className="font-semibold text-slate-800 whitespace-pre-wrap break-words">{a.answers[q.id]}</span>
+                                <span className="font-semibold text-slate-800 whitespace-pre-wrap break-words">
+                                  {isRrnQuestion(q) && a.rrnEnc?.[q.id] ? <RrnReveal retreatId={r.id} appId={a.id} qid={q.id} masked={a.answers?.[q.id] || ""} /> : maskRrnInText(a.answers?.[q.id] || "")}
+                                </span>
                               </div>
                             ))}
-                            {a.memo && <div className="pt-1 text-slate-700"><span className="text-slate-500">하고 싶은 말</span> · {a.memo}</div>}
+                            {a.memo && <div className="pt-1 text-slate-700"><span className="text-slate-500">하고 싶은 말</span> · {maskRrnInText(a.memo)}</div>}
                           </div>
                           )}
                         </td>

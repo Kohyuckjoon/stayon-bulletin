@@ -15,12 +15,15 @@ export function DatePickerField({ value, onChange, placeholder = "날짜 선택"
 }) {
   const [open, setOpen] = useState(false);
   const selectedDate = value ? new Date(`${value}T00:00:00`) : undefined;
+  // 보이는 달을 직접 들고 있음(2026-12-01): 이전·다음 달 버튼이 가끔 안 먹던 문제 — 달력 내부 상태에 맡기지 않고
+  // 열 때마다 고른 날짜(없으면 오늘)의 달로 맞추고, 버튼은 이 값만 바꿈
+  const [month, setMonth] = useState<Date>(() => selectedDate ?? new Date());
   const label = selectedDate
     ? format(selectedDate, compact ? "yyyy. M. d. (EEE)" : "yyyy년 M월 d일 (EEE)", { locale: ko })
     : placeholder;
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={(o) => { if (o) setMonth(selectedDate ?? new Date()); setOpen(o); }}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -34,7 +37,8 @@ export function DatePickerField({ value, onChange, placeholder = "날짜 선택"
         <Calendar
           mode="single"
           selected={selectedDate}
-          defaultMonth={selectedDate}
+          month={month}
+          onMonthChange={setMonth}
           onSelect={(date) => {
             if (!date) return;
             onChange(format(date, "yyyy-MM-dd"));
@@ -55,7 +59,7 @@ export function DatePickerField({ value, onChange, placeholder = "날짜 선택"
             caption: "flex justify-center pt-1 relative items-center",
             caption_label: "text-sm font-bold text-gray-800",
             nav: "flex items-center gap-1",
-            nav_button: "size-8 rounded-full flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors",
+            nav_button: "size-9 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 hover:text-gray-800 active:bg-gray-200 transition-colors z-10",
             nav_button_previous: "absolute left-0",
             nav_button_next: "absolute right-0",
             table: "w-full border-collapse mt-3",

@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react";
+import { fetchSharedWithMe } from "../../utils/actingAccount";
+import { getChurchSitesByOwner } from "../../utils/churchSite";
 import { useNavigate } from "react-router";
 import { PromoPopup } from "../components/PromoPopup";
 import { auth, db } from "../../firebase";
@@ -36,6 +38,9 @@ interface ExtraService {
   externalUrl: string;
   isReady: boolean;
 }
+
+// 상단 메뉴 [블로그] 주소(2026-12-02) — 네이버 블로그 주소가 정해지면 여기만 바꾸면 됨
+const NAVER_BLOG_URL = "https://blog.naver.com/stayon-platform";
 
 const extraServices: ExtraService[] = [
   {
@@ -154,6 +159,17 @@ export function Landing() {
 
   // 현재 로그인한 사용자 정보를 담을 state 추가
   const [currentUser, setCurrentUser] = useState<any>(null);
+  // 편집자 계정(2026-12-02): 주보를 공유해 준 계정에 홈페이지가 있으면 [사이트 관리자]를 보여 줌(그 홈페이지만 편집)
+  const [editorSharerHasSite, setEditorSharerHasSite] = useState(false);
+  useEffect(() => {
+    if (currentUser?.accountType !== "editor") { setEditorSharerHasSite(false); return; }
+    let stop = false;
+    fetchSharedWithMe()
+      .then((list) => Promise.all(list.map((x) => getChurchSitesByOwner(x.ownerUid).catch(() => []))))
+      .then((r) => { if (!stop) setEditorSharerHasSite(r.some((sites) => sites.length > 0)); })
+      .catch(() => {});
+    return () => { stop = true; };
+  }, [currentUser?.accountType]);
 
   // 페이지가 부드럽게 사라지는(디졸브) 효과를 제어할 페이드아웃 상태값
   const [isFadingOut, setIsFadingOut] = useState(false);
@@ -272,7 +288,9 @@ export function Landing() {
             const userData = userDocSnap.data();
             setCurrentUser({
               ...user,
-              churchName: userData.churchName || "우리 교회"
+              churchName: userData.churchName || "우리 교회",
+              accountType: userData.accountType || "", // 편집자 계정이면 "editor"(2026-12-02)
+              websiteAllowed: userData.websiteAllowed === true, // 운영자가 편집자에게 홈페이지를 허용했는지
             });
           } else {
             setCurrentUser(user);
@@ -494,7 +512,9 @@ export function Landing() {
             // Auth 객체와 Firestore의 교회명(churchName)을 합쳐서 state에 저장
             setCurrentUser({
               ...user,
-              churchName: userData.churchName || "우리 교회"
+              churchName: userData.churchName || "우리 교회",
+              accountType: userData.accountType || "", // 편집자 계정이면 "editor"(2026-12-02)
+              websiteAllowed: userData.websiteAllowed === true, // 운영자가 편집자에게 홈페이지를 허용했는지
             });
           } else {
             setCurrentUser(user);
@@ -671,6 +691,26 @@ export function Landing() {
                 함께한 이야기
               </Button>
 
+              {/* 블로그(2026-12-02): STAYON 네이버 블로그를 새 탭으로. 함께한 이야기와 같은 폭(1280~)에서 보이고, 좁으면 [더보기] 안으로 */}
+              <div className="group relative hidden xl:block">
+                <Button
+                  variant="ghost"
+                  onClick={() => window.open(NAVER_BLOG_URL, "_blank", "noopener")}
+                  className="text-slate-700 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 flex items-center gap-1.5"
+                >
+                  <span className="w-4 h-4 rounded-[4px] bg-[#03C75A] text-white text-[10px] font-black leading-none flex items-center justify-center">N</span>
+                  블로그
+                </Button>
+                {/* 검은 말풍선(2026-12-02): 블로그 버튼에 마우스를 올렸을 때만 나타나 둥실둥실. 말풍선은 클릭 통과 */}
+                <span className="pointer-events-none absolute left-1/2 top-full mt-2 -translate-x-1/2 z-10 opacity-0 translate-y-1 transition-all duration-200 group-hover:opacity-100 group-hover:translate-y-0">
+                  <span className="relative block whitespace-nowrap rounded-full bg-gray-900 px-3 py-1.5 text-[12px] font-bold text-white shadow-[0_6px_16px_rgba(0,0,0,0.25)] animate-[blogFloat_2.4s_ease-in-out_infinite]">
+                    스테이온 소식이 궁금하다면?
+                    <span className="absolute -top-1 left-1/2 -ml-[5px] h-2.5 w-2.5 rotate-45 bg-gray-900" />
+                  </span>
+                </span>
+                <style>{`@keyframes blogFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}`}</style>
+              </div>
+
               {/* 교회 홈페이지 제작: 준비 중 해제(2026-11-10) — 누르면 홈페이지 제작 소개 화면(/website)으로 */}
               <Button
                 variant="ghost"
@@ -693,7 +733,7 @@ export function Landing() {
               </Button>
               */}
 
-              {/* 교적부 프로그램(2026-11-20): 준비 중 — 흐리게, 눌러도 아무 일 없음 */}
+              {/* 교적부 프로그램(2026-11-20): 준비 중 — 상단 메뉴에서 숨김(2026-12-02)
               <Button
                 variant="ghost"
                 disabled
@@ -704,6 +744,7 @@ export function Landing() {
                 교적부 프로그램
                 <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-black text-slate-500">준비중</span>
               </Button>
+              */}
 
               {/* 더보기(2026-12-01): 지금 화면 폭에서 위에 안 들어간 메뉴만 모아서 */}
               {navVw >= 768 && navVw < 1536 && (
@@ -722,6 +763,7 @@ export function Landing() {
                     ...(navVw < 1280 ? [
                       { label: "외부사역팀 섭외", icon: <Users className="w-4 h-4" />, tone: "blue" as const, onSelect: () => window.open("https://place.stayon-platform.com/teams", "_blank") },
                       { label: "함께한 이야기", icon: <BookOpen className="w-4 h-4" />, tone: "dark" as const, onSelect: () => { setIsFadingOut(true); setTimeout(() => { navigate("/story"); window.scrollTo(0, 0); }, 700); } },
+                      { label: "블로그", icon: <span className="w-4 h-4 rounded-[4px] bg-[#03C75A] text-white text-[10px] font-black leading-none flex items-center justify-center">N</span>, tone: "dark" as const, onSelect: () => window.open(NAVER_BLOG_URL, "_blank", "noopener") },
                     ] : []),
                     { label: "공지사항", icon: <Megaphone className="w-4 h-4" />, tone: "dark" as const, onSelect: scrollToNotice },
                   ]}
@@ -751,7 +793,8 @@ export function Landing() {
                     label: "주보 관리자", desc: "이번 주 주보 만들기·관리", icon: <BookOpen className="w-4 h-4" />, tone: "blue",
                     onSelect: () => { setIsFadingOut(true); setTimeout(() => navigate("/admin"), 900); },
                   },
-                  {
+                  // 편집자 계정(주보 편집 전용, 2026-12-02)은 사이트 관리자를 숨김(운영자가 홈페이지를 허용하면 보임)
+                  ...(currentUser.accountType === "editor" && !currentUser.websiteAllowed && !editorSharerHasSite ? [] : [{
                     label: "사이트 관리자", desc: "우리 교회 홈페이지 편집", icon: <Building className="w-4 h-4" />, tone: "dark",
                     onSelect: () => {
                       setIsFadingOut(true);
@@ -759,7 +802,7 @@ export function Landing() {
                       // from: "main" → 빌더의 "뒤로"가 주보 플랫폼 메인으로 돌아오게(routes.tsx BuilderPageRoute)
                       setTimeout(() => { navigate("/website-builder", { state: { from: "main" } }); window.scrollTo(0, 0); }, 900);
                     },
-                  },
+                  }]),
                 ]}
               />
               )}

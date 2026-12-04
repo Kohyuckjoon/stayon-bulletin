@@ -39,6 +39,7 @@ export interface ChurchSite {
   eduDepartments?: { name: string; target: string; time: string; place: string; leader: string; desc: string; photoUrl?: string }[];
   // 앨범(상단 메뉴 "앨범"): 행사별 제목·날짜·사진 여러 장(Storage 주소)
   albums?: { id: string; title: string; date: string; photos: string[] }[];
+  columnPosts?: { id: string; title: string; date: string; photos: string[]; content?: string }[]; // 목회 칼럼(제목·날짜·사진 최대 5장, 2026-12-01)
   youtubeVideoId?: string;
   // false로 명시하면 youtubeVideoId가 있어도 "교회 소개 영상" 섹션 전체를 숨김. 미설정(기존 사이트)은 true로 취급
   introVideoEnabled?: boolean;
@@ -86,6 +87,8 @@ export interface ChurchSite {
   hideLogo?: boolean; // 홈페이지에서는 로고 이미지를 쓰지 않음(교단 마크 + 교회 이름으로 표시). 주보 로고는 그대로
   heroImages?: string[]; // 첫 화면 배너 사진(최대 10장). 첫 장은 heroImageUrl에도 같이 저장됨
   heroTransition?: "slide" | "fade"; // 2장 이상일 때 넘김 방식: 슬라이드 / 디졸브
+  heroMobileImages?: string[]; // 휴대폰 전용 첫 화면 사진(세로 사진, 최대 10장). 있으면 휴대폰에선 이것만 보임, 없으면 heroImages(2026-12-02)
+  heroImagePos?: Record<string, string>; // 휴대폰에서 첫 화면 사진마다 보일 부분(사진 주소 → CSS object-position "30% 50%"). 없으면 가운데(2026-12-02)
   // 메인 바로가기 카드 4개 문구(편집 화면 > 홈 화면). {교회}는 교회 이름으로 바뀜. 비우면 기본 문구
   homeCards?: { title?: string; desc?: string; hidden?: boolean }[];
   heroTextColor?: string; // 메인 사진 위 글자(WELCOME·교회 이름·표어) 색. 비우면 흰색
@@ -103,11 +106,12 @@ export interface ChurchSite {
   scheduleEnabled?: boolean;
   // 앨범 메뉴: false일 때만 숨김(없으면 보임, 2026-11-25)
   albumEnabled?: boolean;
+  albumOnHome?: boolean; // 메인 화면에도 최신 앨범 4개 표시(2026-12-03)
   // 화면 위쪽 배너(페이지 전환형): 사진(기본) / 색상(두 색 그라데이션) / 끄기(옅은 띠) — utils/pageBanners.ts
   bannerMode?: "photo" | "color" | "off";
   bannerColors?: [string, string] | null; // null·없음 = 우리 교회 색으로 자동
   bannerPhotos?: Record<string, string>; // 화면별로 교회가 올린 사진 주소(없으면 기본 사진)
-  schedules?: { id: string; date: string; title: string }[];
+  schedules?: { id: string; date: string; endDate?: string; title: string }[]; // endDate: 여러 날 일정의 끝나는 날(2026-12-01, 없으면 하루)
   praiseIntro?: string;
   praiseTeams?: { name: string; time: string; place: string; leader: string; desc: string; photoUrl?: string }[];
   // 새가족 안내(교회소개 > 새가족 안내): 소개 · 등록 절차(단계) · 문의

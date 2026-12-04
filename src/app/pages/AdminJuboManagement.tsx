@@ -106,11 +106,11 @@ import { setActingUid } from "../../utils/actingAccount"; // 운영자 대신 �
 
 
 // 주석: 기존 기능 유지, 데이터 가독성을 위한 표 디자인 및 레이아웃 개선
-import { useEffect, useState } from "react";
-import { collection, getDocs, query, orderBy, Timestamp, doc, deleteDoc, updateDoc } from "firebase/firestore";
+import { useEffect, useMemo, useState } from "react";
+import { collection, getDocs, query, orderBy, Timestamp, doc, deleteDoc, updateDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "../../firebase";
 import { CONGREGATION_SIZES } from "../../utils/congregationSizes";
-import { PLAN_TIERS, getPlanTierMeta, getExpiryInfo, toDateSafe } from "../../utils/subscriptionTier";
+import { PLAN_TIERS, getExpiryInfo, toDateSafe } from "../../utils/subscriptionTier";
 import { ChevronDown, Pencil, Check, X } from "lucide-react";
 
 import { onAuthStateChanged } from "firebase/auth";
@@ -175,10 +175,43 @@ const formatDate = (value: unknown): string => {
   return d.toLocaleDateString("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit" }).replace(/\. /g, ".").replace(/\.$/, "");
 };
 
+// 요금제 공개 사본 맞추기(2026-12-04): planTiers/{uid}.status 를 users.status 와 같게.
+// 평소엔 서버 기능(mirrorPlanTier)이 바뀔 때마다 복사하지만, 그 전에 있던 교회·빠진 교회를 운영자가 이 화면을 열 때 채움
+async function syncPlanTiers(list: any[]) {
+  const snap = await getDocs(collection(db, "planTiers"));
+  const have = new Map(snap.docs.map((d) => [d.id, String(d.data()?.status ?? "")]));
+  const todo = list.filter((u) => have.get(u.id) !== String(u.status ?? ""));
+  for (const u of todo) {
+    await setDoc(doc(db, "planTiers", u.id), { status: String(u.status ?? ""), updatedAt: serverTimestamp() });
+  }
+  if (todo.length) console.info(`[요금제 공개 사본] ${todo.length}개 맞춤`);
+}
+
 export const AdminJuboManagement = () => {
   const [users, setUsers] = useState<any[]>([]);
   const ADMIN_EMAILS = ["akhj123akhjk@gmail.com", "stayon.platform@gmail.com"];
   const [userBulletins, setUserBulletins] = useState<{ [key: string]: any[] }>({});
+  // 편집자 계정은 공유해 준 교회 바로 밑에 보이게(2026-12-04): 주인 users/{uid}.sharedEditors(이메일)로 찾음.
+  // 여러 교회가 공유했으면 처음 찾은 교회 밑에 두고, 공유해 준 곳이 없으면 맨 아래에 둠
+  const orderedUsers = useMemo(() => {
+    const isEditor = (u: any) => u.accountType === "editor";
+    const ownerOf = new Map<string, string>(); // 편집자 uid → 주인 uid
+    for (const ed of users.filter(isEditor)) {
+      const mail = String(ed.email || "").trim().toLowerCase();
+      if (!mail) continue;
+      const owner = users.find((o) => !isEditor(o) &&
+        ((o.sharedEditors as string[] | undefined) || []).some((e) => String(e).trim().toLowerCase() === mail));
+      if (owner) ownerOf.set(ed.id, owner.id);
+    }
+    const out: any[] = [];
+    for (const u of users) {
+      if (isEditor(u)) continue;
+      out.push(u);
+      for (const ed of users) if (isEditor(ed) && ownerOf.get(ed.id) === u.id) out.push({ ...ed, _sharedUnder: true });
+    }
+    for (const ed of users) if (isEditor(ed) && !ownerOf.has(ed.id)) out.push(ed);
+    return out;
+  }, [users]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -197,6 +230,7 @@ export const AdminJuboManagement = () => {
           ...doc.data(),
         }));
         setUsers(userData);
+        syncPlanTiers(userData).catch((e) => console.warn("[요금제 공개 사본] 맞추기 실패", e));
       };
       fetchUsers();
     });
@@ -236,6 +270,21 @@ export const AdminJuboManagement = () => {
     } catch (error) {
       console.error(`${field} 수정 중 오류 발생:`, error);
       alert("수정에 실패했습니다.");
+    }
+  };
+
+  // 편집자 계정 홈페이지 허용/해제(2026-12-02): users/{uid}.websiteAllowed
+  const toggleEditorWebsite = async (user: any) => {
+    const next = user.websiteAllowed !== true;
+    if (!window.confirm(next
+      ? `${user.userName || user.email} 편집자 계정이 교회 홈페이지를 만들 수 있게 허용할까요?\n(주인 교회 홈페이지와는 별개인, 이 계정의 홈페이지예요)`
+      : `${user.userName || user.email} 편집자 계정의 홈페이지 허용을 해제할까요?\n(홈페이지 편집 화면에 다시 못 들어가요)`)) return;
+    try {
+      await updateDoc(doc(db, "users", user.id), { websiteAllowed: next });
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, websiteAllowed: next } : u)));
+    } catch (error) {
+      console.error("홈페이지 허용 변경 실패:", error);
+      alert("변경하지 못했습니다.");
     }
   };
 
@@ -308,27 +357,112 @@ export const AdminJuboManagement = () => {
   // subscriptionTier.ts의 메타 정보를 그대로 입힌다 — 텍스트 색만 바꾸는 게 아니라
   // 아이콘 + 그라데이션 배경으로 "한눈에 등급이 보이게" 만든 것. select 자체는 투명하게 얹어서
   // 클릭하면 그대로 드롭다운으로 변경 가능.
+  // 관리형 라이트/맥스 나누기(2026-12-04): 등급 값은 그대로 allinone(결제 코드·기능 판단 그대로).
+  // 구분은 users/{uid}.managedVariant("lite"|"max") — 운영자가 여기서 고른 값.
+  // 고를 때 그 순간의 결제 정보(요금제 이름·금액)를 managedVariantBasis로 같이 저장해 두고,
+  // 그 뒤 결제 정보가 바뀌었으면(교회가 새로 결제·상위 요금제 변경·1년치 처리) 결제 쪽을 따름
+  const paySignature = (user: any) => `${user.billingPlanName || ""}|${user.currentPlan || ""}|${user.billingAmount ?? ""}`;
+  const variantFromPayment = (user: any): "lite" | "max" | null => {
+    const name = `${user.billingPlanName || ""} ${user.currentPlan || ""}`;
+    if (name.includes("맥스")) return "max";
+    if (name.includes("라이트")) return "lite";
+    if (Number(user.billingAmount) === 19900) return "max";
+    if (Number(user.billingAmount) === 14900) return "lite";
+    return null;
+  };
+  const managedVariantOf = (user: any): "lite" | "max" | null => {
+    const picked = user.managedVariant === "lite" || user.managedVariant === "max" ? user.managedVariant : null;
+    const paid = variantFromPayment(user);
+    if (!picked) return paid;
+    // 운영자가 고른 뒤 결제 정보가 그대로면 운영자 값, 바뀌었으면 결제 값(결제 정보로 모르면 운영자 값)
+    if (user.managedVariantBasis === paySignature(user)) return picked;
+    return paid || picked;
+  };
+  const changeStatus = async (user: any, value: string) => {
+    if (!value.startsWith("allinone:")) return handleUpdateUserField(user.id, "status", value);
+    const variant = value.split(":")[1];
+    const patch = { status: "allinone", managedVariant: variant, managedVariantBasis: paySignature(user) };
+    try {
+      await updateDoc(doc(db, "users", user.id), patch);
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, ...patch } : u)));
+    } catch (error) {
+      console.error("관리형 구분 저장 실패:", error);
+      alert("저장에 실패했습니다.");
+    }
+  };
+
+  // 상태 일괄 변경(2026-12-04): 줄 앞 체크박스로 고른 계정들을 한 번에 같은 상태로
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkValue, setBulkValue] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const bulkable = orderedUsers.filter((u) => u.accountType !== "editor"); // 일괄 변경 대상(편집자 제외)
+  const toggleSelect = (id: string) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const applyBulkStatus = async () => {
+    // 편집자 계정은 상태를 따로 다룸 — 일괄 변경에 안 들어감(원래 교회 요금제를 따르므로)
+    const targets = users.filter((u) => selected.has(u.id) && u.accountType !== "editor");
+    if (!bulkValue || !targets.length) return;
+    const label = STATUS_STYLE[bulkValue]?.label || bulkValue;
+    if (!window.confirm(`선택한 ${targets.length}개 계정의 상태를 "${label}"(으)로 바꿀까요?`)) return;
+    setBulkBusy(true);
+    let ok = 0;
+    const patches = new Map<string, Record<string, unknown>>();
+    for (const u of targets) {
+      const patch: Record<string, unknown> = bulkValue.startsWith("allinone:")
+        ? { status: "allinone", managedVariant: bulkValue.split(":")[1], managedVariantBasis: paySignature(u) }
+        : { status: bulkValue };
+      try {
+        await updateDoc(doc(db, "users", u.id), patch);
+        patches.set(u.id, patch);
+        ok++;
+      } catch (error) {
+        console.error("일괄 상태 변경 실패:", u.id, error);
+      }
+    }
+    setUsers((prev) => prev.map((u) => (patches.has(u.id) ? { ...u, ...patches.get(u.id) } : u)));
+    setBulkBusy(false);
+    setSelected(new Set());
+    setBulkValue("");
+    alert(ok === targets.length ? `${ok}개 계정의 상태를 바꿨어요.` : `${targets.length}개 중 ${ok}개만 바꿨어요. 나머지는 다시 시도해 주세요.`);
+  };
+
+  // 상태 칩(2026-12-04 다시 디자인): 그라데이션·그림자·아이콘을 빼고 연한 배경 + 진한 글자의 납작한 칩.
+  // 색으로 등급이 바로 구분되고, 글자는 12px 굵게라 표에서 잘 읽힘. 관리형 맥스만 꽉 찬 색(가장 높은 등급)
+  const STATUS_STYLE: Record<string, { label: string; cls: string; dot: string }> = {
+    active: { label: "무료체험", cls: "bg-gray-100 text-gray-600", dot: "bg-gray-400" },
+    basic: { label: "베이직", cls: "bg-sky-50 text-sky-700", dot: "bg-sky-500" },
+    standard: { label: "스탠다드", cls: "bg-emerald-50 text-emerald-700", dot: "bg-emerald-500" },
+    pro: { label: "프로", cls: "bg-blue-50 text-[#1B64DA]", dot: "bg-[#3182F6]" },
+    allinone: { label: "관리형", cls: "bg-violet-50 text-violet-700", dot: "bg-violet-500" },
+    "allinone:lite": { label: "관리형 라이트", cls: "bg-violet-50 text-violet-700", dot: "bg-violet-500" },
+    "allinone:max": { label: "관리형 맥스", cls: "bg-violet-600 text-white", dot: "bg-white" },
+  };
   const StatusSelect = ({ user, size = "md" }: { user: any; size?: "sm" | "md" }) => {
-    const meta = getPlanTierMeta(user.status);
-    const Icon = meta.icon;
+    const variant = user.status === "allinone" ? managedVariantOf(user) : null;
+    const selectValue = user.status === "allinone" ? (variant ? `allinone:${variant}` : "allinone") : (STATUS_STYLE[user.status] ? user.status : "active");
+    const st = STATUS_STYLE[selectValue];
     const isSm = size === "sm";
-    const leftPad = Icon ? (isSm ? "pl-7" : "pl-8") : (isSm ? "pl-2.5" : "pl-3");
-    const sizeClass = isSm ? "py-1 text-[10px]" : "py-1 text-[11px]";
     return (
-      <div className={`relative inline-flex items-center rounded-full ${meta.chipClass}`}>
-        {Icon && (
-          <Icon className={`absolute pointer-events-none ${meta.textClass} ${isSm ? "w-3 h-3 left-2.5" : "w-3.5 h-3.5 left-3"}`} />
-        )}
+      <div className={`relative inline-flex items-center rounded-lg transition-colors hover:brightness-95 ${st.cls} ${isSm ? "w-[124px]" : "w-[136px]"}`}>
+        <span className={`pointer-events-none absolute left-2.5 h-1.5 w-1.5 rounded-full ${st.dot}`} />
         <select
-          value={user.status || "active"}
-          onChange={(e) => handleUpdateUserField(user.id, "status", e.target.value)}
-          className={`appearance-none bg-transparent border-0 rounded-full font-bold tracking-wide cursor-pointer focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-blue-400 ${meta.textClass} ${leftPad} pr-6 ${sizeClass}`}
+          value={selectValue}
+          onChange={(e) => changeStatus(user, e.target.value)}
+          title="눌러서 요금제를 바꿔요"
+          className={`w-full min-w-0 truncate appearance-none cursor-pointer rounded-lg border-0 bg-transparent pl-5 pr-6 font-bold tracking-[-0.01em] focus:outline-none focus:ring-2 focus:ring-[#3182F6]/40 ${isSm ? "py-1 text-[11px]" : "py-1.5 text-[12px]"}`}
         >
-          {PLAN_TIERS.map((t) => (
-            <option key={t.value} value={t.value} className="text-gray-900 bg-white">{t.label}</option>
+          {PLAN_TIERS.filter((t) => t.value !== "allinone").map((t) => (
+            <option key={t.value} value={t.value} className="bg-white text-gray-900">{STATUS_STYLE[t.value]?.label || t.label}</option>
           ))}
+          {/* 관리형: 라이트/맥스 따로. 구분을 모르는 기존 관리형 교회는 "관리형(미지정)"으로 보임 */}
+          {selectValue === "allinone" && <option value="allinone" className="bg-white text-gray-900">관리형(미지정)</option>}
+          <option value="allinone:lite" className="bg-white text-gray-900">관리형 라이트</option>
+          <option value="allinone:max" className="bg-white text-gray-900">관리형 맥스</option>
         </select>
-        <ChevronDown className={`absolute pointer-events-none opacity-70 ${meta.textClass} ${isSm ? "w-3 h-3 right-1.5" : "w-3.5 h-3.5 right-2"}`} />
+        <ChevronDown className={`pointer-events-none absolute right-1.5 opacity-60 ${isSm ? "h-3 w-3" : "h-3.5 w-3.5"}`} />
       </div>
     );
   };
@@ -359,13 +493,40 @@ export const AdminJuboManagement = () => {
           <p className="text-gray-500 text-xs font-medium">총 {users.length}개 교회 이용 중</p>
         </div>
 
+        {/* 상태 일괄 변경 막대 — 하나라도 고르면 나타남 */}
+        {selected.size > 0 && (
+          <div className="sticky top-0 z-20 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-white shadow-lg">
+            <span className="text-[13px] font-bold">{selected.size}개 선택</span>
+            <span className="text-white/30">|</span>
+            <span className="text-[12px] text-white/70">상태를</span>
+            <select value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} disabled={bulkBusy}
+              className="rounded-lg border-0 bg-white px-2.5 py-1.5 text-[12px] font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#3182F6]">
+              <option value="">선택하세요</option>
+              {["active", "basic", "standard", "pro", "allinone:lite", "allinone:max"].map((v) => (
+                <option key={v} value={v}>{STATUS_STYLE[v].label}</option>
+              ))}
+            </select>
+            <span className="text-[12px] text-white/70">(으)로</span>
+            <button type="button" onClick={applyBulkStatus} disabled={!bulkValue || bulkBusy}
+              className="rounded-lg bg-[#3182F6] px-3.5 py-1.5 text-[12px] font-bold text-white transition-colors hover:bg-[#1B64DA] disabled:opacity-40">
+              {bulkBusy ? "바꾸는 중…" : "한 번에 바꾸기"}
+            </button>
+            <button type="button" onClick={() => setSelected(new Set())} disabled={bulkBusy}
+              className="ml-auto rounded-lg px-2.5 py-1.5 text-[12px] font-bold text-white/70 hover:bg-white/10 hover:text-white">선택 해제</button>
+          </div>
+        )}
+
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
           {/* 모바일: 카드형 목록 (표의 편집 기능을 그대로 유지) */}
           <div className="md:hidden divide-y divide-gray-100">
-            {users.map((user) => (
-              <div key={user.id} className="p-4 space-y-3">
+            {orderedUsers.map((user) => (
+              <div key={user.id} className={`p-4 space-y-3 ${user._sharedUnder ? "bg-violet-50/40 pl-8" : ""}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0"><ChurchNameEditor size="sm" name={user.churchName} onSave={(v) => handleUpdateUserField(user.id, "churchName", v)} /></div>
+                  {user.accountType !== "editor" && (
+                    <input type="checkbox" aria-label="선택" className="h-4 w-4 shrink-0 cursor-pointer accent-[#3182F6]"
+                      checked={selected.has(user.id)} onChange={() => toggleSelect(user.id)} />
+                  )}
+                  <div className="min-w-0 flex-1">{/* 편집자 계정(2026-12-02) */}{user.accountType === "editor" ? <EditorCell user={user} onToggle={toggleEditorWebsite} /> : <ChurchNameEditor size="sm" name={user.churchName} onSave={(v) => handleUpdateUserField(user.id, "churchName", v)} />}</div>
                   <StatusSelect user={user} size="sm" />
                 </div>
                 <div className="text-xs text-gray-500 font-medium">
@@ -440,6 +601,12 @@ export const AdminJuboManagement = () => {
             <table className="w-full text-left border-collapse">
               <thead className="bg-gray-50 border-b border-gray-200 sticky top-0 z-10">
                 <tr>
+                  <th className="w-8 py-2 pl-3 pr-0">
+                    <input type="checkbox" aria-label="전체 선택" className="h-4 w-4 cursor-pointer accent-[#3182F6] align-middle"
+                      checked={bulkable.length > 0 && selected.size === bulkable.length}
+                      ref={(el) => { if (el) el.indeterminate = selected.size > 0 && selected.size < bulkable.length; }}
+                      onChange={(e) => setSelected(e.target.checked ? new Set(bulkable.map((u) => u.id)) : new Set())} />
+                  </th>
                   <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">교회명</th>
                   <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">담임목사</th>
                   <th className="px-2.5 py-2 text-[11px] font-bold text-gray-500 whitespace-nowrap">신청자</th>
@@ -452,10 +619,18 @@ export const AdminJuboManagement = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {users.map((user) => (
+                {orderedUsers.map((user) => (
                   // 호버시 부드러운 배경색 변화 및 시각적 간격 조정
-                  <tr key={user.id} className="hover:bg-blue-50/30 transition-colors group">
-                    <td className="px-2.5 py-1.5 whitespace-nowrap"><ChurchNameEditor name={user.churchName} onSave={(v) => handleUpdateUserField(user.id, "churchName", v)} /></td>
+                  <tr key={user.id} className={`hover:bg-blue-50/30 transition-colors group ${selected.has(user.id) ? "!bg-blue-50/70" : user._sharedUnder ? "bg-violet-50/40" : ""}`}>
+                    <td className="w-8 py-1.5 pl-3 pr-0">
+                      {user.accountType === "editor" ? (
+                        <span className="block h-4 w-4" title="편집자 계정은 일괄 변경에서 빠져요(상태는 따로 바꿔 주세요)" />
+                      ) : (
+                        <input type="checkbox" aria-label="선택" className="h-4 w-4 cursor-pointer accent-[#3182F6] align-middle"
+                          checked={selected.has(user.id)} onChange={() => toggleSelect(user.id)} />
+                      )}
+                    </td>
+                    <td className={`px-2.5 py-1.5 whitespace-nowrap ${user._sharedUnder ? "pl-8" : ""}`}>{user._sharedUnder && <span className="mr-1 text-gray-300" title="위 교회가 편집을 공유해 준 계정">└</span>}{/* 편집자 계정(2026-12-02) */}{user.accountType === "editor" ? <EditorCell user={user} onToggle={toggleEditorWebsite} /> : <ChurchNameEditor name={user.churchName} onSave={(v) => handleUpdateUserField(user.id, "churchName", v)} />}</td>
                     <td className="px-2.5 py-1.5 text-gray-600 whitespace-nowrap text-sm">{user.seniorPastorName || '-'}</td>
                     <td className="px-2.5 py-1.5 whitespace-nowrap">
                       <input
@@ -522,3 +697,22 @@ export const AdminJuboManagement = () => {
     </div>
   );
 };
+
+// 편집자 계정 표시(2026-12-02): 교회 이름 대신 "편집자 · 이름" + [홈페이지 허용] 버튼
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function EditorCell({ user, onToggle }: { user: any; onToggle: (u: any) => void }) {
+  const on = user.websiteAllowed === true;
+  return (
+    <span className="inline-flex items-center gap-1.5 text-sm font-bold text-gray-800" title="교회·부서 없이 공유받은 주보만 편집하는 계정(편집 공유 현황 참고)">
+      <span className="rounded-full bg-violet-50 px-1.5 py-0.5 text-[10px] font-black text-violet-600">편집자</span>
+      {user.userName || user.email}
+      {/* 편집자는 교회 이름이 없어서 이메일로 찾을 수 있게 같이 보여 줌(2026-12-03) */}
+      {user.userName && user.email && <span className="text-[11px] font-medium text-gray-400">{user.email}</span>}
+      <button type="button" onClick={() => onToggle(user)}
+        className={`rounded-md px-1.5 py-0.5 text-[10px] font-black ring-1 transition-colors ${on ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100" : "bg-white text-gray-500 ring-gray-200 hover:bg-gray-50"}`}
+        title={on ? "누르면 홈페이지 허용을 해제해요" : "누르면 이 계정이 홈페이지를 만들 수 있어요"}>
+        {on ? "홈페이지 허용됨" : "홈페이지 허용"}
+      </button>
+    </span>
+  );
+}

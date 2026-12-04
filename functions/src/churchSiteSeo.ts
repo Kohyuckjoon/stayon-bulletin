@@ -53,15 +53,16 @@ const PAGES: {path: string; label: string; group: string}[] = [
   {path: "/education", label: "주일학교", group: "주일학교"},
   // 2026-11-21: 온라인 예배 → 말씀/영상 첫 탭 "실시간 예배"(/sermons/live)
   {path: "/sermons/live", label: "실시간 예배", group: "말씀/영상"},
-  {path: "/sermons", label: "말씀 / 영상", group: "말씀/영상"},
+  {path: "/sermons", label: "설교 영상", group: "말씀/영상"},
   {path: "/bulletins", label: "교회 주보", group: "주보"},
   {path: "/jubo", label: "온라인 주보", group: "주보"},
   // 앨범(홈페이지 편집 화면 > 매주 업데이트). 앨범별 화면은 /album/{앨범 id}
+  // 2026-12-03: 위쪽 메뉴 "앨범" 따로(NAV_GROUP_ORDER의 "앨범" 자리)
   {path: "/album", label: "앨범", group: "앨범"},
   // 교회 일정: 홈페이지 편집 화면에서 켰을 때만(scheduleEnabled)
   {path: "/schedule", label: "교회 일정", group: "교회 일정"},
   {path: "/news", label: "교회소식", group: "교회소식"},
-  {path: "/column", label: "교회 칼럼", group: "교회소식"},
+  {path: "/column", label: "목회 칼럼", group: "말씀/영상"},
   {path: "/prayer", label: "중보기도", group: "교회소식"},
 ];
 
@@ -112,36 +113,48 @@ function buildContent(site: Doc, ctx: Ctx | null): Content {
   const greetingOn = hasTierOrAbove(status, "standard") &&
     b.pastorGreetingEnabled !== false && !!(str(g.greetingText) ||
     str(g.content));
-  const pastorName = str(senior.name) || str(site.pastor);
-  const pastorText = greetingOn ? str(g.content) : str(site.pastorMessage);
-  const pastorTitle = greetingOn ?
-    str(g.greetingText) : str(site.pastorTagline);
+  // 담임목사 소개는 홈페이지 편집 화면 값이 먼저(2026-12-02)
+  const pastorName = str(site.pastor) || str(senior.name);
+  const pastorText = str(site.pastorMessage) ||
+    (greetingOn ? str(g.content) : "");
+  const pastorTitle = str(site.pastorTagline) ||
+    (greetingOn ? str(g.greetingText) : "");
 
+  // (2026-12-02) 교회 정보는 홈페이지 편집 화면 값 먼저 → 비어 있으면 주보
   const staff: Content["staff"] = [];
-  if (str(senior.name)) {
+  arr(site.staffMembers).filter((m) => str(m.name)).forEach((m) =>
+    staff.push({role: str(m.role), name: str(m.name),
+      desc: str(m.department)}));
+  if (staff.length === 0 && str(senior.name)) {
     staff.push({role: str(senior.role) || "담임목사", name: str(senior.name),
       desc: str(senior.description)});
   }
-  if (b.ministersEnabled !== false) {
+  const siteStaff = arr(site.staffMembers).some((m) => str(m.name));
+  if (!siteStaff && b.ministersEnabled !== false) {
     arr(b.ministers).filter((m) => str(m.name)).forEach((m) =>
       staff.push({role: str(m.role), name: str(m.name),
         desc: str(m.description)}));
   }
-  if (staff.length === 0) {
-    arr(site.staffMembers).filter((m) => str(m.name)).forEach((m) =>
-      staff.push({role: str(m.role), name: str(m.name),
-        desc: str(m.department)}));
-  }
-  let officers = b.officersEnabled !== false ?
-    arr(b.officers).filter((o) => str(o.name))
-      .map((o) => ({role: str(o.position), name: str(o.name)})) : [];
-  if (officers.length === 0) {
-    officers = arr(site.layLeaders).filter((o) => str(o.name))
-      .map((o) => ({role: str(o.role), name: str(o.name)}));
+  let officers = arr(site.layLeaders).filter((o) => str(o.name))
+    .map((o) => ({role: str(o.role), name: str(o.name)}));
+  if (officers.length === 0 && b.officersEnabled !== false) {
+    officers = arr(b.officers).filter((o) => str(o.name))
+      .map((o) => ({role: str(o.position), name: str(o.name)}));
   }
 
   const worship: Content["worship"] = [];
-  (Array.isArray(b.sundayServices) ? b.sundayServices : []).forEach((sv) => {
+  arr(site.worshipServices).filter((w) => str(w.title) || str(w.time))
+    .forEach((w) => worship.push({group: str(w.group) || "예배 시간",
+      title: str(w.title), time: str(w.time),
+      place: str(w.place) || str(w.note)}));
+  if (worship.length === 0 && str(site.worshipTime)) {
+    worship.push({group: "예배 시간", title: "예배 안내",
+      time: str(site.worshipTime), place: ""});
+  }
+  const siteWorship = worship.length > 0;
+  const sundays = !siteWorship && Array.isArray(b.sundayServices) ?
+    b.sundayServices : [];
+  sundays.forEach((sv) => {
     if (typeof sv === "string") {
       const p = sv.split(",").map((x) => x.trim());
       worship.push({group: "주일예배", title: p[0] || "주일 예배",
@@ -153,13 +166,13 @@ function buildContent(site: Doc, ctx: Ctx | null): Content {
     }
   });
   const ev = (b.sundayEveningService || {}) as Doc;
-  if (b.sundayEveningService && ev.enabled !== false &&
+  if (!siteWorship && b.sundayEveningService && ev.enabled !== false &&
     (str(ev.name) || str(ev.time))) {
     worship.push({group: "주일예배", title: str(ev.name) || "주일 오후 예배",
       time: str(ev.time), place: str(ev.location)});
   }
   const mw = (b.midweekServices || {}) as Doc;
-  if (b.midweekServices && mw.enabled !== false) {
+  if (!siteWorship && b.midweekServices && mw.enabled !== false) {
     const labels: Doc = {wednesday: "수요예배", friday: "금요기도회",
       dawn: "새벽기도회"};
     ["wednesday", "friday", "dawn"].forEach((k) => {
@@ -169,16 +182,6 @@ function buildContent(site: Doc, ctx: Ctx | null): Content {
           time: str(m.dateTime), place: ""});
       }
     });
-  }
-  if (worship.length === 0) {
-    arr(site.worshipServices).filter((w) => str(w.title) || str(w.time))
-      .forEach((w) => worship.push({group: str(w.group) || "예배 시간",
-        title: str(w.title), time: str(w.time),
-        place: str(w.place) || str(w.note)}));
-    if (worship.length === 0 && str(site.worshipTime)) {
-      worship.push({group: "예배 시간", title: "예배 안내",
-        time: str(site.worshipTime), place: ""});
-    }
   }
 
   const news: Content["news"] = (ctx?.list || []).map((x) => ({
@@ -240,31 +243,31 @@ function buildContent(site: Doc, ctx: Ctx | null): Content {
     b,
     site,
     ctx,
-    intro: (b.churchIntroEnabled !== false && str(b.churchIntro)) ||
-      str(site.intro),
-    // 주보 → 없으면 홈페이지 편집 화면 > 교회소개(화면 쪽 churchSiteContent.ts와 같은 규칙)
-    vision: (b.churchVisionEnabled !== false && str(b.churchVision)) ||
-      str(site.vision),
-    mission: (b.churchMissionEnabled !== false && str(b.churchMission)) ||
-      str(site.mission),
-    motto: (b.mottoEnabled !== false && str(b.mottoText)) ||
-      str(site.mottoText),
+    // 홈페이지 편집 화면 → 비어 있으면 주보(화면 쪽 churchSiteContent.ts와 같은 규칙)
+    intro: str(site.intro) ||
+      (b.churchIntroEnabled !== false ? str(b.churchIntro) : ""),
+    vision: str(site.vision) ||
+      (b.churchVisionEnabled !== false ? str(b.churchVision) : ""),
+    mission: str(site.mission) ||
+      (b.churchMissionEnabled !== false ? str(b.churchMission) : ""),
+    motto: str(site.mottoText) ||
+      (b.mottoEnabled !== false ? str(b.mottoText) : ""),
     pastor: pastorName || pastorText ?
-      {name: pastorName, role: str(senior.role) || str(site.pastorRole) ||
+      {name: pastorName, role: str(site.pastorRole) || str(senior.role) ||
         "담임목사", title: pastorTitle, text: pastorText} : null,
     // 편집 화면에서 끈 칸은 비움(2026-11-17)
     staff: site.staffEnabled === false ? [] : staff,
     officers: site.officersEnabled === false ? [] : officers,
     worship,
-    youtube: str(b.youtubeChannelUrl) || str(site.youtubeLink),
+    youtube: str(site.youtubeLink) || str(b.youtubeChannelUrl),
     videos: site.onlineWorshipEnabled === false ? [] :
       arr(site.sermons).filter((v) => str(v.youtubeVideoId)),
-    address: (b.addressEnabled !== false && str(b.churchAddress)) ||
-      str(site.address),
-    addressDetail: (b.addressEnabled !== false &&
-      str(b.churchAddressDetail)) || str(site.locationDetail),
-    phone: (pg.phoneSectionEnabled !== false && str(pg.churchPhone)) ||
-      str(site.phone),
+    address: str(site.address) ||
+      (b.addressEnabled !== false ? str(b.churchAddress) : ""),
+    addressDetail: str(site.locationDetail) ||
+      (b.addressEnabled !== false ? str(b.churchAddressDetail) : ""),
+    phone: str(site.phone) ||
+      (pg.phoneSectionEnabled !== false ? str(pg.churchPhone) : ""),
     news,
     paperSermons,
     prayers,

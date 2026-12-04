@@ -15,7 +15,7 @@ export const RETREAT_FIELD_LABELS: Record<RetreatFieldKey, string> = {
   gender: "성별", group: "소속 (부서 · 셀)", attendance: "참석 여부", depositor: "회비 입금자명", memo: "하고 싶은 말",
 };
 
-export interface RetreatQuestion { id: string; label: string; required: boolean }
+export interface RetreatQuestion { id: string; label: string; required: boolean; kind?: "text" | "rrn" } // kind rrn: 주민번호(암호화, 2026-12-01)
 export interface RetreatScheduleRow { time: string; label: string; highlight?: boolean }
 export interface RetreatScheduleDay { title: string; rows: RetreatScheduleRow[] }
 
@@ -59,6 +59,7 @@ export interface RetreatApplication {
   name: string; phone: string;
   gender?: string; group?: string; attendance?: string; depositor?: string; memo?: string;
   answers?: Record<string, string>;
+  rrnEnc?: Record<string, string>; // 주민번호 암호문(질문id → base64). answers에는 가린 값만
   agree: boolean;
   paid: boolean;
   createdAt?: Timestamp;

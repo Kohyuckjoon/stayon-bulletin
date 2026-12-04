@@ -20,10 +20,11 @@ interface BulletinMenuProps {
 }
 
 // 주보 id → 메뉴에 보일지(2026-12-01): 반·셀 모임 연결 / 교회 소개 / 담임목사 인사말 — 주보 편집에서 "사용 안 함"이거나 내용이 없으면 메뉴에서 뺌
-type MenuFlags = { cells: boolean; about: boolean; pastor: boolean };
+type MenuFlags = { cells: boolean; about: boolean; pastor: boolean; std: boolean }; // std: 스탠다드 이상(요금제 잠금 2026-12-04)
 const flagsCache = new Map<string, MenuFlags>();
 const filled = (on: unknown, v: unknown) => on !== false && String(v ?? "").trim() !== "";
 const flagsOf = (b: any): MenuFlags => ({
+  std: !b?._noStd,
   cells: !!b?.cellPlanId,
   // AboutPage.tsx와 같은 기준: 교회 소개·비전·사명 중 하나라도 켜져 있고 내용이 있어야
   about: filled(b?.churchIntroEnabled, b?.churchIntro) || filled(b?.churchVisionEnabled, b?.churchVision) || filled(b?.churchMissionEnabled, b?.churchMission),
@@ -73,7 +74,7 @@ export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", ac
   const base = `/view/${bulletinId}`;
   // 반·셀 모임(2026-11-30): 주보에 편성표를 연결했을 때만 메뉴에 보임. 화면마다 props를 늘리지 않으려고 메뉴가 직접 확인(주보 id별로 한 번만 읽음)
   // 아직 못 읽었으면 반·셀 모임만 숨기고 나머지는 보임(읽고 나면 바로 맞춰짐)
-  const [flags, setFlags] = useState<MenuFlags>(() => flagsCache.get(bulletinId) ?? { cells: false, about: true, pastor: true });
+  const [flags, setFlags] = useState<MenuFlags>(() => flagsCache.get(bulletinId) ?? { cells: false, about: true, pastor: true, std: true });
   useEffect(() => {
     if (!bulletinId) return;
     const hit = flagsCache.get(bulletinId);
@@ -109,7 +110,9 @@ export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", ac
     // { key: "history", label: "교회 연혁", icon: Clock, ready: false }, // 준비중이라 메뉴에서 임시로 숨김
     { key: "sns", label: "교회 SNS · 유튜브", sub: "블로그 · 인스타그램 · 쓰레드", icon: Share2, to: `${base}/sns`, ready: true, active: pathname === `${base}/sns` },
     // { key: "org", label: "부서 · 기관 조직도", icon: Network, ready: false }, // 준비중이라 메뉴에서 임시로 숨김
-  ].filter((item) => (item.key !== "column" || pastoralColumnsEnabled) && (item.key !== "officers" || officersEnabled) && (item.key !== "sns" || snsEnabled) && (item.key !== "groups" || flags.cells) && (item.key !== "about" || flags.about) && (item.key !== "pastor-greeting" || flags.pastor));
+  ].filter((item) => (item.key !== "column" || pastoralColumnsEnabled) && (item.key !== "officers" || officersEnabled) && (item.key !== "sns" || snsEnabled) && (item.key !== "groups" || flags.cells) && (item.key !== "about" || flags.about) && (item.key !== "pastor-greeting" || flags.pastor)
+    // 요금제 잠금(2026-12-04): 스탠다드 미만이면 홈·지난 교회 소식만
+    && (flags.std || item.key === "home" || item.key === "church-news"));
 
   const go = (item: (typeof items)[number]) => {
     if (!item.ready) {

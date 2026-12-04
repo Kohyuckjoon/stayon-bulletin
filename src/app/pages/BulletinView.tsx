@@ -10,6 +10,7 @@ import { resolveEffectiveTemplateId, isCustomDesignFreePeriod, type CustomDesign
 import { SAMPLE_BULLETIN } from "../../utils/sampleBulletin";
 import { churchLogoHeightClass } from "../../utils/churchLogo";
 import { BulletinMenu } from "./bulletin/BulletinMenu";
+import { fetchPlanTier, gateBulletin } from "../../utils/planGate"; // 요금제별 기능 잠금(2026-12-04)
 import { WarmIvoryTemplate } from "./bulletinTemplates/WarmIvoryTemplate";
 import { WarmIvoryOpenTemplate } from "./bulletinTemplates/WarmIvoryOpenTemplate";
 import { PastoralColumnSection } from "./bulletin/PastoralColumnSection";
@@ -148,7 +149,8 @@ export function BulletinView() {
         const docSnap = await getDoc(docRef);
 
         if (docSnap.exists()) {
-          setBulletin(docSnap.data());
+          // 요금제별 기능 잠금(2026-12-04): 교회 등급에 맞지 않는 칸은 비워서 보여 줌
+          setBulletin(gateBulletin(docSnap.data(), await fetchPlanTier(docSnap.data().authorId)));
           setLoading(false);
           // 실제 열람 시점에 조회수 집계. 실패해도 열람 자체는 막지 않도록 별도 처리
           updateDoc(docRef, { views: increment(1) }).catch((err) => console.error("조회수 반영 실패:", err));
@@ -167,7 +169,7 @@ export function BulletinView() {
         const querySnapshot = await getDocs(q);
         if (!querySnapshot.empty) {
           const latestDoc = querySnapshot.docs[0];
-          setBulletin(latestDoc.data());
+          setBulletin(gateBulletin(latestDoc.data(), await fetchPlanTier(latestDoc.data().authorId)));
           updateDoc(latestDoc.ref, { views: increment(1) }).catch((err) => console.error("조회수 반영 실패:", err));
         } else {
           // DB에도 없고 로컬스토리지에도 없으면 빈 상태
@@ -330,6 +332,8 @@ export function BulletinView() {
         userData: authorAccount,
       });
   const isCustomTemplate = isCustomBulletinTemplate(effectiveTemplateId);
+  // 이번 주 찬양 화면(2026-12-03). 편집 미리보기·샘플은 저장 전 내용이라 예전처럼 유튜브로 바로
+  const praiseHref = id && id !== "new" && !isPreviewMode && !isSampleMode ? `/view/${id}/praise` : "";
   const pageBgClass = isCustomTemplate ? "bg-[#FDFAF5]" : getPageBgGradientClass(bulletin?.pageBgTheme);
 
   return (
@@ -374,6 +378,7 @@ export function BulletinView() {
           <WarmIvoryTemplate
             bulletin={bulletin}
             bulletinId={id}
+            praiseHref={praiseHref}
             expandedQuestionIds={expandedQuestionIds}
             toggleQuestion={toggleQuestion}
             setExpandedQuestionIds={setExpandedQuestionIds}
@@ -385,6 +390,7 @@ export function BulletinView() {
           <WarmIvoryOpenTemplate
             bulletin={bulletin}
             bulletinId={id}
+            praiseHref={praiseHref}
             expandedQuestionIds={expandedQuestionIds}
             toggleQuestion={toggleQuestion}
             setExpandedQuestionIds={setExpandedQuestionIds}
@@ -496,10 +502,10 @@ export function BulletinView() {
 
                 <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-red-500 to-rose-600 p-[1px] shadow-xl shadow-red-500/10">
                   <div className="bg-white rounded-[1.95rem] overflow-hidden">
+                    {/* 2026-12-03: 누르면 이번 주 찬양 화면(/view/:id/praise)으로. 편집 미리보기에서는 예전처럼 유튜브 */}
                     <a
-                      href={bulletin.youtubeId.startsWith('http') ? bulletin.youtubeId : `https://www.youtube.com/results?search_query=${bulletin.youtubeId}`}
-                      target="_blank"
-                      rel="noreferrer"
+                      href={praiseHref || (bulletin.youtubeId.startsWith('http') ? bulletin.youtubeId : `https://www.youtube.com/results?search_query=${bulletin.youtubeId}`)}
+                      {...(praiseHref ? { onClick: (e: { preventDefault: () => void }) => { e.preventDefault(); navigate(praiseHref); } } : { target: "_blank", rel: "noreferrer" })}
                       className="group block p-4 flex items-center justify-between active:scale-[0.98] transition-transform"
                     >
                       <div className="flex items-center gap-4">
@@ -723,7 +729,7 @@ export function BulletinView() {
             )}
 
             {/* 수련회 신청 배너(2026-11-30): 공개 중 · 신청 받는 동안만 */}
-            <RetreatBanner ownerId={bulletin.authorId} />
+            {!bulletin._noStd && <RetreatBanner ownerId={bulletin.authorId} />}
 
             {(bulletin.announcementsIntro || (bulletin.announcements && bulletin.announcements.length > 0)) && (
               <div data-pv="news" id="section-news">
