@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["Z83MT25M3B.com.stayon.stayonWorship"],
+        "components": [{ "/": "/team-invite/*" }]
+      }
+    ]
+  }
+}

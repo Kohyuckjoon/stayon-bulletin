@@ -43,7 +43,7 @@ const LABELS: Record<string, string> = {
   newcomerContact: "새가족 문의", newcomerEnabled: "새가족 안내 켜기", prayerPosts: "중보기도", juboMenuEnabled: "온라인 주보 메뉴 켜기",
   paperJubo: "종이 주보 만들기", paperBulletins: "교회 주보 파일", staffEnabled: "섬기는 분들 켜기", officersEnabled: "직분자 켜기",
   graceEnabled: "나눔 게시판 켜기", graceLabel: "나눔 게시판 이름", graceDesc: "나눔 게시판 설명",
-  naverSiteVerification: "네이버 검색 등록 코드",
+  naverSiteVerification: "네이버 검색 등록 코드", bandLink: "네이버 밴드", snsFloating: "SNS 플로팅 버튼",
 };
 
 type Row = { label: string; change: string };
@@ -122,6 +122,50 @@ export const onSiteDeployTrigger = onDocumentCreated(
 
       const uid = String(t?.uid || "");
       const byOperator = OPERATOR_UIDS.includes(uid) && uid !== site.ownerId;
+      // 배포한 사람 구분(2026-12-08): 계정 주인 / 편집 공유받은 계정 / 운영자.
+      // 공유받은 계정이면 그 사람 이메일 + 등록한 교회·부서 이름(운영자 메일함에만 감)
+      // 아이디 → "구분 · 이름 · 이메일 (교회 부서)" 한 줄(2026-12-08: 이름(userName)도 같이)
+      const whoCache = new Map<string, string>();
+      const describeWho = async (id: string): Promise<string> => {
+        if (!id) return "알 수 없음";
+        if (whoCache.has(id)) return whoCache.get(id) as string;
+        const kind = id === site.ownerId ? "계정 주인" : OPERATOR_UIDS.includes(id) ? "운영자(스테이온)" : "편집 공유받은 계정";
+        let line = kind;
+        if (!OPERATOR_UIDS.includes(id)) {
+          const [authUser, userDoc] = await Promise.all([
+            admin.auth().getUser(id).catch(() => null),
+            db.collection("users").doc(id).get().catch(() => null),
+          ]);
+          const u = userDoc?.data() || {};
+          const org = [u.churchName, u.department].filter(Boolean).join(" ");
+          const parts = [u.userName ? `<b>${esc(String(u.userName))}</b>` : "", esc(authUser?.email || "")].filter(Boolean);
+          line = `${kind}${parts.length ? " · " + parts.join(" · ") : ""}${org ? ` (${esc(String(org))})` : ""}`;
+        }
+        whoCache.set(id, line);
+        return line;
+      };
+      const deployer = byOperator ? "운영자(스테이온)가 대신 배포" : uid ? `${await describeWho(uid)}이(가) 배포` : "알 수 없음";
+
+      // 지난 배포 이후 [저장]한 사람(2026-12-08): 홈페이지 편집 화면이 저장 때 churchSiteSaves/{주소}/logs 에 아이디·바꾼 칸을 남김
+      const prevAt = prevSnap.exists ? (prevSnap.data()?.deployedAt as admin.firestore.Timestamp | undefined) : undefined;
+      let savesHtml = "";
+      try {
+        let q: admin.firestore.Query = db.collection("churchSiteSaves").doc(slug).collection("logs");
+        if (prevAt) q = q.where("createdAt", ">", prevAt);
+        const saves = await q.orderBy("createdAt", "desc").limit(20).get();
+        if (!saves.empty) {
+          const lines = await Promise.all(saves.docs.map(async (d) => {
+            const x = d.data();
+            const at = (x.createdAt as admin.firestore.Timestamp | undefined)?.toDate().toLocaleString("ko-KR", {timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit"}) || "";
+            const fields = Array.from(new Set(((x.changed as string[] | undefined) || []).filter((k) => !IGNORE.has(k)).map((k) => LABELS[k] || k))).slice(0, 6);
+            return `<tr><td style="padding:8px 8px 8px 0;border-top:1px solid #f2f4f6;font-size:12.5px;color:#8b95a1;white-space:nowrap;vertical-align:top">${esc(at)}</td><td style="padding:8px 0;border-top:1px solid #f2f4f6;font-size:13px;color:#333d4b;line-height:1.5">${await describeWho(String(x.uid || ""))}${fields.length ? `<br><span style="color:#8b95a1;font-size:12px">${esc(fields.join(", "))}</span>` : ""}</td></tr>`;
+          }));
+          savesHtml = "<p style=\"font-size:15px;font-weight:800;color:#191f28;margin:22px 0 8px\">지난 배포 이후 저장한 사람</p>" +
+            `<table style="width:100%;border-collapse:collapse">${lines.join("")}</table>`;
+        }
+      } catch (e) {
+        console.error("[배포 알림] 저장 기록 읽기 실패", slug, e);
+      }
       const churchName = String(site.churchName || slug);
       const url = `https://${slug}.stayon-platform.com/`;
       const rows = prev ? diff(prev, site) : [];
@@ -135,7 +179,7 @@ export const onSiteDeployTrigger = onDocumentCreated(
       const info = [
         ["교회명", esc(churchName)],
         ["홈페이지", `<a href="${url}" style="color:#2563EB">${url}</a>`],
-        ["배포한 사람", byOperator ? "운영자(스테이온)가 대신 배포" : "교회가 직접 배포"],
+        ["배포한 사람", deployer],
         ["배포 시각", when],
       ].map(([k, v]) => `<tr><td style="padding:6px 0;color:#8b95a1;font-size:13px;width:90px;vertical-align:top">${k}</td><td style="padding:6px 0;color:#333d4b;font-size:14px">${v}</td></tr>`).join("");
 
@@ -153,7 +197,7 @@ export const onSiteDeployTrigger = onDocumentCreated(
         "<div style=\"width:40px;height:4px;background:#0F766E;margin-bottom:20px\"></div>" +
         `<h2 style="font-size:20px;margin:0 0 20px;line-height:1.4">${esc(title)}</h2>` +
         `<table style="width:100%;border-collapse:collapse;margin-bottom:22px">${info}</table>` +
-        "<p style=\"font-size:15px;font-weight:800;color:#191f28;margin:0 0 8px\">바뀐 곳</p>" + changes +
+        "<p style=\"font-size:15px;font-weight:800;color:#191f28;margin:0 0 8px\">바뀐 곳</p>" + changes + savesHtml +
         `<div style="margin-top:24px;text-align:center"><a href="${url}" style="display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 24px;border-radius:12px">홈페이지 열기</a></div>` +
         "</div></div>";
 

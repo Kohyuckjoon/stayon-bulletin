@@ -15,7 +15,8 @@ import {
 } from "@dnd-kit/core";
 import { AlertTriangle, ArrowLeft, ImageIcon, Link2, Plus, Printer, ShieldCheck, Shuffle, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner"; // 되돌리기 알림
-import { CellGroupImagesPanel, type PlanImageKey } from "../components/CellGroupImages"; // 편성표 이미지(2026-11-30)
+import { CellGroupImagesPanel, type PlanImageKey, revealLabel } from "../components/CellGroupImages";
+import { DatePickerField, TimePickerField } from "../components/DatePickerField"; // 공개 시간 달력(2026-12-06) // 편성표 이미지(2026-11-30)
 import { auth, db } from "../../firebase";
 import { setLoginReturnTo, type LoginReturnTarget } from "../../utils/loginReturn";
 
@@ -39,6 +40,7 @@ interface PlanData {
   screenImage?: string;                           // 큰 화면용 가로 이미지(/cell-group/{id}/screen, 2026-11-30)
   mobileImage?: string;                           // 휴대폰용 세로 이미지(성도 주보 반·셀 모임 화면)
   mode?: "names" | "image";                       // 편성 방식(2026-11-30): 이름 넣어 편성 / 이미지로 올리기
+  revealAt?: number;                              // 공개 시간(2026-12-06, 밀리초) — 이 전에는 성도 화면·큰 화면에 안 보임
   requests?: Record<string, Member & { at: number }>; // 편집 권한 요청(로그인한 사람만)
 }
 type Updates = Record<string, unknown>;
@@ -51,6 +53,8 @@ const DRAFT_KEY = "stayon_cellgroup_draft"; // 로그인 안 한 상태에서 �
 const NICK_KEY = "stayon_cell_nick";
 const COLORS = ["#3182F6", "#F04452", "#00B386", "#FF8A00", "#8B5CF6", "#E5487D", "#0EA5E9", "#65A30D"];
 
+// 공개 시간 → 날짜 칸 "YYYY-MM-DD"·시간 칸 "HH:mm"(내 컴퓨터 시간 기준)(2026-12-06)
+const revealParts = (ms: number) => { const iso = new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString(); return { date: iso.slice(0, 10), time: iso.slice(11, 16) }; };
 const newId = () => Math.random().toString(36).slice(2, 10);
 const colorOf = (s: string) => COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
 // 편성 방식(2026-11-30). 예전 편성표(mode 없음)는 이름이 없고 이미지만 있으면 이미지 방식, 아니면 이름 방식
@@ -873,6 +877,24 @@ function SharedEditor({ planId, user }: { planId: string; user: User | null }) {
               </button>
             ))}
             <span className="text-[12px] text-[#8B95A1]">바꿔도 넣어 둔 내용은 지워지지 않아요</span>
+            {/* 공개 시간(2026-12-06): 정한 시간 전에는 성도 주보 "반 · 셀 모임"·큰 화면 주소에 안 보임 */}
+            <div className="flex w-full flex-wrap items-center gap-2 border-t border-[#F2F4F6] pt-2.5">
+              <span className="font-semibold text-[#4E5968]">공개 시간</span>
+              {/* 브라우저 기본 달력 대신 주보 편집과 같은 달력·시간 팝업(2026-12-06). 날짜만 고르면 시간은 0시, 시간만 고르면 오늘 */}
+              <div className="w-44"><DatePickerField compact value={plan.revealAt ? revealParts(plan.revealAt).date : ""} placeholder="날짜 고르기"
+                onChange={(d) => save({ revealAt: new Date(`${d}T${plan.revealAt ? revealParts(plan.revealAt).time : "00:00"}`).getTime(), updatedAt: serverTimestamp() })} /></div>
+              <div className="w-36"><TimePickerField value={plan.revealAt ? revealParts(plan.revealAt).time : ""} placeholder="시간 고르기"
+                onChange={(t) => save({ revealAt: new Date(`${plan.revealAt ? revealParts(plan.revealAt).date : revealParts(Date.now()).date}T${t}`).getTime(), updatedAt: serverTimestamp() })} /></div>
+              {plan.revealAt ? (
+                <>
+                  <button type="button" onClick={() => save({ revealAt: deleteField(), updatedAt: serverTimestamp() })}
+                    className="h-8 rounded-full bg-[#F2F4F6] px-3 font-semibold text-[#4E5968] hover:bg-[#E5E8EB]">바로 공개</button>
+                  <span className={`text-[12.5px] font-semibold ${plan.revealAt > Date.now() ? "text-[#F04452]" : "text-[#00B386]"}`}>
+                    {plan.revealAt > Date.now() ? `${revealLabel(plan.revealAt)}까지 성도 화면·큰 화면에 안 보여요` : "공개됐어요"}
+                  </span>
+                </>
+              ) : <span className="text-[12px] text-[#8B95A1]">비워 두면 바로 보여요</span>}
+            </div>
           </div>
         ) : undefined} />
       {panel && isOwner && <AccessPanel plan={plan} onApprove={approve} onDeny={deny} onRemove={removeEditor} onClose={() => setPanel(false)} />}

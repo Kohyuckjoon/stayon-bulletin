@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router";
-import { ArrowLeft, BookOpen, Instagram, AtSign, Youtube, ChevronRight, Share2 } from "lucide-react";
+import { ArrowLeft, BookOpen, Instagram, AtSign, Youtube, Share2, ArrowUpRight } from "lucide-react";
 import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
 import { BulletinMenu } from "./BulletinMenu";
 import { BandIcon } from "../../components/BandIcon";
@@ -23,6 +23,24 @@ function normalizeLink(url: string): string {
   return trimmed.startsWith("http") ? trimmed : `https://${trimmed}`;
 }
 
+// 주소에서 보여 줄 계정 이름 꺼내기(2026-12-06): instagram.com/abc → @abc, threads.net/@abc → @abc, youtube.com/@abc → @abc
+function handleOf(url: string): string {
+  try {
+    const u = new URL(url);
+    const seg = u.pathname.split("/").filter(Boolean);
+    const host = u.hostname.replace(/^www\./, "").replace(/^m\./, "");
+    if (host.includes("instagram.com") && seg[0]) return `@${seg[0]}`;
+    if (host.includes("threads.") && seg[0]) return seg[0].startsWith("@") ? seg[0] : `@${seg[0]}`;
+    if (host.includes("youtube.com") && seg[0]?.startsWith("@")) return seg[0];
+    if (host.includes("blog.naver.com") && seg[0]) return `blog.naver.com/${seg[0]}`;
+    if (host.includes("band.us")) return "band.us";
+    return host;
+  } catch { return ""; }
+}
+
+// 채널 카드 모양(2026-12-06): 브랜드 색 아이콘 + 계정 이름 + 한 줄 설명 + 할 일 버튼(팔로우·구독·들어가기)
+type Channel = { key: string; label: string; url: string; icon: React.ElementType; bg: string; desc: string; cta: string; tint: string };
+
 export function SnsPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -44,12 +62,16 @@ export function SnsPage() {
   const t = THEMES[bulletin?.bulletinTemplate as string] || THEMES.default;
 
   const show = bulletin?.snsEnabled !== false;
-  const links = [
-    { key: "naverBlog", label: "네이버 블로그", url: normalizeLink(bulletin?.snsNaverBlog || ""), icon: BookOpen, color: "#03C75A" },
-    { key: "instagram", label: "인스타그램", url: normalizeLink(bulletin?.snsInstagram || ""), icon: Instagram, color: "#E1306C" },
-    { key: "threads", label: "쓰레드", url: normalizeLink(bulletin?.snsThreads || ""), icon: AtSign, color: "#111111" },
-    { key: "band", label: "네이버 밴드", url: normalizeLink(bulletin?.snsBand || ""), icon: BandIcon, color: "#06C755" },
-  ].filter((l) => l.url);
+  const links: Channel[] = ([
+    { key: "instagram", label: "인스타그램", url: normalizeLink(bulletin?.snsInstagram || ""), icon: Instagram,
+      bg: "linear-gradient(135deg,#FEDA75 0%,#FA7E1E 25%,#D62976 55%,#962FBF 80%,#4F5BD5 100%)", tint: "#D62976", desc: "예배와 모임 사진, 소식을 올려요", cta: "팔로우하기" },
+    { key: "naverBlog", label: "네이버 블로그", url: normalizeLink(bulletin?.snsNaverBlog || ""), icon: BookOpen,
+      bg: "linear-gradient(135deg,#19CE60,#03A94D)", tint: "#03A94D", desc: "설교 요약과 교회 이야기를 글로 남겨요", cta: "이웃 추가하기" },
+    { key: "band", label: "네이버 밴드", url: normalizeLink(bulletin?.snsBand || ""), icon: BandIcon,
+      bg: "linear-gradient(135deg,#2BDB6B,#06B350)", tint: "#06B350", desc: "공지와 일정을 함께 나눠요", cta: "밴드 가입하기" },
+    { key: "threads", label: "쓰레드", url: normalizeLink(bulletin?.snsThreads || ""), icon: AtSign,
+      bg: "linear-gradient(135deg,#3a3a3a,#000)", tint: "#111111", desc: "짧은 묵상과 소식을 나눠요", cta: "팔로우하기" },
+  ] as Channel[]).filter((l) => l.url);
   const youtubeUrl = normalizeLink(bulletin?.youtubeChannelUrl || "");
   const hasAny = links.length > 0 || !!youtubeUrl;
 
@@ -83,58 +105,41 @@ export function SnsPage() {
             등록된 SNS·유튜브 채널이 없습니다.
           </div>
         ) : (
-          <div className={`animate-in fade-in duration-500 ${t.flat ? "px-6 py-7" : "p-4"}`}>
-            <div className="mb-3 px-1">
+          <div className={`animate-in fade-in duration-500 ${t.flat ? "px-5 py-7" : "p-4"}`}>
+            <div className="mb-5 px-1">
               <p className="text-[10px] font-black tracking-[0.22em] uppercase" style={{ color: t.label }}>Channels</p>
-              <h2 className="text-lg font-black mt-0.5" style={{ color: t.ink }}>교회 SNS · 유튜브</h2>
+              <h2 className="text-[20px] font-black mt-0.5" style={{ color: t.ink }}>교회 SNS · 유튜브</h2>
+              <p className="mt-1 text-[13px]" style={{ color: t.muted }}>주중에도 교회 소식을 만나 보세요</p>
             </div>
 
+            {/* 채널 목록(2026-12-06 다시 꾸밈): 테두리 없는 흰 카드 + 은은한 그림자, 왼쪽 브랜드 아이콘, 오른쪽 동그란 화살표 */}
             <div className="space-y-2.5">
-              {youtubeUrl && (
-                <a
-                  href={youtubeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 p-3 rounded-2xl border active:scale-[0.98] transition-all"
-                  style={{ backgroundColor: t.cardBg, borderColor: t.line }}
-                >
-                  {bulletin.youtubeChannelThumbnail ? (
-                    <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-slate-100">
-                      <img src={bulletin.youtubeChannelThumbnail} alt="유튜브 채널 썸네일" className="w-full h-full object-cover" />
-                    </div>
-                  ) : (
-                    <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 bg-red-50">
-                      <Youtube className="w-6 h-6 text-red-500" />
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[10px] font-black uppercase tracking-wider" style={{ color: "#EF4444" }}>YouTube</p>
-                    <p className="text-sm font-bold truncate" style={{ color: t.ink }}>
-                      {bulletin.youtubeChannelName || "유튜브 채널"}
-                    </p>
-                  </div>
-                  <ChevronRight className="w-4 h-4 shrink-0" style={{ color: t.muted }} />
-                </a>
-              )}
-
-              {links.map((link) => {
-                const Icon = link.icon;
+              {[
+                ...(youtubeUrl ? [{
+                  key: "youtube", label: bulletin.youtubeChannelName || "유튜브", sub: handleOf(youtubeUrl).startsWith("@") ? `YouTube · ${handleOf(youtubeUrl)}` : "YouTube · 설교와 예배 다시 보기",
+                  url: youtubeUrl, thumb: bulletin.youtubeChannelThumbnail as string | undefined, icon: Youtube as React.ElementType, bg: "#FF0000",
+                }] : []),
+                ...links.map((l) => ({ key: l.key, label: l.label, sub: handleOf(l.url) || l.desc, url: l.url, thumb: undefined as string | undefined, icon: l.icon, bg: l.bg })),
+              ].map((c) => {
+                const Icon = c.icon;
                 return (
-                  <a
-                    key={link.key}
-                    href={link.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-3 p-3 rounded-2xl border active:scale-[0.98] transition-all"
-                    style={{ backgroundColor: t.cardBg, borderColor: t.line }}
-                  >
-                    <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0" style={{ backgroundColor: `${link.color}1A` }}>
-                      <Icon className="w-5 h-5" style={{ color: link.color }} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold truncate" style={{ color: t.ink }}>{link.label}</p>
-                    </div>
-                    <ChevronRight className="w-4 h-4 shrink-0" style={{ color: t.muted }} />
+                  <a key={c.key} href={c.url} target="_blank" rel="noopener noreferrer"
+                    className="group flex items-center gap-3.5 rounded-[22px] p-3 pr-3.5 transition-all active:scale-[0.98] hover:-translate-y-0.5"
+                    style={{ backgroundColor: t.cardBg, boxShadow: "0 1px 2px rgba(15,23,42,0.04), 0 6px 20px rgba(15,23,42,0.06)" }}>
+                    {c.thumb ? (
+                      <img src={c.thumb} alt="" className="h-12 w-12 rounded-[14px] object-cover shrink-0" />
+                    ) : (
+                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px]" style={{ background: c.bg }}>
+                        <Icon className="h-[22px] w-[22px] text-white" style={{ color: "#fff" }} />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-extrabold tracking-[-0.01em]" style={{ color: t.ink }}>{c.label}</span>
+                      <span className="mt-0.5 block truncate text-[12.5px]" style={{ color: t.muted }}>{c.sub}</span>
+                    </span>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors" style={{ backgroundColor: t.pageBg, color: t.ink }}>
+                      <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                    </span>
                   </a>
                 );
               })}

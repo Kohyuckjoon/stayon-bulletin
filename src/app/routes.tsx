@@ -49,6 +49,7 @@ const AdminRequests = lazyPage(() => import("./pages/admin/AdminRequests"), "Adm
 const TermsPage = lazyPage(() => import("./pages/PolicyPage"), "TermsPage");
 const PrivacyPage = lazyPage(() => import("./pages/PolicyPage"), "PrivacyPage");
 const AdminShares = lazyPage(() => import("./pages/admin/AdminShares"), "AdminShares"); // /super 편집 공유 현황(2026-11-29)
+const AdminInstaEvents = lazyPage(() => import("./pages/admin/AdminInstaEvents"), "AdminInstaEvents"); // /super 인스타 이미지 기록·저장본(2026-12-05)
 const AdminWithdrawn = lazyPage(() => import("./pages/admin/AdminWithdrawn"), "AdminWithdrawn"); // /super 회원 탈퇴 현황(2026-12-03)
 const AdminPrivacy = lazyPage(() => import("./pages/admin/AdminPrivacy"), "AdminPrivacy"); // /super 개인정보 점검(2026-12-01)
 const AdminFundraisers = lazyPage(() => import("./pages/admin/AdminFundraisers"), "AdminFundraisers"); // 모금 프로젝트(러브링 등) 운영자 화면
@@ -430,6 +431,7 @@ export const router = createBrowserRouter([
           { path: "auth-users", Component: AdminAuthUsers }, // 전체 가입자 현황 라우터 연결
           { path: "church-sites", Component: AdminChurchSites }, // 교회 사이트 제작 플랫폼 발행 관리 라우터 연결
           { path: "shares", Component: AdminShares }, // 주보 편집 공유 현황 · 해제
+          { path: "insta", Component: AdminInstaEvents }, // 인스타 이미지 만들기 기록 · 저장본(2026-12-05)
           { path: "withdrawn", Component: AdminWithdrawn }, // 회원 탈퇴 현황(로그인 계정은 있는데 회원 정보 없는 계정)
           { path: "privacy", Component: AdminPrivacy }, // 개인정보 점검(수련회 주민번호 암호화)
           { path: "requests", Component: AdminRequests }, // 신청 관리(1년 결제 신청 · 환급 요청 · 1개월 무료 쿠폰, 2026-11-25)

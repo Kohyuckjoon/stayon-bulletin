@@ -145,19 +145,21 @@ export function PaperJuboEditor({ storeKey, ownerId, churchName, sample }: { sto
 
   return (
     // bp-paper-grid: 모바일에선 BuilderPage의 모바일 스타일이 한 칸(설정 → 미리보기 순)으로 바꿈
-    <div className="bp-paper-grid" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1.15fr)", gap: 24, alignItems: "start" }}>
-      {/* 왼쪽: 편집 */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        <div style={{ background: "white", border: `1px solid ${C.border}`, borderRadius: 16, padding: 20 }}>
+    // 두 칸(2026-12-08): 왼쪽 200px에 디자인 → 면 → 칸 목록(위에서 아래로) / 오른쪽: 미리보기(남는 너비 전부).
+    // 칸 글쓰기는 좁은 칸에서 찌그러지지 않게 [고치기]를 누르면 넓은 창(왼쪽에 겹쳐 뜸)으로
+    <div className="bp-paper-grid" style={{ display: "grid", gridTemplateColumns: "200px minmax(0,1fr)", gap: 14, alignItems: "start" }}>
+      {/* 왼쪽: 디자인 · 면 · 칸 목록 */}
+      <div>
+        <div style={{ background: "white", border: `1px solid ${C.border}`, borderRadius: 16, padding: 14 }}>
           <p style={{ fontWeight: 800, color: C.navy, fontSize: 15 }}>디자인</p>
           {/* 디자인 7종(2026-11-24, themes.ts): 누르면 그 디자인 기본 색으로 바뀜. 내용은 그대로 */}
-          <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8 }}>
+          <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "1fr", gap: 5 }}> {/* 한 줄에 하나씩(2026-12-08) */}
             {PJ_THEMES.map((th) => {
               const on = themeIdOf(pj.template) === th.id;
               return (
                 <button key={th.id} type="button" onClick={() => update((p) => ({ ...p, template: th.id, color: th.accent }))}
-                  style={{ ...small, display: "flex", alignItems: "center", gap: 8, padding: "9px 10px", textAlign: "left", fontWeight: 700, borderColor: on ? C.sky : C.border, background: on ? "#EFF6FF" : "white", color: on ? C.sky : C.text }}>
-                  <span aria-hidden style={{ flexShrink: 0, width: 18, height: 18, borderRadius: 5, background: th.accent, border: "1px solid rgba(0,0,0,.08)" }} />
+                  style={{ ...small, display: "flex", alignItems: "center", gap: 6, padding: "7px 8px", textAlign: "left", fontWeight: 700, fontSize: 12.5, borderColor: on ? C.sky : C.border, background: on ? "#EFF6FF" : "white", color: on ? C.sky : C.text }}>
+                  <span aria-hidden style={{ flexShrink: 0, width: 14, height: 14, borderRadius: 4, background: th.accent, border: "1px solid rgba(0,0,0,.08)" }} />
                   <span style={{ minWidth: 0 }}><span style={{ fontSize: 10.5, color: C.muted, marginRight: 4 }}>{th.no}</span>{th.name}</span>
                 </button>
               );
@@ -166,27 +168,38 @@ export function PaperJuboEditor({ storeKey, ownerId, churchName, sample }: { sto
           {/* 21 표 정리형처럼 따로 만든 예시가 있는 디자인: 그 예시 내용으로 한 번에 채우기(지금 내용은 바뀜 → 확인 후) */}
           {HAS_OWN_SAMPLE.includes(themeIdOf(pj.template)) && (
             <button type="button" onClick={() => { if (!confirm("지금 적힌 내용이 이 디자인의 예시 내용으로 바뀌어요. 저장하기 전까지는 되돌릴 수 있어요(새로고침). 바꿀까요?")) return; setPj({ ...sampleFor(themeIdOf(pj.template)), color: pj.color }); setDirty(true); setPageIdx(0); setOpenId(null); }}
-              style={{ ...small, marginTop: 10, marginRight: 12, padding: "7px 12px", fontWeight: 700, color: C.navy }}>이 디자인의 예시 내용으로 채우기</button>
+              /* 좁은 디자인 칸에서도 잘 읽히게(2026-12-08): 칸 너비 꽉 채운 버튼 + 두 줄(무엇을 · 주의) */
+              style={{ ...small, display: "block", width: "100%", marginTop: 12, padding: "11px 12px", borderRadius: 10, border: `1px solid ${C.navy}`, background: "#EEF2FF", color: C.navy, textAlign: "center", lineHeight: 1.35 }}>
+              <span style={{ display: "block", fontSize: 13.5, fontWeight: 800 }}>예시 내용으로 채우기</span>
+              <span style={{ display: "block", marginTop: 3, fontSize: 11.5, fontWeight: 600, color: C.muted }}>지금 적힌 내용은 바뀌어요</span>
+            </button>
           )}
-          <label style={{ marginTop: 10, display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: C.muted }}>
+          <label style={{ marginTop: 12, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, fontSize: 13, fontWeight: 700, color: C.text }}>
             포인트 색 <input type="color" value={pj.color} onChange={(e) => update((p) => ({ ...p, color: e.target.value }))} style={{ width: 32, height: 28, border: "none", background: "none", padding: 0, cursor: "pointer" }} />
           </label>
         </div>
-
-        <div style={{ background: "white", border: `1px solid ${C.border}`, borderRadius: 16, padding: 20 }}>
-          {/* 면 고르기 */}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6 }}>
+        {/* 면 고르기(2026-12-08): 디자인 상자 밑으로 옮김, 한 줄에 하나씩 */}
+        <div style={{ marginTop: 12, background: "white", border: `1px solid ${C.border}`, borderRadius: 16, padding: 14 }}>
+          <p style={{ fontWeight: 800, color: C.navy, fontSize: 15 }}>면</p>
+          <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "1fr", gap: 6 }}>
             {PAGE_NAMES.map((n, i) => (
               <button key={n} type="button" onClick={() => { setPageIdx(i); setSide(i === 0 || i === 3 ? "outside" : "inside"); }}
-                style={{ ...small, padding: "9px 4px", fontWeight: 700, borderColor: pageIdx === i ? C.navy : C.border, background: pageIdx === i ? C.navy : "white", color: pageIdx === i ? "white" : C.text }}>{n}</button>
+                style={{ ...small, padding: "10px 8px", fontWeight: 700, borderColor: pageIdx === i ? C.navy : C.border, background: pageIdx === i ? C.navy : "white", color: pageIdx === i ? "white" : C.text }}>{n}</button>
             ))}
           </div>
-          <div style={{ marginTop: 14, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: C.text }}>{PAGE_NAMES[pageIdx]} · 칸 {page.blocks.length}개</span>
+        </div>
+      {/* 칸 목록(면 상자 밑) */}
+      <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 16 }}>
+
+        <div style={{ background: "white", border: `1px solid ${C.border}`, borderRadius: 16, padding: 14 }}>
+          {/* 좁은 칸(200px)용(2026-12-08): 면 이름 한 줄 / 칸 개수 · 1단·2단 한 줄, 글자 안 꺾이게 */}
+          <p style={{ fontSize: 13.5, fontWeight: 800, color: C.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{PAGE_NAMES[pageIdx]}</p>
+          <div style={{ marginTop: 6, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+            <span style={{ fontSize: 12, color: C.muted, whiteSpace: "nowrap" }}>칸 {page.blocks.length}개</span>
             <span style={{ display: "inline-flex", gap: 4 }}>
               {([1, 2] as const).map((n) => (
                 <button key={n} type="button" onClick={() => update((p) => { p.pages[pageIdx].columns = n; return p; })}
-                  style={{ ...small, fontWeight: 700, borderColor: page.columns === n ? C.sky : C.border, color: page.columns === n ? C.sky : C.muted }}>{n}단</button>
+                  style={{ ...small, whiteSpace: "nowrap", fontWeight: 700, borderColor: page.columns === n ? C.sky : C.border, color: page.columns === n ? C.sky : C.muted }}>{n}단</button>
               ))}
             </span>
           </div>
@@ -195,34 +208,65 @@ export function PaperJuboEditor({ storeKey, ownerId, churchName, sample }: { sto
           <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
             {page.blocks.map((b, i) => (
               <div key={b.id} style={{ border: `1px solid ${openId === b.id ? C.sky : C.border}`, borderRadius: 12, overflow: "hidden" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", background: openId === b.id ? "#EFF6FF" : C.bg }}>
-                  <button type="button" onClick={() => setOpenId(openId === b.id ? null : b.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "none", border: "none", cursor: "pointer", fontFamily: "inherit", padding: 0 }}>
-                    <span style={{ fontSize: 11, color: C.muted, marginRight: 6 }}>{BLOCK_LABELS[b.type]}</span>
-                    <b style={{ fontSize: 13, color: C.text }}>{b.type === "cover" ? (b.cover?.churchName || "표지") : (b.title || "(제목 없음)")}</b>
+                {/* 칸 한 줄(2026-12-08 가독성): 좁은 왼쪽 칸에서 제목이 세로로 꺾이지 않게 두 줄로 —
+                    윗줄: 종류 · 제목(눌러서 열기) / 아랫줄: 단 · 위아래 · 면 이동 · 삭제 */}
+                <div style={{ padding: "10px 12px", background: openId === b.id ? "#EFF6FF" : C.bg }}>
+                  {/* 좁은 칸(200px)용: 종류(작게) / 제목(크게, 한 줄) / ↑ ↓ · 고치기 · 삭제 */}
+                  <button type="button" onClick={() => setOpenId(openId === b.id ? null : b.id)}
+                    style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", cursor: "pointer", fontFamily: "inherit", padding: 0 }}>
+                    <span style={{ display: "block", fontSize: 11, fontWeight: 700, color: C.muted }}>{BLOCK_LABELS[b.type].replace(/\s*\(.*\)$/, "")}</span>
+                    <b style={{ display: "block", marginTop: 2, fontSize: 13.5, color: C.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.type === "cover" ? (b.cover?.churchName || "표지") : (b.title || "(제목 없음)")}</b>
                   </button>
-                  {page.columns === 2 && (
-                    <select value={b.col === 2 ? "2" : "1"} onChange={(e) => updateBlock(b.id, (x) => { x.col = e.target.value === "2" ? 2 : 1; })} style={{ ...small, padding: "4px 4px" }} title="2단에서 놓을 단">
-                      <option value="1">왼쪽 단</option><option value="2">오른쪽 단</option>
-                    </select>
-                  )}
-                  <button type="button" title="위로" onClick={() => move(i, -1)} disabled={i === 0} style={{ ...small, opacity: i === 0 ? 0.4 : 1 }}>↑</button>
-                  <button type="button" title="아래로" onClick={() => move(i, 1)} disabled={i === page.blocks.length - 1} style={{ ...small, opacity: i === page.blocks.length - 1 ? 0.4 : 1 }}>↓</button>
-                  <select value="" onChange={(e) => { if (e.target.value !== "") moveTo(i, Number(e.target.value)); }} style={{ ...small, padding: "4px 4px" }} title="다른 면으로 옮기기">
-                    <option value="">면 이동</option>
-                    {PAGE_NAMES.map((n, k) => k !== pageIdx && <option key={k} value={k}>{n.split(" ")[0]}으로</option>)}
-                  </select>
-                  <button type="button" onClick={() => remove(i)} style={{ ...small, color: "#DC2626" }}>삭제</button>
+                  <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 4 }}>
+                    <button type="button" title="위로" onClick={() => move(i, -1)} disabled={i === 0} style={{ ...small, padding: "4px 7px", opacity: i === 0 ? 0.4 : 1 }}>↑</button>
+                    <button type="button" title="아래로" onClick={() => move(i, 1)} disabled={i === page.blocks.length - 1} style={{ ...small, padding: "4px 7px", opacity: i === page.blocks.length - 1 ? 0.4 : 1 }}>↓</button>
+                    <button type="button" onClick={() => setOpenId(openId === b.id ? null : b.id)}
+                      style={{ ...small, flex: 1, minWidth: 0, padding: "4px 6px", fontWeight: 800, whiteSpace: "nowrap", color: openId === b.id ? "white" : C.sky, background: openId === b.id ? C.sky : "white", borderColor: C.sky }}>{openId === b.id ? "닫기" : "고치기"}</button>
+                    <button type="button" onClick={() => remove(i)} style={{ ...small, padding: "4px 7px", whiteSpace: "nowrap", color: "#DC2626" }}>삭제</button>
+                  </div>
                 </div>
-                {openId === b.id && <BlockEditor b={b} storeKey={storeKey} oneCol={page.columns !== 2} onChange={(fn) => updateBlock(b.id, fn)} />}
+                {/* 고치기 창(2026-12-08): 넓게(440px) 겹쳐 뜸 — 고치는 면 반대쪽이라 미리보기에서 바로 바뀌는 걸 보면서 씀 */}
+                {openId === b.id && (
+                  <div role="dialog" aria-label="칸 고치기" style={{ position: "fixed", top: 72, bottom: 16, width: "min(440px, calc(100vw - 32px))",
+                    // 고치는 면이 미리보기에서 가려지지 않게 반대쪽에 띄움: 2면·4면(미리보기 왼쪽 쪽)은 오른쪽에, 1면·3면(오른쪽 쪽)은 왼쪽에
+                    ...(pageIdx === 1 || pageIdx === 3 ? { right: 16 } : { left: 16 }), zIndex: 70, background: "white", border: `1px solid ${C.border}`, borderRadius: 16, boxShadow: "0 18px 50px rgba(15,23,42,0.22)", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "14px 16px", borderBottom: `1px solid ${C.border}` }}>
+                      <span style={{ flexShrink: 0, fontSize: 11.5, fontWeight: 700, color: C.muted, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 6, padding: "2px 7px" }}>{BLOCK_LABELS[b.type]}</span>
+                      <b style={{ flex: 1, minWidth: 0, fontSize: 15, color: C.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.type === "cover" ? (b.cover?.churchName || "표지") : (b.title || "(제목 없음)")}</b>
+                      <button type="button" onClick={() => setOpenId(null)} style={{ ...small, padding: "7px 14px", fontSize: 13, fontWeight: 800, background: C.navy, color: "white", border: "none", borderRadius: 8 }}>완료</button>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "10px 16px", background: C.bg, borderBottom: `1px solid ${C.border}`, fontSize: 12.5, color: C.muted }}>
+                      {page.columns === 2 && (
+                        <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>놓을 단
+                          <select value={b.col === 2 ? "2" : "1"} onChange={(e) => updateBlock(b.id, (x) => { x.col = e.target.value === "2" ? 2 : 1; })} style={{ ...small, padding: "5px 6px" }}>
+                            <option value="1">왼쪽 단</option><option value="2">오른쪽 단</option>
+                          </select>
+                        </label>
+                      )}
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>다른 면으로
+                        <select value="" onChange={(e) => { if (e.target.value !== "") { moveTo(i, Number(e.target.value)); setOpenId(null); } }} style={{ ...small, padding: "5px 6px" }}>
+                          <option value="">옮기지 않음</option>
+                          {PAGE_NAMES.map((n, k) => k !== pageIdx && <option key={k} value={k}>{n}으로</option>)}
+                        </select>
+                      </label>
+                    </div>
+                    <div style={{ flex: 1, overflowY: "auto" }}>
+                      <BlockEditor b={b} storeKey={storeKey} oneCol={page.columns !== 2} onChange={(fn) => updateBlock(b.id, fn)} />
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
-          <div style={{ marginTop: 12, display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {/* 칸 추가: 좁은 칸에서도 가지런하게 두 줄 바둑판(2026-12-08) */}
+          <p style={{ marginTop: 14, fontSize: 12, fontWeight: 700, color: C.muted }}>칸 추가</p>
+          <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
             {(["heading", "list", "order", "kv", "text", "table", "image", "summary", "cover"] as PjBlockType[]).map((t) => (
-              <button key={t} type="button" onClick={() => add(t)} style={{ ...small, padding: "7px 10px", borderStyle: "dashed", color: C.navy, fontWeight: 700 }}>+ {BLOCK_LABELS[t]}</button>
+              <button key={t} type="button" onClick={() => add(t)} style={{ ...small, padding: "7px 4px", borderStyle: "dashed", color: C.navy, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={BLOCK_LABELS[t]}>+ {BLOCK_LABELS[t].replace(/\s*\(.*\)$/, "")}</button>
             ))}
           </div>
         </div>
+      </div>
       </div>
 
       {/* 오른쪽: 미리보기 + 저장·인쇄 */}
@@ -245,6 +289,14 @@ export function PaperJuboEditor({ storeKey, ownerId, churchName, sample }: { sto
           <button type="button" onClick={downloadPdf} disabled={downloading} style={{ padding: "13px", borderRadius: 10, border: "none", background: C.navy, color: "white", fontWeight: 800, fontSize: 14, cursor: downloading ? "wait" : "pointer", fontFamily: "inherit" }}>{downloading ? "PDF 만드는 중..." : "📥 PDF 내려받기"}</button>
         </div>
         <button type="button" onClick={print} style={{ padding: "11px", borderRadius: 10, border: `1px solid ${C.border}`, background: "white", color: C.text, fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>🖨 바로 인쇄 (인쇄 창 열기)</button>
+        {/* 초기화(2026-12-08): 내용을 모두 비우고 빈 주보로(고른 디자인·포인트 색·교회 이름은 그대로). 저장 전까지는 새로고침으로 되돌릴 수 있음 */}
+        <button type="button"
+          onClick={() => {
+            if (!confirm("종이 주보 내용을 모두 지우고 빈 주보로 바꿀까요?\n고른 디자인과 포인트 색은 그대로예요. [주보 저장]을 누르기 전까지는 새로고침하면 되돌릴 수 있어요.")) return;
+            setPj({ ...emptyJubo(churchName), template: pj.template, color: pj.color });
+            setDirty(true); setPageIdx(0); setOpenId(null);
+          }}
+          style={{ padding: "11px", borderRadius: 10, border: "1px solid #FECACA", background: "white", color: "#DC2626", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>↺ 초기화 (내용 모두 지우기)</button>
         <p style={{ fontSize: 12, color: C.muted, lineHeight: 1.7 }}>
           <b>PDF 내려받기</b>를 누르면 A4 가로 2쪽(바깥면·안쪽면) PDF 파일이 바로 저장돼요. 인쇄할 때는 <b>용지 A4 · 가로 · 양면 인쇄(짧은 쪽으로 넘기기)</b>로 인쇄한 뒤 반으로 접으면 돼요.
           글이 넘치면 미리보기에서 잘려 보여요 — 글을 줄이거나 칸을 다른 면으로 옮겨 주세요.

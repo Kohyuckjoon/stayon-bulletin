@@ -1245,6 +1245,10 @@ const WORSHIP_HTML_PATH = fs.existsSync(distFile("worship.html")) ?
   distFile("worship.html") :
   SHELL_HTML_PATH;
 
+// (2026-12-08) 섬기시는 분 공유 기본 이미지(public/team-covers, 1200×630)
+const TEAM_DEFAULT_COVER =
+  "https://bulletin.stayon-platform.com/team-covers/servants-1.png";
+
 export const bulletinOG = functions.https.onRequest(async (req, res) => {
   const userAgent = req.headers["user-agent"] || "";
   console.log("[UA 확인]", userAgent); // ← 이 줄 추가
@@ -1306,7 +1310,9 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
   const pathSegments = req.path.split("/");
   // 이번 주 찬양(/view/{id}/praise, 2026-12-03): 찬양팀 톡방 링크 미리보기용
   const isPraise = viewSub === "praise" && !!viewId;
-  const bulletinId = isPraise ?
+  // (2026-12-08) 섬기시는 분(/view/{id}/team): 교회가 올린 이미지 → 없으면 스테이온 기본
+  const isTeam = viewSub === "team" && !!viewId;
+  const bulletinId = isPraise || isTeam ?
     viewId :
     pathSegments[pathSegments.length - 1];
 
@@ -1315,6 +1321,7 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
   let imageUrl =
     "https://bulletin.stayon-platform.com/stayon_jubo_kakao_cover.png";
   let authorUid: string | null = null;
+  let teamDept = ""; // (2026-12-08) 섬기시는 분 카톡 제목에 붙일 부서명
 
   if (bulletinId && bulletinId !== "view") {
     try {
@@ -1387,6 +1394,15 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
         if (typeof userData.coverImage === "string" && userData.coverImage) {
           imageUrl = userData.coverImage;
         }
+        if (isTeam) {
+          const d = userData.teamShareDept;
+          if (typeof d === "string") teamDept = d.trim().slice(0, 20);
+          const t = userData.teamCoverImage;
+          // 기본 제공 이미지는 "/team-covers/..." 경로로 저장된다
+          imageUrl = typeof t === "string" && /^https:\/\//.test(t) ? t :
+            typeof t === "string" && /^\/team-covers\/[\w-]+\.png$/.test(t) ?
+              `https://bulletin.stayon-platform.com${t}` : TEAM_DEFAULT_COVER;
+        }
       }
 
       // 설명은 이 주보의 설교 제목이 있으면 그걸로 더 풍성하게
@@ -1394,7 +1410,7 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
         const sermon =
           (typeof bulletinData.title === "string" && bulletinData.title) ||
           (typeof bulletinData.subtitle === "string" && bulletinData.subtitle);
-        if (sermon) description = `이번 주 말씀 — ${sermon}`;
+        if (sermon && !isTeam) description = `이번 주 말씀 — ${sermon}`;
         if (isPraise) {
           const date = typeof bulletinData.date === "string" ?
             bulletinData.date : "";
@@ -1410,9 +1426,17 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
     }
   }
 
+  if (isTeam) {
+    if (imageUrl.endsWith("/stayon_jubo_kakao_cover.png")) {
+      imageUrl = TEAM_DEFAULT_COVER;
+    }
+    description = "우리 교회를 섬기시는 분들을 소개합니다";
+  }
   const ogTitle = isPraise ?
     `${churchName} 이번 주 찬양` :
-    `${churchName} 온라인주보 | STAYON_온라인 주보`;
+    isTeam ?
+      `${[churchName, escapeHtml(teamDept)].filter(Boolean).join(" ")} 섬기시는 분` :
+      `${churchName} 온라인주보 | STAYON_온라인 주보`;
 
   // 1. 카카오톡 등 크롤러 봇인 경우: 각 교회별 맞춤 OG 태그가 담긴 HTML 반환
   if (BOT_AGENT_REGEX.test(userAgent)) {
@@ -1425,7 +1449,7 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
         <meta property="og:type" content="website" />
         <meta property="og:title" content="${ogTitle}" />
         <meta property="og:description" content="${description}" />
-        <meta property="og:url" content="https://bulletin.stayon-platform.com/view/${bulletinId}${isPraise ? "/praise" : ""}" />
+        <meta property="og:url" content="https://bulletin.stayon-platform.com/view/${bulletinId}${isPraise ? "/praise" : isTeam ? "/team" : ""}" />
         <meta property="og:image" content="${imageUrl}" />
       </head>
       <body>
@@ -1941,6 +1965,28 @@ export const siteOG = functions.https.onRequest(async (req, res) => {
         "</urlset>\n");
       return;
     }
+    // ── 워십레디 앱 초대 링크(2026-12-04) 시작 ──
+    // Worker가 worship 주소를 이 함수로 보내므로 Hosting rewrite(/team-invite/**)와
+    // 같은 내용을 여기서도 내려줌. 주보 기능과는 무관
+    if (worshipPath === "/.well-known/apple-app-site-association") {
+      // public/.well-known/apple-app-site-association 과 같은 내용
+      // (함수 dist엔 html만 복사돼서 직접 적음)
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.status(200).send(JSON.stringify({applinks: {details: [{
+        appIDs: ["Z83MT25M3B.com.stayon.stayonWorship"],
+        components: [{"/": "/team-invite/*"}],
+      }]}}));
+      return;
+    }
+    if (worshipPath.startsWith("/team-invite/") &&
+      fs.existsSync(distFile("worship-invite.html"))) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.status(200).send(
+        fs.readFileSync(distFile("worship-invite.html"), "utf8"));
+      return;
+    }
+    // ── 워십레디 앱 초대 링크 끝 ──
     if (worshipPath === "/" && fs.existsSync(WORSHIP_HTML_PATH)) {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.status(200).send(fs.readFileSync(WORSHIP_HTML_PATH, "utf8"));
@@ -2785,3 +2831,5 @@ export {onEditorJoin} from "./editorJoinNotify";
 export {withdrawnMembers} from "./withdrawnMembers";
 // 요금제 등급 공개 사본: users.status → planTiers/{uid}(성도 화면 기능 잠금용)(2026-12-04)
 export {mirrorPlanTier} from "./planTiers";
+// 인스타 이미지 만들기 버튼 알림(2026-12-05): instaEvents 생기면 운영자 메일(10분에 한 번)
+export {onInstaEvent} from "./instaEventNotify";

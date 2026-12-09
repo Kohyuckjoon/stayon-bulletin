@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "../../firebase";
 import { Building, Check } from "lucide-react";
@@ -39,9 +40,17 @@ export const readPromoPopup = (d: Record<string, unknown> | undefined): PromoPop
   };
 };
 
-// "일주일 보지 않기": 이 브라우저에 다시 띄울 시각(지금+7일)을 적어 두고, 그 시각이 지나면 다시 띄움
+// 보지 않기(2026-12-08 변경): 기본은 "다시 보지 않기"(누르면 이 브라우저에선 더 안 뜸).
+// 가입한 지 30일이 안 된 계정만 "일주일 보지 않기"(7일 뒤 다시 뜸). 이 브라우저에 다시 띄울 시각을 적어 둠
 const HIDE_KEY = "stayon_promo_popup_hide_until";
 const HIDE_DAYS = 7;
+const FOREVER = 8640000000000000; // "다시 보지 않기" = 사실상 끝없는 시각
+const NEW_MEMBER_DAYS = 30;
+/** 로그인한 계정이 가입한 지 30일이 안 됐는지(Firebase 로그인 정보의 가입 시각으로 판단) */
+const isNewMember = () => {
+  const t = Date.parse(auth.currentUser?.metadata.creationTime || "");
+  return Number.isFinite(t) && Date.now() - t < NEW_MEMBER_DAYS * 24 * 60 * 60 * 1000;
+};
 const today = () => new Date().toLocaleDateString("sv-SE");
 const hiddenToday = () => {
   try {
@@ -55,7 +64,7 @@ const hiddenToday = () => {
 // 로그인 안 한 방문자는 이 브라우저용 임의 번호로만 남김. 기록 실패해도 팝업 닫기에는 영향 없음
 export const PROMO_HIDES = "promoPopupHides";
 const VISITOR_KEY = "stayon_visitor_id";
-async function logHideToday() {
+async function logHideToday(kind: "week" | "forever") {
   try {
     const user = auth.currentUser;
     let who = user?.uid ?? "";
@@ -73,6 +82,7 @@ async function logHideToday() {
       churchName: churchName || null,
       loggedIn: !!user,
       page: window.location.pathname.startsWith("/admin") ? "/admin" : "/",
+      kind, // "week" = 일주일 보지 않기(가입 30일 안 된 계정) · "forever" = 다시 보지 않기(2026-12-08)
       date: today(),
       at: serverTimestamp(),
     });
@@ -80,11 +90,12 @@ async function logHideToday() {
 }
 
 // 팝업 카드 모양(실제 화면과 /super 미리보기가 같이 씀)
-export function PromoPopupCard({ data, onGo, onClose, onHideToday }: {
+export function PromoPopupCard({ data, onGo, onClose, onHideToday, hideLabel = "다시 보지 않기" }: {
   data: PromoPopupData;
   onGo?: () => void;
   onClose?: () => void;
   onHideToday?: () => void;
+  hideLabel?: string; // "다시 보지 않기"(기본) / "일주일 보지 않기"(가입 30일 안 된 계정)
 }) {
   // 토스 스타일(2026-11-20 개편): 흰 카드 · 큰 굵은 제목 · 회색 설명 · 꽉 찬 파란 버튼 1개 · 아래 회색 글자 버튼 2개.
   // 색 띠·검은 × 버튼·칸 나눔 선 없이 여백으로만 정리. 사진이 없으면 연파랑 둥근 칸에 건물 아이콘
@@ -131,7 +142,7 @@ export function PromoPopupCard({ data, onGo, onClose, onHideToday }: {
       )}
       <div className="mt-1.5 flex items-center justify-between">
         <button type="button" onClick={onHideToday}
-          className="h-11 rounded-xl px-2 text-[14px] font-medium text-[#8B95A1] transition-colors hover:bg-[#F2F4F6] hover:text-[#4E5968]">일주일 보지 않기</button>
+          className="h-11 rounded-xl px-2 text-[14px] font-medium text-[#8B95A1] transition-colors hover:bg-[#F2F4F6] hover:text-[#4E5968]">{hideLabel}</button>
         <button type="button" onClick={onClose}
           className="h-11 rounded-xl px-3 text-[14px] font-semibold text-[#4E5968] transition-colors hover:bg-[#F2F4F6]">닫기</button>
       </div>
@@ -143,6 +154,9 @@ export function PromoPopupCard({ data, onGo, onClose, onHideToday }: {
 export function PromoPopup() {
   const [data, setData] = useState<PromoPopupData | null>(null);
   const [open, setOpen] = useState(false);
+  // 로그인 정보는 조금 늦게 올 수 있어서 따로 지켜봄 → 가입 30일 안 됐으면 "일주일 보지 않기"
+  const [newMember, setNewMember] = useState(isNewMember);
+  useEffect(() => onAuthStateChanged(auth, () => setNewMember(isNewMember())), []);
 
   useEffect(() => {
     if (hiddenToday()) return;
@@ -178,9 +192,9 @@ export function PromoPopup() {
 
   const close = () => setOpen(false);
   const hideToday = () => {
-    try { localStorage.setItem(HIDE_KEY, String(Date.now() + HIDE_DAYS * 24 * 60 * 60 * 1000)); } catch { /* 저장 못 해도 닫기만 */ }
+    try { localStorage.setItem(HIDE_KEY, String(newMember ? Date.now() + HIDE_DAYS * 24 * 60 * 60 * 1000 : FOREVER)); } catch { /* 저장 못 해도 닫기만 */ }
     close();
-    void logHideToday();
+    void logHideToday(newMember ? "week" : "forever");
   };
   const go = async () => {
     const url = data.linkUrl.trim();
@@ -202,7 +216,7 @@ export function PromoPopup() {
       onClick={close} role="dialog" aria-modal="true">
       {/* 화면이 작아 팝업이 넘치면 팝업 안에서만 스크롤 */}
       <div className="w-full sm:max-w-[400px] max-h-[100dvh] sm:max-h-[calc(100dvh-48px)] overflow-y-auto overscroll-contain animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-4 duration-300" onClick={(e) => e.stopPropagation()}>
-        <PromoPopupCard data={data} onGo={go} onClose={close} onHideToday={hideToday} />
+        <PromoPopupCard data={data} onGo={go} onClose={close} onHideToday={hideToday} hideLabel={newMember ? "일주일 보지 않기" : "다시 보지 않기"} />
       </div>
     </div>
   );

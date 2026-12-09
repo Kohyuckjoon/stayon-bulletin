@@ -489,7 +489,12 @@ function Cover({ ctx, c }: { ctx: Ctx; c: PjCover }) {
       return (
         <div style={{ ...fill, padding: `${px(36)} ${px(40)} ${px(30)}`, alignItems: "center", textAlign: "center" }}>
           {c.denomination && <div style={{ fontSize: "8.5pt", fontWeight: 700, letterSpacing: px(2) }}>{c.denomination}</div>}
-          <div style={{ fontSize: "24pt", fontWeight: 900, lineHeight: 1.15, letterSpacing: px(2) }}>{c.churchName}</div>
+          {/* 교회 이름 양옆 가로선(2026-12-08): 본뜬 실제 주보처럼 회색 선이 양쪽 끝까지 길게 "────── 교회 이름 ──────" */}
+          <div style={{ display: "flex", alignItems: "center", gap: px(14), width: "100%", padding: `0 ${px(4)}`, boxSizing: "border-box" }}>
+            <span style={{ flex: 1, height: px(1.5), background: "#9CA3AF" }} aria-hidden />
+            <div style={{ flexShrink: 0, fontSize: "24pt", fontWeight: 900, lineHeight: 1.15, letterSpacing: px(2) }}>{c.churchName}</div>
+            <span style={{ flex: 1, height: px(1.5), background: "#9CA3AF" }} aria-hidden />
+          </div>
           {c.logoUrl
             ? <div style={{ marginTop: px(6), width: "100%", height: "11mm", backgroundImage: `url('${c.logoUrl}')`, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }} />
             : c.englishName && <div style={{ marginTop: px(2), fontSize: "7.5pt", fontWeight: 700, letterSpacing: px(4) }}>{c.englishName}</div>}

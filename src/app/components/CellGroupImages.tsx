@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { storage } from "../../firebase";
 import { ImageIcon, Monitor, Smartphone, X, Copy, ExternalLink } from "lucide-react";
@@ -136,3 +136,19 @@ export function CellGroupImagesPanel({ planId, screenImage, mobileImage, canEdit
 // 편성 방식(2026-11-30) — CellGroupPage.planMode와 같은 규칙(성도 화면·주보 연결 목록용)
 export const planModeOf = (p: { mode?: string; people?: object; screenImage?: string; mobileImage?: string }): "names" | "image" =>
   p.mode === "image" || p.mode === "names" ? p.mode : Object.keys(p.people ?? {}).length === 0 && (p.screenImage || p.mobileImage) ? "image" : "names";
+
+// 공개 시간(2026-12-06) — cellGroupPlans/{id}.revealAt(밀리초). 이 시간 전에는 성도 화면(/view/…/groups)·큰 화면(/screen)에 안 보임.
+// 비어 있으면 바로 공개. 편집 화면(/cell-group/{id})은 그대로 보임
+export const revealLabel = (ms: number) =>
+  new Date(ms).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit" });
+
+// 공개 시간이 지났는지 — 열어 둔 화면도 그 시각이 되면 저절로 바뀜
+export function useRevealed(revealAt?: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!revealAt || revealAt <= Date.now()) return;
+    const id = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, [revealAt]);
+  return !revealAt || revealAt <= now;
+}

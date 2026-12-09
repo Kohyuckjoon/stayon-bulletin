@@ -35,10 +35,19 @@ service cloud.firestore {
     // 읽기는 예전 그대로. 쓰기는 아래 5개(bulletins·churchSites·bulletinShares·editorInvites·system_check)를
     // 따로 규칙으로 뺌(2026-12-03 보안 정비) — 로그인만 하면 남의 교회 주보·홈페이지를 고칠 수 있던 문제
     match /{collection}/{document=**} {
-      allow read: if !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats', 'editorInvites']);
+      allow read: if !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats', 'editorInvites',
+                                      'instaEvents', 'instaNotifyLock']);
       allow write: if request.auth != null
         && !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats',
-                            'bulletins', 'churchSites', 'bulletinShares', 'editorInvites', 'system_check', 'planTiers']);
+                            'bulletins', 'churchSites', 'bulletinShares', 'editorInvites', 'system_check', 'planTiers',
+                            'instaEvents', 'instaNotifyLock']);
+    }
+    // 인스타 이미지 만들기 기록(2026-12-05): [내려받기]·[저장하기]·[온라인 주보에 적용하기]를 누를 때마다 한 줄.
+    // 로그인한 사람이 "내가 눌렀다"(actorUid = 내 uid)로만 새로 쓸 수 있고, 읽기·지우기는 운영자만(/super 인스타 이미지).
+    // 운영자 메일은 서버 기능 onInstaEvent가 보냄(같은 교회·같은 버튼은 10분에 한 번, 잠금은 instaNotifyLock — 서버만 씀)
+    match /instaEvents/{id} {
+      allow create: if request.auth != null && request.resource.data.actorUid == request.auth.uid;
+      allow read, delete: if isOperator();
     }
 
     // 요금제 등급 공개 사본(2026-12-04): 성도 화면이 교회 등급을 알아야 기능을 숨길 수 있음.

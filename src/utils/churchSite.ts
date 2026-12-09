@@ -72,6 +72,7 @@ export interface ChurchSite {
   sermonPlaylistUrl?: string; // "지난 설교"에 쓸 유튜브 재생목록 주소(없으면 채널 영상)
   instagramLink?: string;
   bandLink?: string; // 네이버 밴드(2026-11-30)
+  snsFloating?: boolean; // SNS 플로팅 버튼(2026-12-08): 켜면 홈페이지 모든 화면 오른쪽 아래에 SNS 버튼이 따라다님
   metaTitle?: string;
   metaDesc?: string;
 

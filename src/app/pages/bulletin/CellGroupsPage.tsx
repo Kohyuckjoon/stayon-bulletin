@@ -5,6 +5,7 @@ import { ArrowLeft, Search, UsersRound, X } from "lucide-react";
 import { db } from "../../../firebase";
 import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
 import { BulletinMenu } from "./BulletinMenu";
+import { useRevealed, revealLabel } from "../../components/CellGroupImages"; // 공개 시간(2026-12-06)
 
 // 성도 화면 메뉴 > 반 · 셀 모임(2026-11-30). 주보 편집 "반·셀 모임" 탭에서 연결한 소그룹 편성표(cellGroupPlans/{cellPlanId})를
 // 반마다 카드로 보여 줌(이름 전체 공개 — 교회 결정). 위 검색 칸에 이름을 치면 그 사람이 있는 반만 남음.
@@ -19,7 +20,7 @@ const THEMES: Record<string, Theme> = {
 
 type Person = { name?: string; isNew?: boolean; groupId?: string | null; order?: number };
 type Group = { name?: string; leader?: string; order?: number };
-type Plan = { title?: string; people?: Record<string, Person>; groups?: Record<string, Group>; mobileImage?: string; screenImage?: string; mode?: string };
+type Plan = { title?: string; people?: Record<string, Person>; groups?: Record<string, Group>; mobileImage?: string; screenImage?: string; mode?: string; revealAt?: number };
 
 export function CellGroupsPage() {
   const { id } = useParams();
@@ -45,6 +46,7 @@ export function CellGroupsPage() {
   }, [id]);
 
   const t = THEMES[bulletin?.bulletinTemplate as string] || THEMES.default;
+  const revealed = useRevealed(plan?.revealAt); // 공개 시간 전이면 편성표 대신 "○시에 공개돼요"(2026-12-06)
 
   // 반 순서대로, 반 안에서는 편성표에서 놓은 순서대로(새가족 표시 유지). 반에 안 들어간 사람은 뺌
   // 이미지 방식이면 세로 이미지만, 이름 방식이면 세로 이미지(있으면) + 반 카드(2026-11-30, 12-01)
@@ -90,6 +92,8 @@ export function CellGroupsPage() {
 
         {loading ? (
           <div className="p-12 text-center font-bold text-sm" style={{ color: t.muted }}>불러오는 중…</div>
+        ) : plan && !revealed ? (
+          <RevealCountdown at={plan.revealAt!} title={plan.title} t={t} />
         ) : !plan || (groups.length === 0 && !mobileImage) ? (
           <div className="p-12 text-center" style={{ color: t.muted }}>
             <UsersRound className="mx-auto h-9 w-9 opacity-40" />
@@ -158,6 +162,45 @@ export function CellGroupsPage() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// 공개 전 카운트다운(2026-12-06) — "○월 ○일 ○시 공개! 공개까지 ○일 ○시간 ○분 ○초". 1초마다 줄어들고, 0이 되면
+// 위 useRevealed(5초마다 확인)가 편성표로 바꿔 줌
+function RevealCountdown({ at, title, t }: { at: number; title?: string; t: Theme }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(id); }, []);
+  const left = Math.max(0, at - now);
+  const sec = Math.floor(left / 1000);
+  const parts = [
+    { n: Math.floor(sec / 86400), u: "일" },
+    { n: Math.floor((sec % 86400) / 3600), u: "시간" },
+    { n: Math.floor((sec % 3600) / 60), u: "분" },
+    { n: sec % 60, u: "초" },
+  ];
+  const dday = Math.ceil((new Date(new Date(at).toDateString()).getTime() - new Date(new Date(now).toDateString()).getTime()) / 86400000);
+  return (
+    <div className="px-4 pt-8 text-center">
+      <span className="inline-block rounded-full px-3 py-1 text-[12px] font-black tracking-wide text-white" style={{ background: t.accent }}>
+        {dday > 0 ? `D-${dday}` : "D-DAY"}
+      </span>
+      <p className="mt-4 text-[11px] font-black tracking-[0.18em]" style={{ color: t.accent }}>COMING SOON</p>
+      <h2 className="mt-1 text-[22px] font-black break-keep" style={{ color: t.ink }}>{title || "반 편성"}</h2>
+      <p className="mt-2 text-[15px] font-bold" style={{ color: t.ink }}>{revealLabel(at)}에 공개돼요!</p>
+
+      <div className="mt-7 rounded-[1.5rem] border p-5" style={{ background: t.cardBg, borderColor: t.line }}>
+        <p className="text-[13px] font-bold" style={{ color: t.muted }}>공개까지 남은 시간</p>
+        <div className="mt-3 grid grid-cols-4 gap-2">
+          {parts.map((p) => (
+            <div key={p.u} className="rounded-2xl py-3" style={{ background: t.pageBg }}>
+              <p className="text-[28px] font-black tabular-nums leading-none" style={{ color: t.ink }}>{String(p.n).padStart(2, "0")}</p>
+              <p className="mt-1.5 text-[12px] font-bold" style={{ color: t.muted }}>{p.u}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+      <p className="mt-5 text-[13px] font-semibold break-keep" style={{ color: t.muted }}>시간이 되면 이 화면에 바로 나와요. 새로고침하지 않아도 돼요.</p>
     </div>
   );
 }

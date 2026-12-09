@@ -15,6 +15,14 @@ import { BulletinMenu } from "./BulletinMenu";
 
 type Hymn = { id: string; youtubeId: string; title?: string };
 
+// 예배별 탭 · 공개 시간(2026-12-08). 시간 값은 서울 시간 "YYYY-MM-DDTHH:mm"
+type PraiseTabDoc = { id?: string; name?: string; conti?: string; youtubeId?: string; from?: string; until?: string };
+type TabView = { key: string; name: string; conti: string; listen: string; pendingAt: number };
+const kstMs = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) ? new Date(`${v}:00+09:00`).getTime() : 0);
+// 주보 날짜 다음 날 0시(서울 시간): 예배별 탭이 저절로 꺼지는 때
+const tabsOffAt = (date?: string) => (date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00+09:00`).getTime() + 86400000 : Number.POSITIVE_INFINITY);
+const openLabel = (ms: number) => new Date(ms).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit" });
+
 const youtubeHref = (v: string) => (v.startsWith("http") ? v : `https://www.youtube.com/results?search_query=${encodeURIComponent(v)}`);
 
 // Welcome(2026-12-03): 콘티를 아직 안 올렸으면 빈 칸 대신 환영 카드를 보여 줌(4:5 세로). 디자인마다 색만 다름
@@ -46,6 +54,10 @@ export function PraisePage() {
   const [zoom, setZoom] = useState(false);
   const [config, setConfig] = useState<CustomDesignConfig | null>(null);
   const [author, setAuthor] = useState<any>(null);
+  const [tabKey, setTabKey] = useState("main");
+  // 공개 시간·콘티 기한이 지나면 열어 둔 화면도 저절로 바뀌게 30초마다 시각 갱신
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30000); return () => window.clearInterval(t); }, []);
 
   // 디자인 판정은 성도 주보 화면(BulletinView)과 같은 규칙: 무료 기간이면 고른 디자인, 이후엔 요금제 확인
   useEffect(() => {
@@ -68,8 +80,52 @@ export function PraisePage() {
   useEffect(() => { document.title = "이번 주 찬양"; }, []);
 
   const custom = isCustomBulletinTemplate(resolveEffectiveTemplateId({ templateId: bulletin?.bulletinTemplate, config, userData: author }));
-  const conti: string = typeof bulletin?.praiseConti === "string" ? bulletin.praiseConti : "";
-  const listen: string = String(bulletin?.youtubeId || "").trim();
+  // 콘티 기한(2026-12-08): 인스타에서 적용한 콘티는 그 날짜 다음 날 0시(서울)까지만 → 지나면 Welcome 이미지(없으면 기본 환영 카드)
+  const contiUntil = Number(bulletin?.praiseContiUntil) || 0;
+  const baseConti: string = typeof bulletin?.praiseConti === "string" && !(contiUntil && now >= contiUntil) ? bulletin.praiseConti : "";
+  const baseListen: string = String(bulletin?.youtubeId || "").trim();
+  const welcome: string = typeof bulletin?.praiseWelcome === "string" ? bulletin.praiseWelcome : "";
+  // 예배별 탭(2026-12-08): 켜져 있고 주보 날짜 다음 날 0시 전이면, "언제까지"가 안 지난 탭만. 탭이 하나도 없으면 예전처럼 한 화면
+  const extraTabs: TabView[] = bulletin?.praiseTabsEnabled === true && now < tabsOffAt(bulletin?.date) && Array.isArray(bulletin?.praiseTabs)
+    ? (bulletin.praiseTabs as PraiseTabDoc[])
+        .filter((t) => (t?.name || t?.conti || t?.youtubeId) && !(kstMs(t.until) && now >= kstMs(t.until)))
+        .map((t, i) => ({ key: String(t.id || `t${i}`), name: String(t.name || "").trim() || `예배 ${i + 2}`, conti: String(t.conti || ""), listen: String(t.youtubeId || "").trim(), pendingAt: kstMs(t.from) > now ? kstMs(t.from) : 0 }))
+    : [];
+  const tabs: TabView[] = extraTabs.length
+    ? [{ key: "main", name: String(bulletin?.praiseMainTabName || "").trim() || "주일 예배", conti: baseConti, listen: baseListen, pendingAt: 0 }, ...extraTabs]
+    : [];
+  const curTab = tabs.find((t) => t.key === tabKey) || tabs[0];
+  const conti: string = curTab ? curTab.conti : baseConti;
+  const listen: string = curTab ? curTab.listen : baseListen;
+  const pendingAt = curTab ? curTab.pendingAt : 0;
+  // 탭 줄 · 공개 전 안내 · Welcome 이미지(두 디자인이 색만 다르게 씀)
+  const tabBar = (accent: string, line: string, ink: string) => tabs.length > 0 && (
+    <div className="flex gap-1.5 overflow-x-auto pb-1" style={{ scrollbarWidth: "none" }}>
+      {tabs.map((t) => {
+        const on = t.key === (curTab?.key || "main");
+        return (
+          <button key={t.key} type="button" onClick={() => setTabKey(t.key)}
+            className="shrink-0 rounded-full px-4 h-10 text-[14px] font-black border transition-colors"
+            style={on ? { background: accent, borderColor: accent, color: "#fff" } : { background: "#fff", borderColor: line, color: ink }}>
+            {t.name}{t.pendingAt > 0 && <span className="ml-1 text-[11px] font-bold opacity-80">· 공개 전</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+  const pendingBox = (accent: string, line: string, ink: string, muted: string, radius: string) => (
+    <div className="w-full flex flex-col items-center justify-center text-center border px-6" style={{ aspectRatio: "4 / 5", borderColor: line, borderRadius: radius, background: "#fff" }}>
+      <p className="text-[11px] font-black tracking-[0.25em] uppercase" style={{ color: accent }}>Coming Soon</p>
+      <p className="mt-3 text-[20px] font-black break-keep" style={{ color: ink }}>{curTab?.name} 콘티는<br />곧 공개돼요</p>
+      <p className="mt-3 text-[14px] font-bold" style={{ color: accent }}>{openLabel(pendingAt)}에 공개돼요</p>
+      <p className="mt-1 text-[12px]" style={{ color: muted }}>시간이 되면 이 화면에 바로 나와요.</p>
+    </div>
+  );
+  const welcomeImg = (radius: string, line: string) => (
+    <div className="w-full overflow-hidden border" style={{ borderRadius: radius, borderColor: line, background: "#fff" }}>
+      <img src={welcome} alt="환영합니다" className="block w-full h-auto" />
+    </div>
+  );
   const hymns: Hymn[] = bulletin?.extraHymnsEnabled && Array.isArray(bulletin?.extraHymns)
     ? bulletin.extraHymns.filter((h: Hymn) => h && h.youtubeId) : [];
   const goBulletin = () => navigate(id ? `/view/${id}` : "/");
@@ -113,18 +169,19 @@ export function PraisePage() {
                 {bulletin.date && <p className="mt-1 text-[12px] font-semibold" style={{ color: MUTED }}>{bulletin.date}</p>}
               </div>
 
-              <div className="px-6 pt-6">
-                {conti ? (
+              {tabs.length > 0 && <div className="px-6 pt-5">{tabBar(ACCENT, LINE, INK)}</div>}
+              <div className={tabs.length > 0 ? "px-6 pt-3" : "px-6 pt-6"}>
+                {pendingAt > 0 ? pendingBox(ACCENT, LINE, INK, MUTED, "0.75rem") : conti ? (
                   <button type="button" onClick={() => setZoom(true)} className="block w-full overflow-hidden rounded-xl border" style={{ borderColor: LINE, background: "#fff" }}>
                     <img src={conti} alt="찬양 콘티" className="block w-full h-auto" />
                   </button>
                 ) : (
-                  <WelcomeCard bg="#F7F3EC" ink={INK} accent="#E8743B" chip="#2E5744" line={LINE} muted={MUTED} radius="0.75rem" hasListen={!!listen} />
+                  welcome ? welcomeImg("0.75rem", LINE) : <WelcomeCard bg="#F7F3EC" ink={INK} accent="#E8743B" chip="#2E5744" line={LINE} muted={MUTED} radius="0.75rem" hasListen={!!listen} />
                 )}
               </div>
 
               <div className="px-6 pt-5 space-y-2.5">
-                {listen && (
+                {listen && !pendingAt && (
                   <a href={youtubeHref(listen)} target="_blank" rel="noreferrer"
                     className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl text-[15px] font-black text-white shadow-sm active:opacity-80" style={{ backgroundColor: ACCENT }}>
                     <Play className="h-4 w-4 fill-current" /> 바로 듣기
@@ -185,18 +242,19 @@ export function PraisePage() {
               {bulletin.date && <p className="mt-0.5 text-[12px] font-semibold text-gray-400">{bulletin.date}</p>}
             </div>
 
-            <div className="mt-5">
-              {conti ? (
+            {tabs.length > 0 && <div className="mt-5">{tabBar("#ef4444", "#F1F5F9", "#111827")}</div>}
+            <div className={tabs.length > 0 ? "mt-3" : "mt-5"}>
+              {pendingAt > 0 ? pendingBox("#ef4444", "#F1F5F9", "#111827", "#9ca3af", "1.75rem") : conti ? (
                 <button type="button" onClick={() => setZoom(true)} className="block w-full overflow-hidden rounded-[1.75rem] bg-white shadow-xl shadow-red-500/10 ring-1 ring-black/5">
                   <img src={conti} alt="찬양 콘티" className="block w-full h-auto" />
                 </button>
               ) : (
-                <WelcomeCard bg="#FFFFFF" ink="#111827" accent="#ef4444" chip="#111827" line="#F1F5F9" muted="#9ca3af" radius="1.75rem" shadow hasListen={!!listen} />
+                welcome ? welcomeImg("1.75rem", "#F1F5F9") : <WelcomeCard bg="#FFFFFF" ink="#111827" accent="#ef4444" chip="#111827" line="#F1F5F9" muted="#9ca3af" radius="1.75rem" shadow hasListen={!!listen} />
               )}
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-2.5">
-              {listen && (
+              {listen && !pendingAt && (
                 <a href={youtubeHref(listen)} target="_blank" rel="noreferrer"
                   className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-red-500 to-rose-600 text-[15px] font-black text-white shadow-lg shadow-red-500/25 active:scale-[0.98] transition-transform">
                   <Play className="h-4 w-4 fill-current" /> 바로 듣기

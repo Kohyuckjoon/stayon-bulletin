@@ -11,6 +11,17 @@ import {
 
 type Doc = Record<string, unknown>;
 
+// 사역자 가리기(2026-12-06): 주보 편집에서 [가리기]한 사역자는
+// 검색봇 페이지에서도 뺌.
+// showFrom("YYYY-MM-DD")이 있으면 그날(한국 시간)부터 보임.
+// 화면 쪽(TeamPage·churchSiteContent)과 같은 규칙
+const ministerShown = (m: Doc): boolean => {
+  if (!m.hidden) return true;
+  const from = String(m.showFrom || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return false;
+  return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) >= from;
+};
+
 interface Page {
   title: string;
   description: string;
@@ -131,9 +142,10 @@ function buildContent(site: Doc, ctx: Ctx | null): Content {
   }
   const siteStaff = arr(site.staffMembers).some((m) => str(m.name));
   if (!siteStaff && b.ministersEnabled !== false) {
-    arr(b.ministers).filter((m) => str(m.name)).forEach((m) =>
-      staff.push({role: str(m.role), name: str(m.name),
-        desc: str(m.description)}));
+    arr(b.ministers).filter((m) => str(m.name) && ministerShown(m))
+      .forEach((m) =>
+        staff.push({role: str(m.role), name: str(m.name),
+          desc: str(m.description)}));
   }
   let officers = arr(site.layLeaders).filter((o) => str(o.name))
     .map((o) => ({role: str(o.role), name: str(o.name)}));

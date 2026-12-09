@@ -7,6 +7,18 @@ import { DayPicker } from "react-day-picker";
 import { cn } from "./utils";
 import { buttonVariants } from "./button";
 
+// 이전·다음 달 화살표(2026-12-06): 예전엔 그릴 때마다 새 아이콘 부품을 만들어서, 화면이 자주 다시 그려지는 곳
+// (소그룹 편성 — 마우스를 움직일 때마다 같이 보는 사람 표시가 갱신됨)에서 누르는 사이 아이콘이 바뀌어 클릭이 씹혔음.
+// 부품을 밖에 한 번만 만들고, 아이콘은 클릭을 받지 않게(버튼이 받음) 함
+const NAV_ICONS = {
+  IconLeft: ({ className, ...props }: React.ComponentProps<typeof ChevronLeft>) => (
+    <ChevronLeft className={cn("size-4 pointer-events-none", className)} {...props} />
+  ),
+  IconRight: ({ className, ...props }: React.ComponentProps<typeof ChevronRight>) => (
+    <ChevronRight className={cn("size-4 pointer-events-none", className)} {...props} />
+  ),
+};
+
 function Calendar({
   className,
   classNames,
@@ -59,14 +71,7 @@ function Calendar({
         day_hidden: "invisible",
         ...classNames,
       }}
-      components={{
-        IconLeft: ({ className, ...props }) => (
-          <ChevronLeft className={cn("size-4", className)} {...props} />
-        ),
-        IconRight: ({ className, ...props }) => (
-          <ChevronRight className={cn("size-4", className)} {...props} />
-        ),
-      }}
+      components={NAV_ICONS}
       {...props}
     />
   );

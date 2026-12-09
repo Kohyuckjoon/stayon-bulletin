@@ -3,6 +3,7 @@ import { useParams } from "react-router";
 import { doc, onSnapshot } from "firebase/firestore";
 import { Maximize, Minimize } from "lucide-react";
 import { db } from "../../firebase";
+import { useRevealed, revealLabel } from "../components/CellGroupImages"; // 공개 시간(2026-12-06)
 
 // 소그룹 편성표 큰 화면(2026-11-30) — /cell-group/{id}/screen. 로그인 없이 열림(편성표 문서는 누구나 읽기).
 // 검은 배경에 가로 이미지(screenImage)만 꽉 차게. 교회가 이미지를 바꾸면 띄워 둔 화면도 바로 바뀜(onSnapshot).
@@ -11,6 +12,8 @@ export function CellGroupScreen() {
   const { planId } = useParams();
   const [img, setImg] = useState<string | null | undefined>(undefined);
   const [title, setTitle] = useState("");
+  const [revealAt, setRevealAt] = useState<number | undefined>(undefined);
+  const revealed = useRevealed(revealAt); // 공개 시간 전이면 이미지 대신 안내(시간 되면 저절로 바뀜)
   const [full, setFull] = useState(false);
   const [showUi, setShowUi] = useState(true);
   const timer = useRef<number>();
@@ -18,7 +21,8 @@ export function CellGroupScreen() {
   useEffect(() => {
     if (!planId) return;
     return onSnapshot(doc(db, "cellGroupPlans", planId), (s) => {
-      const d = s.data() as { screenImage?: string; title?: string } | undefined;
+      const d = s.data() as { screenImage?: string; title?: string; revealAt?: number } | undefined;
+      setRevealAt(typeof d?.revealAt === "number" ? d.revealAt : undefined);
       setImg(d?.screenImage || null);
       setTitle(d?.title || "");
     }, () => setImg(null));
@@ -52,7 +56,12 @@ export function CellGroupScreen() {
 
   return (
     <div className="fixed inset-0 flex items-center justify-center bg-black" style={{ cursor: showUi ? "default" : "none" }}>
-      {img === undefined ? null : img ? (
+      {img === undefined ? null : img && !revealed ? (
+        <div className="px-6 text-center text-white/70">
+          <p className="text-3xl font-bold text-white">곧 공개돼요</p>
+          <p className="mt-3 text-lg">{revealLabel(revealAt!)}</p>
+        </div>
+      ) : img ? (
         <img src={img} alt={title} className="h-full w-full object-contain select-none" draggable={false} />
       ) : (
         <div className="px-6 text-center text-white/70">

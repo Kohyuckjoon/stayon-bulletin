@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>워십레디 팀 초대</title>
+<meta property="og:title" content="워십레디 찬양팀 초대">
+<meta property="og:description" content="눌러서 우리 찬양팀에 들어오세요">
+<style>
+  :root { --bg:#F2F4F6; --card:#fff; --ink:#191F28; --sub:#4E5968; --muted:#8B95A1; --line:#E5E8EB; --blue:#3182F6; --blueSoft:#E8F3FF; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#101114; --card:#1F2126; --ink:#F2F4F6; --sub:#B0B8C1; --muted:#8B95A1; --line:#34373D; --blueSoft:#1D3157; }
+  }
+  * { box-sizing:border-box; margin:0; }
+  body { background:var(--bg); color:var(--ink); font-family:-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif;
+         min-height:100vh; display:flex; justify-content:center; padding:48px 20px calc(32px + env(safe-area-inset-bottom)); }
+  main { width:100%; max-width:420px; }
+  .logo { width:64px; height:64px; border-radius:18px; background:linear-gradient(160deg,#5AA0FF,#2B6FE0); box-shadow:0 8px 20px rgba(49,130,246,.35), inset 0 1px 0 rgba(255,255,255,.35);
+          display:flex; align-items:center; justify-content:center; color:#fff; font-size:30px; font-weight:800; margin-bottom:22px; }
+  h1 { font-size:26px; line-height:1.35; font-weight:800; letter-spacing:-.4px; }
+  p.lead { margin-top:8px; color:var(--sub); font-size:16px; line-height:1.5; }
+  .card { margin-top:28px; background:var(--card); border-radius:22px; padding:22px 20px; }
+  .label { font-size:14px; color:var(--muted); }
+  .code { margin-top:6px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .code b { font-size:30px; letter-spacing:6px; font-weight:800; }
+  .copy { border:0; background:var(--blueSoft); color:var(--blue); font-weight:700; font-size:15px; padding:10px 14px; border-radius:12px; cursor:pointer; }
+  .btn { display:block; width:100%; margin-top:14px; border:0; border-radius:16px; height:56px; font-size:17px; font-weight:700; cursor:pointer; text-decoration:none; text-align:center; line-height:56px; }
+  .primary { background:linear-gradient(180deg,#4B93FA,#2F7BEA); color:#fff; box-shadow:0 6px 16px rgba(49,130,246,.3); margin-top:24px; }
+  .steps { margin-top:14px; padding-left:20px; color:var(--sub); font-size:15px; line-height:1.8; }
+  .note { margin-top:16px; font-size:13px; color:var(--muted); line-height:1.5; }
+  .toast { position:fixed; left:50%; bottom:40px; transform:translateX(-50%); background:#191F28; color:#fff; padding:12px 18px; border-radius:14px; font-size:15px; opacity:0; transition:opacity .2s; }
+  @media (prefers-color-scheme: dark) { .toast { background:#F2F4F6; color:#191F28; } }
+  .toast.on { opacity:1; }
+</style>
+</head>
+<body>
+<main>
+  <div class="logo">W</div>
+  <h1>찬양팀에서<br>초대가 왔어요</h1>
+  <p class="lead">워십레디 앱에서 팀 콘티와 악보를 함께 볼 수 있어요.</p>
+
+  <a id="open" class="btn primary" href="#">워십레디 앱에서 팀 들어가기</a>
+
+  <div class="card">
+    <div class="label">초대 코드</div>
+    <div class="code"><b id="code">------</b><button class="copy" id="copy">복사</button></div>
+    <div class="label" style="margin-top:20px">앱이 아직 없다면</div>
+    <ol class="steps">
+      <li>앱스토어 · 플레이스토어에서 <b>워십레디</b> 설치</li>
+      <li>STAYON 계정으로 로그인</li>
+      <li>이 링크를 다시 누르거나, 설정 › 초대 코드로 들어가기</li>
+    </ol>
+  </div>
+  <p class="note">버튼을 눌러도 앱이 안 열리면 카카오톡 오른쪽 위 메뉴에서 "다른 브라우저로 열기"를 눌러주세요.</p>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+  // 주소에서 초대 코드 꺼내기: /team-invite/6F4MJB
+  var parts = location.pathname.split('/').filter(Boolean);
+  var i = parts.indexOf('team-invite');
+  var code = (i >= 0 && parts[i + 1] ? parts[i + 1] : '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  document.getElementById('code').textContent = code || '------';
+
+  var isAndroid = /android/i.test(navigator.userAgent);
+  var appUrl = 'worshipready://app/invite/' + code;
+  // 안드로이드는 intent 주소가 카카오톡 안 브라우저에서도 잘 열림
+  var androidUrl = 'intent://app/invite/' + code + '#Intent;scheme=worshipready;package=com.stayon.stayon_worship;end';
+
+  function toast(t) { var el = document.getElementById('toast'); el.textContent = t; el.classList.add('on'); setTimeout(function () { el.classList.remove('on'); }, 1800); }
+
+  document.getElementById('open').addEventListener('click', function (e) {
+    e.preventDefault();
+    if (!code) { toast('초대 코드가 없는 링크예요'); return; }
+    location.href = isAndroid ? androidUrl : appUrl;
+  });
+
+  document.getElementById('copy').addEventListener('click', function () {
+    if (!code) return;
+    var done = function () { toast('초대 코드를 복사했어요'); };
+    if (navigator.clipboard) { navigator.clipboard.writeText(code).then(done, done); }
+    else { var t = document.createElement('textarea'); t.value = code; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch (_) {} t.remove(); done(); }
+  });
+</script>
+</body>
+</html>

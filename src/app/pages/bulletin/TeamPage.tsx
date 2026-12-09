@@ -54,6 +54,9 @@ const THEMES: Record<string, TeamTheme> = {
   },
 };
 
+// 사역자 가리기(2026-12-06): hidden이면 빼고, showFrom("YYYY-MM-DD")이 있으면 그날(한국 시간)부터 보임
+const ministerShown = (m: any) => !m?.hidden || (/^\d{4}-\d{2}-\d{2}$/.test(String(m?.showFrom || "")) && new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) >= String(m.showFrom));
+
 export function TeamPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -86,7 +89,7 @@ export function TeamPage() {
   // 이미 빈 행이 저장돼 있어도 여기서 걸러지도록 화면 단에서도 한 번 더 필터링.
   const associates: any[] =
     bulletin?.ministersEnabled !== false && Array.isArray(bulletin?.ministers)
-      ? bulletin.ministers.filter((m: any) => m?.name && String(m.name).trim() !== "")
+      ? bulletin.ministers.filter((m: any) => m?.name && String(m.name).trim() !== "" && ministerShown(m))
       : [];
 
   const SectionLabel = ({ en, ko }: { en: string; ko: string }) => (

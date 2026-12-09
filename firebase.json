@@ -3,10 +3,20 @@
     "public": "dist",
     "ignore": [
       "firebase.json",
-      "**/.*",
+      "**/.DS_Store",
+      "**/.git/**",
       "**/node_modules/**"
     ],
     "headers": [
+      {
+        "source": "/.well-known/apple-app-site-association",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      },
       {
         "source": "/assets/**",
         "headers": [
@@ -31,6 +41,10 @@
       }
     ],
     "rewrites": [
+      {
+        "source": "/team-invite/**",
+        "destination": "/worship-invite.html"
+      },
       {
         "source": "/view/**",
         "function": "bulletinOG"

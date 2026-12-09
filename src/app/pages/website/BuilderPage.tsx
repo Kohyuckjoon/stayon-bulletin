@@ -25,7 +25,6 @@ import { AnnualRequestButton } from '../../components/AnnualRequest'
 import { HOME_CARD_PRESETS, CHURCH_TOKEN, HomeCardText } from '../../../utils/homeCards'
 import { WebsiteRenderer } from './WebsiteRenderer'
 import { PaperJuboGate, PAPER_JUBO_LOCKED } from './paperJubo/PaperJuboGate'
-import { PaperUploadList } from './paperJubo/PaperUploadList'
 import { ImageFocusPicker } from './ImageFocusPicker'
 import { GraceAdminCard } from './GraceAdminCard'
 import { SiteShareDialog } from './SiteShareDialog' // 편집 공유(2026-12-03)
@@ -225,46 +224,13 @@ function NewsLinesEditor({ lines, onChange }: { lines: NewsLine[]; onChange: (v:
   )
 }
 
-function BulletinNewsList({ rows, siteDates, showDate }: { rows: BulletinNewsRow[]; siteDates: Set<string>; showDate: (d: string) => string }) {
-  const [more, setMore] = useState(false)
-  // 같은 날짜에 홈페이지에서 직접 쓴 소식이 있으면 홈페이지에는 그쪽이 나옴(churchSiteContent 규칙과 같음)
-  const list = [...rows].sort((a, b) => showDate(b.date).localeCompare(showDate(a.date)))
-  const shown = more ? list : list.slice(0, 5)
-  return (
-    <div style={{ marginTop: 18 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
-        <p style={{ fontSize: 13, fontWeight: 700, color: '#374151' }}>주보에서 가져온 소식 <span style={{ color: THEME.muted, fontWeight: 500 }}>{list.length}건</span></p>
-        {list.length > 5 && <button type="button" onClick={() => setMore((v) => !v)}
-          style={{ fontSize: 13, fontWeight: 700, color: THEME.navy, background: '#F1F5F9', border: 'none', borderRadius: 999, padding: '7px 14px', cursor: 'pointer', fontFamily: 'inherit' }}>{more ? '접기' : `전체 ${list.length}건 보기`}</button>}
-      </div>
-      <p style={{ fontSize: 12, color: THEME.muted, marginBottom: 8 }}>온라인 주보를 발행하면 그 주보의 교회 소식이 홈페이지에 자동으로 나와요. 고치려면 <b>주보에서 고치기</b>를 눌러 주세요.</p>
-      <div style={{ borderTop: '2px solid #111827' }}>
-        {shown.map((r) => {
-          const hidden = siteDates.has(showDate(r.date))
-          return (
-            <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 6px', borderBottom: `1px solid ${THEME.border}`, opacity: hidden ? 0.5 : 1 }}>
-              <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 800, color: '#6B7280', background: '#F3F4F6', borderRadius: 6, padding: '3px 7px' }}>주보</span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ fontSize: 14, fontWeight: 700, color: '#111827' }}>{showDate(r.date)} 교회 소식</p>
-                <p style={{ fontSize: 12.5, color: THEME.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {hidden ? '같은 날짜에 홈페이지에서 쓴 소식이 있어서 홈페이지에는 그쪽이 나와요' : `${r.titles[0] || '소식'}${r.titles.length > 1 ? ` 외 ${r.titles.length - 1}건` : ''}`}
-                </p>
-              </div>
-              <a href={`/admin/editor/${r.id}`} target="_blank" rel="opener"
-                style={{ flexShrink: 0, fontSize: 13, fontWeight: 700, color: '#2563EB', textDecoration: 'none' }}>주보에서 고치기 →</a>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
 
 // "매주 업데이트" 탭의 교회 소식: 발행 날짜(달력) + 1번·2번… 소식을 쓰고 [소식 등록]하면 목록에 쌓임.
 // 아래 표에서 지난 소식을 복사·수정·삭제(10개씩 넘김). 홈페이지에는 저장을 눌러야 반영
 // 주보에서 가져온 교회 소식(2026-12-01) — "주보와 연동·주보와 다르게"인 교회는 발행한 주보의 교회 소식이 홈페이지에 자동으로 나옴.
 // 편집 화면 목록에도 같이 보여 줘서 "목록은 비었는데 홈페이지엔 소식이 있네?"를 없앰. 고치기는 그 주보 편집 화면에서
-type BulletinNewsRow = { id: string; date: string; titles: string[] }
+// 주보 소식 한 묶음(2026-12-06): 목록에 같이 보여 주고 [수정]하면 그 내용 그대로 홈페이지 소식 칸에 채우려고 전체 줄·전체 안내도 들고 옴
+type BulletinNewsRow = { id: string; date: string; titles: string[]; lines: NewsLine[]; notice: string }
 function NewsManager({ items: rawItems, onChange, bulletinNews = [] }: { items: NewsItem[]; onChange: (v: NewsItem[]) => void; bulletinNews?: BulletinNewsRow[] }) {
   // id가 없는 소식(예전 데이터)이 섞여 있으면 목록이 겹쳐 그려지는 문제가 있어서, 여기서 항상 서로 다른 id를 붙여 씀
   const seen = new Set<string>()
@@ -289,7 +255,15 @@ function NewsManager({ items: rawItems, onChange, bulletinNews = [] }: { items: 
   const showDate = (d: string) => { const m = (d || '').match(/(\d{4})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})/); return m ? `${m[1]}.${m[2].padStart(2, '0')}.${m[3].padStart(2, '0')}` : '-' }
   const isoDate = (d: string) => (showDate(d) === '-' ? '' : showDate(d).replace(/\./g, '-'))
   const sortKey = (d: string) => showDate(d).replace(/\./g, '')
-  const sorted = [...items].sort((a, b) => sortKey(b.date).localeCompare(sortKey(a.date)))
+  // 주보 소식도 같은 목록에(2026-12-06): 온라인 주보에서 발행한 소식을 [주보] 표시로 날짜순에 끼워 보여 줌.
+  // 같은 날짜에 홈페이지에서 쓴 소식이 있으면 홈페이지에는 그쪽이 나오므로(churchSiteContent 규칙) 주보 줄은 뺌.
+  // 주보 줄의 [수정] → 그 내용이 홈페이지 소식으로 복사돼 수정 칸이 열림 → 저장하면 "온라인 주보에도 반영할까요?"
+  const siteDates = new Set(items.map((n) => showDate(n.date)))
+  const virtual: NewsItem[] = bulletinNews.filter((r) => !siteDates.has(showDate(r.date))).map((r) => ({
+    id: `bul-${r.id}`, date: r.date, items: r.lines, title: r.lines[0]?.title || '', content: r.lines[0]?.content || '', notice: r.notice,
+  }))
+  const isBul = (n: NewsItem) => (n.id || '').startsWith('bul-')
+  const sorted = [...items, ...virtual].sort((a, b) => sortKey(b.date).localeCompare(sortKey(a.date)))
   const PER = 10
   const kw = q.replace(/\s+/g, '').toLowerCase()
   const filtered = kw
@@ -338,6 +312,27 @@ function NewsManager({ items: rawItems, onChange, bulletinNews = [] }: { items: 
     setEditId(id)
     setJustCopied(id)
   }
+  // 주보 소식 [수정](2026-12-06): 같은 날짜 홈페이지 소식으로 복사하고 수정 칸을 엶.
+  // 고치지 않고 닫으면 복사본을 다시 지움(그래야 나중에 주보를 고쳐도 홈페이지에 그대로 따라 나옴)
+  const imported = useRef<Record<string, string>>({})
+  const sig = (ls: NewsLine[], notice: string) => JSON.stringify({ l: clean(ls), n: notice.trim() })
+  const editBul = (n: NewsItem) => {
+    const id = `n${Date.now().toString(36)}`
+    imported.current[id] = sig(newsLines(n), n.notice || '')
+    onChange([entry(id, isoDate(n.date) || n.date, newsLines(n), n.notice || ''), ...items])
+    setEditId(id)
+    setJustCopied(id)
+  }
+  const prevEdit = useRef<string | null>(null)
+  useEffect(() => {
+    const was = prevEdit.current
+    prevEdit.current = editId
+    if (!was || was === editId || !(was in imported.current)) return
+    const it = items.find((x) => x.id === was)
+    const same = it && sig(newsLines(it), it.notice || '') === imported.current[was]
+    delete imported.current[was]
+    if (same) onChange(items.filter((x) => x.id !== was))
+  }, [editId]) // eslint-disable-line react-hooks/exhaustive-deps
   // 복사한 소식이 있는 곳으로 스크롤(전체 화면이면 그 쪽으로 넘김)
   useEffect(() => {
     if (!justCopied) return
@@ -356,6 +351,25 @@ function NewsManager({ items: rawItems, onChange, bulletinNews = [] }: { items: 
     const id = n.id || ''
     const open = editId === id
     const ls = newsLines(n)
+    if (isBul(n)) {
+      return (
+        <div key={id} id={`news-row-${id}`} style={{ borderBottom: `1px solid ${THEME.border}`, padding: '12px 4px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ width: 32, flexShrink: 0, textAlign: 'center', fontSize: 13, fontWeight: 700, color: THEME.muted, fontVariantNumeric: 'tabular-nums' }}>{no}</span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 700, color: '#111827' }}>
+                {showDate(n.date).replace(/\./g, '. ')} 교회 소식
+                <span style={{ fontSize: 11, fontWeight: 800, color: '#1D4ED8', background: '#EFF6FF', borderRadius: 6, padding: '2px 6px' }}>주보</span>
+              </span>
+              <span style={{ display: 'block', marginTop: 2, fontSize: 12.5, color: THEME.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {ls[0]?.title || (n.notice || '').replace(/\*\*/g, '') || '(제목 없음)'}{ls.length > 1 && ` 외 ${ls.length - 1}건`} · 온라인 주보에서 자동으로 불러왔어요
+              </span>
+            </span>
+            <button type="button" onClick={() => editBul(n)} style={{ fontSize: 12, fontWeight: 700, color: '#2563EB', background: 'none', border: 'none', cursor: 'pointer' }}>수정</button>
+          </div>
+        </div>
+      )
+    }
     return (
       <div key={id} id={`news-row-${id}`} style={{ borderBottom: `1px solid ${THEME.border}`, padding: '12px 4px', background: justCopied === id ? '#EFF6FF' : 'transparent', transition: 'background 0.6s' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -413,14 +427,14 @@ function NewsManager({ items: rawItems, onChange, bulletinNews = [] }: { items: 
       </div>
       <div style={{ marginTop: 18 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-          <p style={{ fontSize: 13, fontWeight: 700, color: '#374151' }}>등록된 소식 <span style={{ color: THEME.muted, fontWeight: 500 }}>{items.length}건{sorted.length > SHOW ? ` · 최근 ${SHOW}건` : ''}</span></p>
+          <p style={{ fontSize: 13, fontWeight: 700, color: '#374151' }}>등록된 소식 <span style={{ color: THEME.muted, fontWeight: 500 }}>{sorted.length}건{sorted.length > SHOW ? ` · 최근 ${SHOW}건` : ''}</span></p>
           {sorted.length > SHOW && (
             <button type="button" onClick={() => { setAllOpen(true); setPage(1) }}
               style={{ fontSize: 13, fontWeight: 700, color: THEME.navy, background: '#F1F5F9', border: 'none', borderRadius: 999, padding: '7px 14px', cursor: 'pointer', fontFamily: 'inherit' }}>더보기 →</button>
           )}
         </div>
         {sorted.length === 0 ? (
-          <p style={{ fontSize: 13, color: THEME.muted, padding: '16px 0' }}>{bulletinNews.length ? '홈페이지에서 직접 쓴 소식은 없어요.' : '아직 등록된 소식이 없어요.'}</p>
+          <p style={{ fontSize: 13, color: THEME.muted, padding: '16px 0' }}>아직 등록된 소식이 없어요.</p>
         ) : (
           <div style={{ borderTop: '2px solid #111827' }}>
             {!allOpen && sorted.slice(0, SHOW).map((n) => renderRow(n))}
@@ -428,7 +442,12 @@ function NewsManager({ items: rawItems, onChange, bulletinNews = [] }: { items: 
         )}
       </div>
 
-      {bulletinNews.length > 0 && <BulletinNewsList rows={bulletinNews} siteDates={new Set(items.map((n) => showDate(n.date)))} showDate={showDate} />}
+      {virtual.length > 0 && (
+        <p style={{ marginTop: 8, fontSize: 12, color: THEME.muted, lineHeight: 1.6 }}>
+          <b style={{ color: '#1D4ED8' }}>주보</b> 표시는 온라인 주보를 발행하면 자동으로 불러온 소식이에요(따로 저장하지 않아도 홈페이지에 나와요).
+          홈페이지에서 고치려면 <b>수정</b>을 누르세요. 저장할 때 <b>온라인 주보에도 반영할지</b> 물어봐요.
+        </p>
+      )}
 
       {/* 전체 소식 화면(편집 화면 위에 꽉 차게): 표 / 카드 보기 · 검색 · 한 쪽 10건. 고친 내용은 편집 화면 "저장"으로 반영 */}
       {allOpen && (
@@ -479,12 +498,19 @@ function NewsManager({ items: rawItems, onChange, bulletinNews = [] }: { items: 
                         {ls.slice(0, 4).map((l, i) => <li key={i} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.title || l.content}</li>)}
                       </ol>
                       {ls.length > 4 && <p style={{ fontSize: 12, color: THEME.muted }}>외 {ls.length - 4}건</p>}
+                      {isBul(n) ? (
+                      <div style={{ display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'center', borderTop: `1px solid ${THEME.border}`, paddingTop: 8 }}>
+                        <span style={{ fontSize: 11, fontWeight: 800, color: '#1D4ED8', background: '#EFF6FF', borderRadius: 6, padding: '2px 6px' }}>주보</span>
+                        <button type="button" onClick={() => { setView('list'); editBul(n) }} style={{ fontSize: 12, fontWeight: 700, color: '#2563EB', background: 'none', border: 'none', cursor: 'pointer' }}>수정</button>
+                      </div>
+                      ) : (
                       <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end', borderTop: `1px solid ${THEME.border}`, paddingTop: 8 }}>
                         <button type="button" onClick={() => copy(n)} style={{ fontSize: 12, fontWeight: 700, color: '#4B5563', background: 'none', border: 'none', cursor: 'pointer' }}>복사</button>
                         {/* 카드에서 수정 → 표 보기로 바꿔 그 줄의 수정 칸을 엶 */}
                         <button type="button" onClick={() => { setView('list'); setEditId(id); setTimeout(() => document.getElementById(`news-row-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60) }} style={{ fontSize: 12, fontWeight: 700, color: '#2563EB', background: 'none', border: 'none', cursor: 'pointer' }}>수정</button>
                         <button type="button" onClick={() => remove(id)} style={{ fontSize: 12, fontWeight: 700, color: '#DC2626', background: 'none', border: 'none', cursor: 'pointer' }}>삭제</button>
                       </div>
+                      )}
                     </div>
                   )
                 })}
@@ -720,6 +746,7 @@ const emptyForm = {
   phone: '', email: '', address: '', locationDetail: '', shuttleInfo: '', naverMapLink: '', kakaoMapLink: '', intro: '', mottoText: '', mottoReference: '', vision: '', mission: '', logoUrl: '', heroImageUrl: '', buildingImageUrl: '', buildingImagePos: '50% 50%', buildingImageShape: 'portrait' as 'portrait' | 'landscape',
   metaTitle: '', metaDesc: '',
   kakaoLink: '', youtubeLink: '', sermonPlaylistUrl: '', instagramLink: '', bandLink: '',
+  snsFloating: false as boolean, // SNS 플로팅 버튼(2026-12-08)
   youtubeVideoId: '', latestSermonTitle: '', latestSermonSpeaker: '', sermonExcerpt: '',
 }
 
@@ -1027,6 +1054,8 @@ export default function BuilderPage({ onBack }: Props) {
   // 가장 최근 주보 설교(2026-12-04): "주보와 연동"인데 이번 주 말씀 칸이 그보다 옛날이면 이걸 칸에 보여 줌(홈페이지에 실제로 나가는 내용)
   const [bulletinSermon, setBulletinSermon] = useState<WeeklySermon | null>(null)
   const [bulletinNews, setBulletinNews] = useState<BulletinNewsRow[]>([]) // 주보에서 가져온 교회 소식(목록 표시용)
+  // 주보 편집 "종이 주보"에서 올린 파일(2026-12-08): 홈페이지 "교회 주보"에 자동으로 같이 나옴 → 매주 업데이트 목록에도 [주보 편집] 표시로 보여 줌
+  const [adminPaperFiles, setAdminPaperFiles] = useState<{ id: string; date: string; title: string; fileUrl: string; fileType: string; images: string[] }[]>([])
   const [bulletinDefaultsOwner, setBulletinDefaultsOwner] = useState<string | null>(null)
   const prefilledFor = useRef<string | null>(null)
   // 운영자가 먼저 만들고 아직 교회 계정을 연결하지 않은 사이트(2026-11-17): 소유자가 운영자 계정이라
@@ -1041,17 +1070,23 @@ export default function BuilderPage({ onBack }: Props) {
     setBulletinDefaultsOwner(null)
     setBulletinNews([])
     setBulletinSermon(null)
+    setAdminPaperFiles([])
     if (currentPending) return
     fetchOwnerData(currentOwnerId).then(o => {
       if (cancelled) return
+      setAdminPaperFiles(o.paperFiles || [])
       setBulletinDefaults(builderDefaultsFromBulletin(o))
       setBulletinSermon(latestBulletinSermon(o))
-      setBulletinNews(o.list.map(x => ({
-        id: x.id, date: String(x.data.date || ''),
-        titles: (Array.isArray(x.data.announcements) ? x.data.announcements : [])
+      setBulletinNews(o.list.map(x => {
+        const ann = (Array.isArray(x.data.announcements) ? x.data.announcements : [])
           .filter((a: { title?: string; content?: string }) => String(a?.title || '').trim() || String(a?.content || '').trim())
-          .map((a: { title?: string; content?: string }) => String(a?.title || a?.content || '').trim().slice(0, 40)),
-      })).filter(r => r.titles.length > 0))
+        return {
+          id: x.id, date: String(x.data.date || ''),
+          titles: ann.map((a: { title?: string; content?: string }) => String(a?.title || a?.content || '').trim().slice(0, 40)),
+          lines: ann.map((a: { title?: string; content?: string }) => ({ title: String(a?.title || '').trim(), content: String(a?.content || '').trim() })),
+          notice: String(x.data.announcementsIntro || '').trim(),
+        }
+      }).filter(r => r.titles.length > 0 || r.notice))
       setBulletinDefaultsOwner(currentOwnerId)
     })
     return () => { cancelled = true }
@@ -1778,6 +1813,7 @@ export default function BuilderPage({ onBack }: Props) {
       sermonPlaylistUrl: site.sermonPlaylistUrl || '',
       instagramLink: site.instagramLink || '',
       bandLink: site.bandLink || '',
+      snsFloating: site.snsFloating === true,
       youtubeVideoId: site.youtubeVideoId || '',
       latestSermonTitle: site.latestSermonTitle || '',
       latestSermonSpeaker: site.latestSermonSpeaker || '',
@@ -1975,6 +2011,7 @@ export default function BuilderPage({ onBack }: Props) {
     sermonPlaylistUrl: form.sermonPlaylistUrl.trim(),
     instagramLink: form.instagramLink,
     bandLink: form.bandLink,
+    snsFloating: form.snsFloating,
     youtubeVideoId: form.youtubeVideoId ? extractYoutubeId(form.youtubeVideoId) : '',
     introVideoEnabled,
     sermonDisplayMode,
@@ -2047,6 +2084,13 @@ export default function BuilderPage({ onBack }: Props) {
         const prevSite = projects.find(p => p.slug === selectedProject)
         const patch = await replaceInlineImages(buildSitePatch(), uid)
         await updateChurchSite(selectedProject, patch)
+        // 저장한 사람 기록(2026-12-08): churchSiteSaves/{주소}/logs/{자동} = 누가(로그인한 아이디) · 언제 · 바꾼 칸 이름.
+        // 이메일은 남기지 않음(아무나 읽을 수 있는 칸이라). 배포 알림 메일이 아이디로 이름·이메일을 찾아 "지난 배포 이후 저장한 사람"에 적음. 실패해도 저장엔 영향 없음
+        try {
+          const prevRec = (prevSite || {}) as unknown as Record<string, unknown>
+          const changed = Object.entries(patch as Record<string, unknown>).filter(([k, v]) => JSON.stringify(v ?? null) !== JSON.stringify(prevRec[k] ?? null)).map(([k]) => k)
+          addDoc(collection(db, 'churchSiteSaves', selectedProject, 'logs'), { uid, ownerId: currentOwnerId || '', changed: changed.slice(0, 60), createdAt: serverTimestamp() }).catch(() => {})
+        } catch { /* 기록 실패는 저장과 무관 */ }
         // 주보와 함께 쓰는 교회: 이번에 고친 교회 정보 항목의 시각 기록(실패해도 저장엔 영향 없음)
         try { if (!currentPending && currentOwnerId) recordEdits(currentOwnerId, 'site', siteShared(patch)).catch(() => {}) } catch { /* 기록 실패는 저장과 무관 */ }
         // 유튜브 채널·지난 설교 재생목록 주소를 바꿨으면 그 영상 목록을 바로 새로 받아 사이트 데이터에 저장해 둠(실패해도 저장엔 영향 없음)
@@ -2805,8 +2849,7 @@ export default function BuilderPage({ onBack }: Props) {
             // 교회 주보(종이 주보): 교회 계정에 저장(paperJubos/{계정}) — 홈페이지를 저장하지 않아도 씀.
             // 운영자가 대신 만들고 계정 연결 전인 사이트는 계정이 없어 site_{주소}로 저장. 준비중 잠금은 PaperJuboGate
             <div className="animate-in fade-in slide-in-from-bottom-3 duration-500" style={{ marginBottom: 24 }}>
-              {/* 주보 편집에서 올린 종이 주보 목록(최근 5개 + 전체 보기) — 준비중 잠금 밖이라 지금도 씀 */}
-              <PaperUploadList ownerId={currentPending ? null : (currentOwnerId || null)} viewerUid={uid || null} />
+              {/* 올린 종이 주보 목록은 뺌(2026-12-08): 만드는 화면에선 쓸 데가 없었음. 올린 주보는 매주 업데이트 › 교회 주보에서 함께 보임 */}
               <PaperJuboGate
                 storeKey={currentPending && selectedProject ? `site_${selectedProject}` : (currentOwnerId || '')}
                 ownerId={currentPending ? null : currentOwnerId}
@@ -3489,6 +3532,24 @@ export default function BuilderPage({ onBack }: Props) {
                       </span>
                     </label>
                     */}
+                    {/* 주보 편집에서 올린 종이 주보(2026-12-08): 저장 없이 홈페이지에 자동으로 나옴. 지우기·바꾸기는 주보 편집에서 */}
+                    {(() => {
+                      const urls = new Set(paperBulletins.flatMap((p) => [p.fileUrl, ...(p.images || [])]))
+                      const rows = effectiveSource === 'website' ? [] : adminPaperFiles.filter((p) => !urls.has(p.fileUrl))
+                      return rows.length > 0 && (
+                        <div style={{ marginTop: 16, border: `1px solid ${THEME.border}`, borderRadius: 10, overflow: 'hidden' }}>
+                          {rows.map((p, i) => (
+                            <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderTop: i ? `1px solid ${THEME.border}` : 'none', fontSize: 13 }}>
+                              <span style={{ color: THEME.muted, width: 84, flexShrink: 0 }}>{p.date.replace(/-/g, '.')}</span>
+                              <span style={{ flex: 1, minWidth: 0, fontWeight: 600, color: THEME.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</span>
+                              <span style={{ fontSize: 11, fontWeight: 800, color: '#1D4ED8', background: '#EFF6FF', borderRadius: 6, padding: '2px 8px', whiteSpace: 'nowrap' }}>주보 편집에서 올림</span>
+                              <span style={{ fontSize: 11, fontWeight: 700, color: THEME.navy, background: THEME.skyLight, borderRadius: 6, padding: '2px 8px', textTransform: 'uppercase' }}>{p.fileType === 'images' ? `사진 ${p.images.length || 1}장` : p.fileType}</span>
+                              <a href={p.fileUrl} target="_blank" rel="noopener noreferrer" style={{ color: THEME.sky, fontSize: 12 }}>열기</a>
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    })()}
                     {paperBulletins.length > 0 && (
                       <div style={{ marginTop: 16, border: `1px solid ${THEME.border}`, borderRadius: 10, overflow: 'hidden' }}>
                         {paperBulletins.map((p, i) => (
@@ -3513,7 +3574,7 @@ export default function BuilderPage({ onBack }: Props) {
                         ))}
                       </div>
                     )}
-                    <p style={{ fontSize: 12, color: THEME.muted, marginTop: 10 }}>파일을 올리거나 지운 뒤 '저장'을 눌러야 홈페이지에 반영돼요.</p>
+                    <p style={{ fontSize: 12, color: THEME.muted, marginTop: 10 }}>파일을 올리거나 지운 뒤 '저장'을 눌러야 홈페이지에 반영돼요. <b>주보 편집에서 올림</b> 표시는 주보 편집 '종이 주보'에서 올린 파일로, 저장하지 않아도 홈페이지에 나와요(지우기는 주보 편집에서).</p>
                   </div>
                   {/* 온라인 주보 메뉴 보이기(2026-11-17): 온라인 주보를 쓰지 않거나 홈페이지에 안 보이게 하고 싶은 교회용.
                       온라인 주보가 하나도 없으면 켜 있어도 메뉴는 자동으로 안 보임 */}
@@ -4133,6 +4194,17 @@ export default function BuilderPage({ onBack }: Props) {
                       <Field label="카카오채널 링크" placeholder="https://pf.kakao.com/..." value={form.kakaoLink} onChange={v => update('kakaoLink', v)} />
                       <Field label="인스타그램 링크" placeholder="https://instagram.com/..." value={form.instagramLink} onChange={v => update('instagramLink', v)} hint={bulletinHint('instagramLink')} action={bulletinLoad('instagramLink')} />
                       <Field label="네이버 밴드 링크" placeholder="https://band.us/band/..." value={form.bandLink} onChange={v => update('bandLink', v)} />
+                      {/* SNS 플로팅 버튼(2026-12-08): 켜면 홈페이지 모든 화면 오른쪽 아래에 위 SNS 버튼이 따라다님 */}
+                      <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '14px 16px', borderRadius: 12, border: `1px solid ${THEME.border}`, background: form.snsFloating ? '#EFF6FF' : '#F8FAFC', cursor: 'pointer' }}>
+                        <span>
+                          <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: THEME.navy }}>플로팅 버튼 표시하기</span>
+                          <span style={{ display: 'block', marginTop: 2, fontSize: 12.5, color: '#64748B' }}>홈페이지 모든 화면 오른쪽 아래에 SNS 버튼이 따라다녀요</span>
+                        </span>
+                        <span role="switch" aria-checked={form.snsFloating} style={{ position: 'relative', flexShrink: 0, width: 44, height: 26, borderRadius: 999, background: form.snsFloating ? '#2563EB' : '#CBD5E1', transition: 'background .2s' }}>
+                          <span style={{ position: 'absolute', top: 3, left: form.snsFloating ? 21 : 3, width: 20, height: 20, borderRadius: 999, background: 'white', boxShadow: '0 1px 3px rgba(0,0,0,.2)', transition: 'left .2s' }} />
+                        </span>
+                        <input type="checkbox" checked={form.snsFloating} onChange={e => { const on = e.target.checked; setForm(p => ({ ...p, snsFloating: on })) }} style={{ display: 'none' }} />
+                      </label>
                     </div>
                   </div>
                 </div>

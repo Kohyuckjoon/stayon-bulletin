@@ -6,7 +6,7 @@ import { KakaoChannelButton } from "../components/KakaoChannelButton";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   doc, getDoc, updateDoc, serverTimestamp, collection, query,
-  where, orderBy, getDocs, limit, writeBatch, addDoc
+  where, orderBy, getDocs, limit, writeBatch, addDoc, setDoc
 } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import { Button } from "../components/ui/button";
@@ -18,10 +18,10 @@ import { ShareEditorsDialog } from "../components/ShareEditorsDialog";
 import { getChurchSitesByOwner } from "../../utils/churchSite"; // 편집자: 공유해 준 계정의 홈페이지 여부(2026-12-02)
 import { SidebarItem } from "../components/EditorSidebar"; // 교회 이름에 마우스 올리면 로그아웃 메뉴
 import {
-  Plus, FileText, History as HistoryIcon, LogOut, Calendar, Eye, Smartphone, Download, Send,
+  Plus, FileText, History as HistoryIcon, LogOut, Calendar, Eye, Pencil, Smartphone, Download, Send,
   CheckCircle2, BookOpen, Globe, Copy, Zap, ChevronRight, ShieldCheck, Lock, Megaphone,
   X, Sparkles, Youtube, ExternalLink, ChevronLeft, Briefcase, ChevronDown, MapPin, Music2,
-  Clapperboard, Users, ImagePlus, HeartHandshake,
+  Clapperboard, Users, ImagePlus, HeartHandshake, Settings, MoreHorizontal,
 } from "lucide-react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
@@ -86,6 +86,35 @@ export function AdminDashboard() {
   // 주보 편집 공유(2026-11-29): 나에게 공유된 부서 목록 · 공유 설정 창
   const [sharedWithMe, setSharedWithMe] = useState<SharedAccount[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
+  // 구 버전 / 새 버전 화면 고르기(2026-12-08): 오른쪽 위 버튼으로 바꾸고, 이 브라우저에 기억.
+  // "old" = 오늘 배치를 바꾸기 전 카드 화면(숫자 카드 · 버튼 카드 · 게시 중 주보 · QR 순서), "new" = A안(이번 주 주보 중심) + 휴대폰 압축 화면
+  // 2026-12-08 수정: 화면 버전은 "지금 들어가 있는 주보 계정"별로 따로 기억(내 계정 / 공유받은 부서 각각).
+  // 공유받은 계정 문서(users/{그 교회 uid})는 규칙상 쓸 수 없어서, 내 문서 users/{내 uid}.dashUiByAccount.{주보 계정 uid} 에 저장.
+  // 브라우저 기억 칸도 adminDashUi:{내 uid}:{주보 계정 uid}. 한 번도 고르지 않은 계정은 구 버전(지금까지 쓰던 화면)으로 시작
+  const uiKey = () => `adminDashUi:${auth.currentUser?.uid || ""}:${actingUid()}`;
+  const [uiVersion, setUiVersion] = useState<"new" | "old">(() => { try { return auth.currentUser && localStorage.getItem(uiKey()) === "new" ? "new" : "old"; } catch { return "old"; } });
+  const isNew = uiVersion === "new";
+  // 화면 전환(2026-12-08): 다시 그리지 않고(카드 슬라이드 · 흐르는 띠 상태 유지) 살짝 흐려졌다가 → 바뀐 배치가 아래에서 스르륵 올라옴
+  const uiBodyRef = useRef<HTMLDivElement>(null);
+  const uiSwitching = useRef(false);
+  const pickUi = (v: "new" | "old") => {
+    if (v === uiVersion || uiSwitching.current) return;
+    try { if (auth.currentUser) localStorage.setItem(uiKey(), v); } catch { /* 저장 안 되면 이번만 */ }
+    // 주보 계정별 기억(2026-12-08): 다른 컴퓨터·브라우저에서도 같은 화면. 내 계정 설정과 공유받은 계정 설정이 섞이지 않음
+    const me = auth.currentUser?.uid;
+    if (me) setDoc(doc(db, "users", me), { dashUiByAccount: { [actingUid()]: v } }, { merge: true }).catch(() => { /* 실패해도 이 브라우저에는 기억됨 */ });
+    const el = uiBodyRef.current;
+    if (!el || typeof el.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { setUiVersion(v); return; }
+    uiSwitching.current = true;
+    el.animate([{ opacity: 1, transform: "translateY(0)" }, { opacity: 0, transform: "translateY(-6px)" }], { duration: 160, easing: "ease-in", fill: "forwards" })
+      .finished.then(() => {
+        setUiVersion(v);
+        requestAnimationFrame(() => {
+          el.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "translateY(0)" }], { duration: 380, easing: "cubic-bezier(.22,1,.36,1)", fill: "forwards" })
+            .finished.finally(() => { el.getAnimations().forEach((a) => a.cancel()); uiSwitching.current = false; });
+        });
+      }).catch(() => { setUiVersion(v); uiSwitching.current = false; });
+  };
   const actingShared = isActingShared();
   // 편집자 계정(2026-12-02): 교회·부서 없이 공유받은 주보만 편집하는 계정(users/{내 uid}.accountType === "editor")
   // → 늘 공유받은 주보로 들어가고, 공유받은 주보가 하나도 없으면 안내 화면
@@ -100,7 +129,17 @@ export function AdminDashboard() {
     if (!u) return;
     Promise.all([
       fetchSharedWithMe(),
-      getDoc(doc(db, "users", u.uid)).then((d) => { setEditorWebsiteAllowed(d.data()?.websiteAllowed === true); return d.data()?.accountType === "editor"; }).catch(() => false),
+      getDoc(doc(db, "users", u.uid)).then((d) => {
+        setEditorWebsiteAllowed(d.data()?.websiteAllowed === true);
+        // 지금 들어가 있는 주보 계정의 화면 버전(구/신) 적용(2026-12-08)
+        // 저장된 값 → 없으면 이 브라우저 칸 → 없으면 구 버전. (내 계정일 때만 오늘 잠깐 쓰던 dashUi 칸도 이어서 인정)
+        const acting = actingUid();
+        const saved = d.data()?.dashUiByAccount?.[acting] ?? (acting === u.uid ? d.data()?.dashUi : undefined);
+        let local: string | null = null; try { local = localStorage.getItem(uiKey()); } catch { /* 무시 */ }
+        const v = saved === "old" || saved === "new" ? saved : local === "new" ? "new" : "old";
+        setUiVersion(v); try { localStorage.setItem(uiKey(), v); } catch { /* 무시 */ }
+        return d.data()?.accountType === "editor";
+      }).catch(() => false),
     ]).then(([list, editor]) => {
       setSharedWithMe(list);
       setIsEditorAccount(editor);
@@ -311,13 +350,50 @@ export function AdminDashboard() {
 
   const statusUI = getPremiumStatusUI();
 
+  // 주보 복사(2026-12-08, 새 버전 화면): /admin/history의 [복사]와 같은 방식(내용 그대로 + 제목 "(복사본)" + 임시 저장 상태).
+  // 다른 점: 편집 화면으로 바로 넘어가지 않고, 최근 주보 맨 위에 복사본이 생기며 기존 주보가 아래로 밀려 내려가는 걸 보여 줌
+  const [copyingId, setCopyingId] = useState<string | null>(null);
+  const [freshId, setFreshId] = useState<string | null>(null);
+  const handleCopy = async (bulletin: any) => {
+    const uid = actingUid();
+    if (!uid || copyingId) return;
+    if (isExpired) { toast.error("이용 기간이 끝나서 복사할 수 없어요."); return; }
+    setCopyingId(bulletin.id);
+    try {
+      const { id: _id, createdAt: _c, views: _v, publishedAt: _p, ...copiedData } = bulletin;
+      void _id; void _c; void _v; void _p;
+      const ref = await addDoc(collection(db, "bulletins"), {
+        ...copiedData,
+        title: `${copiedData.title || "주보"} (복사본)`,
+        status: "draft",
+        views: 0,
+        createdAt: serverTimestamp(),
+        authorId: uid,
+      });
+      await fetchBulletinsData(uid);
+      setFreshId(ref.id);
+      window.setTimeout(() => setFreshId((cur) => (cur === ref.id ? null : cur)), 4000);
+      toast.success(`"${bulletin.title || "주보"}" 복사본을 만들었어요. 게시 전이라 성도 화면은 그대로예요.`, {
+        action: { label: "바로 고치기", onClick: () => navigate(`/admin/editor/${ref.id}`) },
+      });
+    } catch (error) {
+      console.error("복사 오류:", error);
+      toast.error("주보 복사 중 오류가 발생했습니다.");
+    } finally {
+      setCopyingId(null);
+    }
+  };
+
   const fetchBulletinsData = async (uid: string) => {
     try {
       setIsLoading(true);
       const bulletinsRef = collection(db, "bulletins");
       const recentQuery = query(bulletinsRef, where("authorId", "==", uid), orderBy("date", "desc"), limit(5));
       const recentSnap = await getDocs(recentQuery);
-      setRecentBulletins(recentSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+      // 같은 날짜(복사본 등)는 나중에 만든 것이 위로(2026-12-08)
+      const ms = (v: any) => (v && typeof v.toMillis === "function" ? v.toMillis() : 0);
+      setRecentBulletins(recentSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as any))
+        .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || ms(b.createdAt) - ms(a.createdAt)));
 
       const publishedQuery = query(bulletinsRef, where("authorId", "==", uid), where("status", "==", "published"), orderBy("publishedAt", "desc"), limit(1));
       const publishedSnap = await getDocs(publishedQuery);
@@ -518,15 +594,35 @@ export function AdminDashboard() {
   }, [showFeatureUpdate, featureUpdateMessage]);
 
   const stats = [
-    { label: "전체 주보", value: recentBulletins.length.toString(), icon: <FileText className="w-6 h-6" />, color: "from-blue-500 to-blue-600" },
-    { label: "이번 달 조회수", value: (userData?.monthlyViews || 0).toLocaleString(), icon: <Eye className="w-6 h-6" />, color: "from-purple-500 to-purple-600" },
-    { label: "이용 만료까지", value: daysLeft !== null ? (daysLeft <= 0 ? "만료" : `${daysLeft}일`) : "계산 중", icon: <Calendar className="w-6 h-6" />, color: daysLeft !== null && daysLeft <= 3 ? "from-red-500 to-orange-600" : (daysLeft !== null && daysLeft <= 7 ? "from-emerald-500 to-teal-600" : "from-blue-500 to-indigo-600") }
+    { label: "전체 주보", value: recentBulletins.length.toString(), icon: <FileText className="w-6 h-6" />, color: "bg-blue-600" },
+    { label: "이번 달 조회수", value: (userData?.monthlyViews || 0).toLocaleString(), icon: <Eye className="w-6 h-6" />, color: "bg-violet-600" },
+    { label: "이용 만료까지", value: daysLeft !== null ? (daysLeft <= 0 ? "만료" : `${daysLeft}일`) : "계산 중", icon: <Calendar className="w-6 h-6" />, color: daysLeft !== null && daysLeft <= 3 ? "bg-red-500" : (daysLeft !== null && daysLeft <= 7 ? "bg-emerald-500" : "bg-blue-600") }
   ];
 
   const currentNotice = bannerNotices.length > 0 ? bannerNotices[currentSlideIndex] : null;
 
+  // 바로가기 목록(2026-12-08): 넓은 화면 왼쪽 사이드바와 좁은 화면(휴대폰) 위쪽 [바로가기] 메뉴가 같은 목록을 씀
+  const shortcuts: { icon: React.ReactNode; label: string; sub: string; soon?: boolean; disabled?: boolean; go: () => void }[] = [
+            // 두 줄(2026-11-25): 위 = 이름, 아래 = 짧은 설명(준비중 · 새 창 등) — 오른쪽에 작은 꼬리표를 붙이지 않아 좁아 보이지 않게
+            // 편집자 계정(주보 편집 전용)은 홈페이지 관련 바로가기를 숨김(2026-12-02)
+            ...(hideWebsite ? [] : [{ icon: <Globe className="w-4 h-4" />, label: "교회 홈페이지 편집", sub: "새 탭으로 열려요 ↗", go: () => openBuilder("/website-builder") }]),
+            // 종이 주보 만들기 → 홈페이지 편집 화면의 "교회 주보"(올린 종이 주보 목록 + 종이 주보 디자인)로 바로(2026-11-25)
+            ...(hideWebsite ? [] : [{ icon: <FileText className="w-4 h-4" />, label: "종이 주보 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/website-builder?mode=paper") }]),
+            // 인스타 이미지 만들기(2026-12-02): 찬양 콘티 · 예배 안내 등 글자만 넣고 PNG로 내려받기 — 2026-12-08: 설교 쇼츠보다 위로 올림
+            { icon: <ImagePlus className="w-4 h-4" />, label: "인스타 이미지 만들기", sub: "찬양 콘티 · 예배 안내 이미지", go: () => openBuilder("/admin/insta") },
+            // 설교 쇼츠 만들기(2026-11-29): 유튜브 설교로 1분 쇼츠. 지금은 준비중(운영자만 풀어서 사용)
+            { icon: <Clapperboard className="w-4 h-4" />, label: "설교 쇼츠 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/admin/shorts") },
+            // 러브링(2026-12-02): 운영자가 허용한 교회에만 보임 → 셋팅 · 관리자 화면(새 탭)
+            ...(loveringIds.length ? [{ icon: <HeartHandshake className="w-4 h-4" />, label: "러브링 프로젝트", sub: "셋팅 · 관리 화면 ↗", go: openLovering }] : []),
+            { icon: <MapPin className="w-4 h-4" />, label: "수련회 장소 찾기", sub: "새 창으로 열려요 ↗", go: () => window.open("https://place.stayon-platform.com/venues", "_blank", "noopener,noreferrer") },
+            { icon: <Briefcase className="w-4 h-4" />, label: "외부사역팀 섭외", sub: "새 창으로 열려요 ↗", go: () => window.open("https://place.stayon-platform.com/teams", "_blank", "noopener,noreferrer") },
+            // 청빙 게시판: 잠시 숨김(2026-11-25). 다시 보이려면 아래 줄 주석 해제
+            // { icon: jobBoardEnabled ? <Briefcase className="w-4 h-4" /> : <Lock className="w-4 h-4" />, label: "청빙 게시판", sub: jobBoardEnabled ? "사역자 채용 공고" : "준비중이에요", soon: !jobBoardEnabled, disabled: !jobBoardEnabled, go: () => navigate("/jobs", { state: { from: "admin" } }) },
+            ];
+
   return (
-    <div className="ad-root min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 font-sans">
+    <div className="ad-root min-h-screen bg-[#F6F8FB] font-sans">
+      {/* 2026-12-08: 형광 그라데이션(파랑→보라)이 "AI가 만든 티"가 나서 대시보드 전체를 단색으로 바꿈 */}
       {/* 홍보 팝업(/super > 홍보 팝업에서 켜고 끔) */}
       <PromoPopup />
       <style>{`
@@ -634,123 +730,24 @@ export function AdminDashboard() {
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" sideOffset={8} className="rounded-2xl border-0 shadow-xl p-2 w-64 bg-white">
-                  {/* 종이 주보 만들기(2026-11-24): 홈페이지 없이도 종이 주보를 만드는 화면. 지금은 준비중(들어가면 흐린 미리보기) */}
-                  <DropdownMenuItem
-                    onClick={() => navigate("/admin/paper-jubo")}
-                    className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50"
-                  >
-                    <div className="w-9 h-9 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0">
-                      <FileText className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-sm text-slate-900">종이 주보 만들기</p>
-                      <p className="text-[11px] text-slate-400 truncate">A4 접는 주보 · PDF 내려받기</p>
-                    </div>
-                    <span className="text-[9px] font-black tracking-wider text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-full shrink-0">준비중</span>
-                  </DropdownMenuItem>
-
-                  {/* 러브링(2026-12-02): 운영자가 허용한 교회에만 보임 */}
-                  {loveringIds.length > 0 && (
-                    <DropdownMenuItem onClick={openLovering} className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50">
-                      <div className="w-9 h-9 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0">
-                        <HeartHandshake className="w-4 h-4" />
-                      </div>
+                  {/* 2026-12-08: 왼쪽 사이드바 바로가기와 같은 목록(인스타 이미지 만들기 · 설교 쇼츠 등). 예전 목록은 git 기록에 있음 */}
+                  {shortcuts.map((x) => (
+                    <DropdownMenuItem key={x.label} disabled={x.disabled} onClick={x.go} className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50">
+                      <div className="w-9 h-9 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0">{x.icon}</div>
                       <div className="flex-1 min-w-0">
-                        <p className="font-bold text-sm text-slate-900">러브링 프로젝트</p>
-                        <p className="text-[11px] text-slate-400 truncate">셋팅 · 관리 화면</p>
+                        <p className="font-bold text-sm text-slate-900 truncate">{x.label}</p>
+                        <p className={`text-[11px] truncate ${x.soon ? "text-amber-500 font-semibold" : "text-slate-400"}`}>{x.sub}</p>
                       </div>
                     </DropdownMenuItem>
-                  )}
-
-                  {/* 1) 수련회 장소 찾기: 항상 이용 가능, 외부 링크로 새 탭 오픈 */}
-                  <DropdownMenuItem
-                    onClick={() => window.open("https://place.stayon-platform.com/venues", "_blank", "noopener,noreferrer")}
-                    className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50"
-                  >
-                    <div className="w-9 h-9 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 shrink-0">
-                      <MapPin className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-sm text-slate-900">수련회 장소 찾기</p>
-                      <p className="text-[11px] text-slate-400 truncate">STAYON 수련회 장소 둘러보기</p>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                  </DropdownMenuItem>
-
-                  {/* 2) 외부사역팀 섭외: 항상 이용 가능, 외부 링크로 새 탭 오픈 */}
-                  <DropdownMenuItem
-                    onClick={() => window.open("https://place.stayon-platform.com/teams", "_blank", "noopener,noreferrer")}
-                    className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50"
-                  >
-                    <div className="w-9 h-9 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600 shrink-0">
-                      <Briefcase className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-sm text-slate-900">외부사역팀 섭외</p>
-                      <p className="text-[11px] text-slate-400 truncate">STAYON 에서 섭외하기</p>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                  </DropdownMenuItem>
-
-                  
-
-                  {/* 3) 합주실/연습실 찾기: 항상 이용 가능, 외부 링크로 새 탭 오픈 */}
-                  <DropdownMenuItem
-                    onClick={() => window.open("https://place.stayon-platform.com/teams?category=bandroom", "_blank", "noopener,noreferrer")}
-                    className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50"
-                  >
-                    <div className="w-9 h-9 rounded-xl bg-rose-50 flex items-center justify-center text-rose-600 shrink-0">
-                      <Music2 className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-sm text-slate-900">합주실/연습실 찾기</p>
-                      <p className="text-[11px] text-slate-400 truncate">STAYON 에서 합주실·연습실 둘러보기</p>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                  </DropdownMenuItem>
-
-                  {/* 교회 사이트 제작: 오픈(2026-11-25) — 홈페이지 편집 화면(/website-builder)으로 이동. 편집자 계정은 숨김(2026-12-02) */}
-                  {!hideWebsite && <DropdownMenuItem
-                    onClick={() => openBuilder("/website-builder")}
-                    className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50"
-                  >
-                    <div className="w-9 h-9 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0">
-                      <Globe className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-sm text-slate-900">교회 사이트 제작</p>
-                      <p className="text-[11px] text-slate-400 truncate">주보 내용으로 우리 교회 홈페이지 만들기</p>
-                    </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                  </DropdownMenuItem>}
-
-                  {/* 4) 청빙 게시판: 기존 기능 플래그(jobBoardEnabled)를 그대로 따름 — 켜지면 활성, 꺼지면 자물쇠+비활성 */}
-                  {jobBoardEnabled ? (
-                    <DropdownMenuItem
-                      onClick={() => navigate("/jobs", { state: { from: "admin" } })}
-                      className="rounded-xl px-2.5 py-2.5 gap-3 cursor-pointer focus:bg-blue-50"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0">
-                        <Briefcase className="w-4 h-4" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-bold text-sm text-slate-900">청빙 게시판</p>
-                        <p className="text-[11px] text-slate-400 truncate">사역자 채용 공고 보기</p>
-                      </div>
-                    </DropdownMenuItem>
-                  ) : (
-                    <DropdownMenuItem disabled className="rounded-xl px-2.5 py-2.5 gap-3">
-                      <div className="w-9 h-9 rounded-xl bg-gray-100 flex items-center justify-center text-gray-400 shrink-0">
-                        <Lock className="w-4 h-4" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-bold text-sm text-gray-400">청빙 게시판</p>
-                        <p className="text-[11px] text-gray-300 truncate">서비스 준비 중입니다</p>
-                      </div>
-                    </DropdownMenuItem>
-                  )}
+                  ))}
                 </DropdownMenuContent>
               </DropdownMenu>
+
+              {/* 구 버전 / 새 버전 고르기(2026-12-08) */}
+              <div className="hidden sm:flex items-center rounded-xl bg-slate-100 p-1 text-[12.5px] font-bold" role="group" aria-label="화면 버전">
+                <button type="button" onClick={() => pickUi("old")} className={`relative rounded-lg px-3 py-1.5 text-[12.5px] transition-colors duration-300 ${!isNew ? "text-slate-900" : "text-slate-500 hover:text-slate-800"}`}>{!isNew && <motion.span layoutId="uiPillPc" className="absolute inset-0 rounded-lg bg-white shadow-sm" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}<span className="relative">구 버전</span></button>
+                <button type="button" onClick={() => pickUi("new")} className={`relative rounded-lg px-3 py-1.5 text-[12.5px] transition-colors duration-300 ${isNew ? "text-blue-600" : "text-slate-500 hover:text-slate-800"}`}>{isNew && <motion.span layoutId="uiPillPc" className="absolute inset-0 rounded-lg bg-white shadow-sm" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}<span className="relative">새 버전</span></button>
+              </div>
 
               <Button variant="outline" onClick={() => window.open(fixedViewUrl, "_blank")} className="rounded-xl h-10 px-4 hidden sm:flex border-slate-200 bg-slate-50/50 text-slate-700 font-bold hover:bg-slate-100 hover:text-blue-600 text-xs">
                 주보 미리보기
@@ -784,10 +781,11 @@ export function AdminDashboard() {
       <ShareEditorsDialog open={shareOpen} onOpenChange={setShareOpen} churchName={String(userData?.churchName || "")} department={String(userData?.department || "")} />
       {actingShared && (
         <div className="container mx-auto max-w-5xl px-4 pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-100 bg-blue-50 px-4 py-2.5">
-            <p className="text-[13px] font-bold text-blue-800">{/* 편집자 계정이면 지금 로그인한 계정을 같이 보여 줌(2026-12-03) — 위 교회 이름은 공유해 준 교회라 헷갈림 */}{isEditorAccount && <span className="mr-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-black text-violet-600 ring-1 ring-violet-200">편집자 · {auth.currentUser?.email}</span>}{isOperatorEmail(auth.currentUser?.email) && !sharedWithMe.some((x) => x.ownerUid === actingUid()) ? "운영자로 " : "공유받은 "}<span className="text-blue-600">{[userData?.churchName, userData?.department].filter(Boolean).join(" ") || "부서"}</span> 주보를 편집하고 있어요.</p>
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-blue-100 bg-blue-50 px-3.5 py-2 sm:flex-wrap sm:px-4 sm:py-2.5">
+            {/* 휴대폰(2026-12-08): 안내 문구와 버튼을 한 줄로 */}
+            <p className="min-w-0 flex-1 break-keep text-[12.5px] font-bold leading-snug text-blue-800 sm:flex-none sm:text-[13px]">{/* 편집자 계정이면 지금 로그인한 계정을 같이 보여 줌(2026-12-03) — 위 교회 이름은 공유해 준 교회라 헷갈림 */}{isEditorAccount && <span className="mr-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-black text-violet-600 ring-1 ring-violet-200">편집자 · {auth.currentUser?.email}</span>}{isOperatorEmail(auth.currentUser?.email) && !sharedWithMe.some((x) => x.ownerUid === actingUid()) ? "운영자로 " : "공유받은 "}<span className="text-blue-600">{[userData?.churchName, userData?.department].filter(Boolean).join(" ") || "부서"}</span> 주보를 편집하고 있어요.</p>
             {/* 편집자 계정은 자기 주보가 없어서 "내 계정으로 돌아가기"를 숨김(2026-12-02) */}
-            {!isEditorAccount && <button type="button" onClick={() => switchAccount(null)} className="rounded-full bg-white px-3 py-1 text-[12px] font-bold text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100">내 계정으로 돌아가기</button>}
+            {!isEditorAccount && <button type="button" onClick={() => switchAccount(null)} className="shrink-0 whitespace-nowrap rounded-full bg-white px-3 py-1 text-[12px] font-bold text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100"><span className="sm:hidden">내 계정으로</span><span className="hidden sm:inline">내 계정으로 돌아가기</span></button>}
           </div>
         </div>
       )}
@@ -807,25 +805,30 @@ export function AdminDashboard() {
           {!actingShared && <SidebarItem icon={<Zap className="w-[17px] h-[17px]" />} label="결제 관리" sub="요금제 · 카드 · 정기결제" on={false} onClick={() => navigate("/admin/billing")} />}
         </div>
 
+        {/* 설정(2026-12-08): 대시보드 화면 버전(구 버전 / 신 버전) 고르기. 고른 값은 이 아이디에 저장 */}
+        <p style={{ margin: "18px 6px 8px", fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", color: "#94A3B8" }}>설정</p>
+        <div style={{ background: "#EEF1F5", borderRadius: 18, padding: 6, border: "1px solid #E2E8F0" }}>
+          <div className="flex items-center gap-3 px-3.5 pb-2 pt-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-500 shadow-[0_1px_2px_rgba(0,0,0,.06)]"><Settings className="w-[17px] h-[17px]" /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13.5px] font-bold text-slate-700">화면 UI</span>
+              <span className="mt-0.5 block truncate text-[11px] font-semibold text-slate-400">지금 보는 계정에만 적용돼요</span>
+            </span>
+          </div>
+          <div className="relative grid grid-cols-2 gap-1 rounded-xl bg-white/70 p-1">
+            {([["old", "구 버전"], ["new", "신 버전"]] as const).map(([v, label]) => (
+              <button key={v} type="button" onClick={() => pickUi(v)}
+                className={`relative rounded-lg py-2 text-[12.5px] font-bold transition-colors ${uiVersion === v ? "text-white" : "text-slate-500 hover:text-slate-800"}`}>
+                {uiVersion === v && <motion.span layoutId="uiPillSide" className="absolute inset-0 rounded-lg bg-blue-600 shadow-sm" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+                <span className="relative">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
         <p style={{ margin: "18px 6px 8px", fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", color: "#94A3B8" }}>바로가기</p>
         <div className="ad-panel" style={{ display: "flex", flexDirection: "column", gap: 2, background: "#EEF1F5", borderRadius: 18, padding: 6, border: "1px solid #E2E8F0" }}>
-          {([
-            // 두 줄(2026-11-25): 위 = 이름, 아래 = 짧은 설명(준비중 · 새 창 등) — 오른쪽에 작은 꼬리표를 붙이지 않아 좁아 보이지 않게
-            // 편집자 계정(주보 편집 전용)은 홈페이지 관련 바로가기를 숨김(2026-12-02)
-            ...(hideWebsite ? [] : [{ icon: <Globe className="w-4 h-4" />, label: "교회 홈페이지 편집", sub: "새 탭으로 열려요 ↗", go: () => openBuilder("/website-builder") }]),
-            // 종이 주보 만들기 → 홈페이지 편집 화면의 "교회 주보"(올린 종이 주보 목록 + 종이 주보 디자인)로 바로(2026-11-25)
-            ...(hideWebsite ? [] : [{ icon: <FileText className="w-4 h-4" />, label: "종이 주보 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/website-builder?mode=paper") }]),
-            // 설교 쇼츠 만들기(2026-11-29): 유튜브 설교로 1분 쇼츠. 지금은 준비중(운영자만 풀어서 사용)
-            { icon: <Clapperboard className="w-4 h-4" />, label: "설교 쇼츠 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/admin/shorts") },
-            // 인스타 이미지 만들기(2026-12-02): 찬양 콘티 · 예배 안내 등 글자만 넣고 PNG로 내려받기
-            { icon: <ImagePlus className="w-4 h-4" />, label: "인스타 이미지 만들기", sub: "찬양 콘티 · 예배 안내 이미지", go: () => openBuilder("/admin/insta") },
-            // 러브링(2026-12-02): 운영자가 허용한 교회에만 보임 → 셋팅 · 관리자 화면(새 탭)
-            ...(loveringIds.length ? [{ icon: <HeartHandshake className="w-4 h-4" />, label: "러브링 프로젝트", sub: "셋팅 · 관리 화면 ↗", go: openLovering }] : []),
-            { icon: <MapPin className="w-4 h-4" />, label: "수련회 장소 찾기", sub: "새 창으로 열려요 ↗", go: () => window.open("https://place.stayon-platform.com/venues", "_blank", "noopener,noreferrer") },
-            { icon: <Briefcase className="w-4 h-4" />, label: "외부사역팀 섭외", sub: "새 창으로 열려요 ↗", go: () => window.open("https://place.stayon-platform.com/teams", "_blank", "noopener,noreferrer") },
-            // 청빙 게시판: 잠시 숨김(2026-11-25). 다시 보이려면 아래 줄 주석 해제
-            // { icon: jobBoardEnabled ? <Briefcase className="w-4 h-4" /> : <Lock className="w-4 h-4" />, label: "청빙 게시판", sub: jobBoardEnabled ? "사역자 채용 공고" : "준비중이에요", soon: !jobBoardEnabled, disabled: !jobBoardEnabled, go: () => navigate("/jobs", { state: { from: "admin" } }) },
-          ] as { icon: React.ReactNode; label: string; sub: string; soon?: boolean; disabled?: boolean; go: () => void }[]).map((x) => (
+          {shortcuts.map((x) => (
             <button key={x.label} type="button" disabled={x.disabled} onClick={x.go}
               className="group flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors hover:bg-white hover:shadow-sm disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-transparent disabled:hover:shadow-none">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-500 shadow-[0_1px_2px_rgba(0,0,0,.06)] group-hover:text-blue-600">{x.icon}</span>
@@ -838,14 +841,23 @@ export function AdminDashboard() {
         </div>
       </aside>
 
-      <div className="container mx-auto px-4 py-5 max-w-5xl">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 mb-6 items-stretch">
+      {/* PC 배치(2026-12-08, A안 "이번 주 주보 중심"): 흐르는 띠 → 이번 주 주보 + QR → 숫자 · 이용 상태 한 줄 → 최근 주보 → 배너 · 공지(맨 아래).
+          순서는 md:order-*로만 바꿈. 휴대폰은 위에서부터 원래 순서 그대로 */}
+      <div className="sm:hidden container mx-auto px-4 pt-3 max-w-5xl flex justify-end">
+        <div className="flex items-center rounded-lg bg-slate-100 p-0.5 text-[11.5px] font-bold" role="group" aria-label="화면 버전">
+          <button type="button" onClick={() => pickUi("old")} className={`relative rounded-md px-2.5 py-1 text-[11.5px] transition-colors duration-300 ${!isNew ? "text-slate-900" : "text-slate-500"}`}>{!isNew && <motion.span layoutId="uiPillM" className="absolute inset-0 rounded-md bg-white shadow-sm" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}<span className="relative">구 버전</span></button>
+          <button type="button" onClick={() => pickUi("new")} className={`relative rounded-md px-2.5 py-1 text-[11.5px] transition-colors duration-300 ${isNew ? "text-blue-600" : "text-slate-500"}`}>{isNew && <motion.span layoutId="uiPillM" className="absolute inset-0 rounded-md bg-white shadow-sm" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}<span className="relative">새 버전</span></button>
+        </div>
+      </div>
+      <div ref={uiBodyRef} className={`container mx-auto px-4 py-5 max-w-5xl ${isNew ? "flex flex-col" : ""}`}>
+        {/* 2026-12-08: 휴대폰 신 버전도 PC 신 버전처럼 → 위쪽 배너·공지 묶음은 구 버전에서만(신 버전은 오른쪽/아래 공지 칸) */}
+        <div className={`${isNew ? "hidden" : "grid"} grid-cols-1 lg:grid-cols-12 gap-2.5 md:gap-4 mb-4 md:mb-6 items-stretch`}>
           <div
             onClick={handleBannerClick}
-            className="lg:col-span-7 bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-950 rounded-[1.75rem] px-6 py-8 text-white shadow-md flex flex-col md:flex-row items-center justify-between gap-6 border border-blue-800/40 relative overflow-hidden cursor-pointer group transition-all"
+            className={`${isNew ? "lg:col-span-12" : "lg:col-span-7"} bg-slate-900 rounded-[1.25rem] md:rounded-[1.75rem] px-4 py-4 md:px-6 md:py-6 text-white shadow-md flex flex-col md:flex-row items-center justify-between gap-6 border border-blue-800/40 relative overflow-hidden cursor-pointer group transition-all`}
           >
             {/* 우측 상단 메테리얼 수동 전환 버튼 그룹 */}
-            <div className="absolute top-4 right-5 flex items-center gap-1 z-30">
+            <div className="absolute top-3.5 right-3.5 md:top-4 md:right-5 flex items-center gap-1 z-30">
               <button
                 onClick={handlePrevBanner}
                 className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/25 flex items-center justify-center text-white transition-colors"
@@ -865,7 +877,8 @@ export function AdminDashboard() {
             <div className="absolute -right-10 -bottom-10 w-40 h-40 bg-blue-500/10 rounded-full blur-2xl pointer-events-none"></div>
 
             <div className="flex items-center gap-4 z-10 w-full md:w-auto min-w-0 overflow-hidden">
-              <div className="w-12 h-12 rounded-2xl bg-blue-600/30 border border-blue-400/30 flex items-center justify-center flex-shrink-0 shadow-inner">
+              {/* 휴대폰(2026-12-08): 큰 아이콘 · 버튼은 빼고 글자만 — 카드 전체를 누르면 열림 */}
+              <div className="hidden md:flex w-12 h-12 rounded-2xl bg-blue-600/30 border border-blue-400/30 items-center justify-center flex-shrink-0 shadow-inner">
                 {activeBanner.icon}
               </div>
               <div className="min-w-0 flex-1">
@@ -877,16 +890,16 @@ export function AdminDashboard() {
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.4 }}
                   >
-                    <div className="flex items-center gap-2 mb-1">
+                    <div className="flex items-center gap-2 mb-1.5 md:mb-1 pr-14 md:pr-0">
                       <span className="bg-blue-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full tracking-wider uppercase shadow-xs">
                         {activeBanner.badge}
                       </span>
-                      <span className="text-xs text-blue-200 font-medium">{activeBanner.tag}</span>
+                      <span className="text-xs md:text-[12.5px] text-blue-200 font-medium">{activeBanner.tag}</span>
                     </div>
-                    <h2 className="text-xs sm:text-sm font-bold text-white tracking-tight truncate group-hover:text-blue-300 transition-colors">
-                      {activeBanner.title}
+                    <h2 className="text-[15px] md:text-[17px] font-bold text-white tracking-tight truncate group-hover:text-blue-300 transition-colors">
+                      {activeBanner.title}<span className="md:hidden ml-1 text-blue-300">↗</span>
                     </h2>
-                    <p className="text-[11px] text-blue-200/80 truncate mt-0.5">
+                    <p className="text-[12.5px] md:text-[13.5px] text-blue-100/80 truncate mt-1">
                       {activeBanner.desc}
                     </p>
                   </motion.div>
@@ -894,20 +907,20 @@ export function AdminDashboard() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 z-10 flex-shrink-0 w-full md:w-auto justify-end translate-y-3">
+            <div className="hidden md:flex items-center gap-3 z-10 flex-shrink-0 w-full md:w-auto justify-end translate-y-3">
               <Button
                 onClick={(e) => {
                   e.stopPropagation();
                   handleBannerClick();
                 }}
-                className="bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl font-bold text-xs px-5 py-2.5 transition-all w-full md:w-auto cursor-pointer flex-shrink-0 flex items-center gap-1.5"
+                className="bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl font-bold text-[13px] px-5 py-2.5 transition-all w-full md:w-auto cursor-pointer flex-shrink-0 flex items-center gap-1.5"
               >
                 {activeBanner.buttonText}
                 <ExternalLink className="w-3.5 h-3.5 opacity-70" />
               </Button>
             </div>
 
-            <div className="absolute bottom-2.5 right-6 flex items-center gap-1.5 z-20">
+            <div className="absolute bottom-2 right-4 md:bottom-2.5 md:right-6 flex items-center gap-1.5 z-20">
               {bannerSlides.map((_, idx) => (
                 <span
                   key={idx}
@@ -936,7 +949,7 @@ export function AdminDashboard() {
           </Card> */}
 
           <Card
-            className="lg:col-span-5 p-5 rounded-[1.75rem] border border-blue-100 bg-white shadow-sm flex flex-col justify-between cursor-pointer group hover:shadow-md hover:border-blue-300 transition-all relative overflow-hidden"
+            className={`${isNew ? "md:hidden" : ""} lg:col-span-5 px-4 py-3.5 md:p-5 rounded-[1.25rem] md:rounded-[1.75rem] border border-blue-100 bg-white shadow-sm flex flex-col justify-between cursor-pointer group hover:shadow-md hover:border-blue-300 transition-all relative overflow-hidden`}
             onClick={() => navigate("/admin/notify")}
           >
             {cardNotices.length > 0 ? (
@@ -945,20 +958,20 @@ export function AdminDashboard() {
                   <div className="flex items-center gap-1.5 text-blue-600">
                     <Megaphone className="w-4 h-4" />
                     {/* <span className="text-[11px] font-extrabold tracking-wider uppercase">BULLETIN NOTICE</span> */}
-                    <span className="text-[13px] font-extrabold tracking-wider uppercase">공지사항</span>
+                    <span className="text-[13px] md:text-[14px] font-extrabold tracking-wider uppercase">공지사항</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold text-gray-400 group-hover:text-blue-600 transition-colors flex items-center gap-0.5">
+                    <span className="text-[12.5px] font-bold text-gray-400 group-hover:text-blue-600 transition-colors flex items-center gap-0.5">
                       더보기 <ChevronRight className="w-3 h-3" />
                     </span>
                   </div>
                 </div>
                 <div>
                   {/* 2줄까지 표시되도록 line-clamp-2와 wrapping 관련 클래스 적용 */}
-                  <h4 className="text-sm font-black text-gray-900 group-hover:text-blue-600 transition-colors line-clamp-2 break-all">
+                  <h4 className="text-[15px] md:text-[17px] font-black text-gray-900 group-hover:text-blue-600 transition-colors line-clamp-2 break-keep md:break-all">
                     {cardNotices[0]?.title || "공지사항 제목"}
                   </h4>
-                  <p className="text-[11px] text-gray-500 mt-1 font-medium truncate">
+                  <p className="text-[12.5px] md:text-[13.5px] text-gray-500 mt-1 font-medium truncate">
                     {cardNotices[0]?.content || cardNotices[0]?.desc || "주보 플랫폼 최신 공지사항을 확인하세요."}
                   </p>
                 </div>
@@ -1008,36 +1021,37 @@ export function AdminDashboard() {
 
         {/* /super > 기능 업데이트 알림. 전광판처럼 항상 왼쪽으로 흘러가다 사라지고,
             잠시 후 오른쪽에서 다시 나타나는 것을 반복한다. */}
-        {showFeatureUpdate && (
-          <div className="mb-4 flex items-center gap-2.5 bg-gradient-to-r from-blue-600 to-indigo-700 text-white rounded-2xl px-4 py-2.5 shadow-md">
+        {/* 2026-12-08: 신 버전에서는 흐르는 파란 띠를 뺌(지저분해 보여서). 구 버전은 그대로 */}
+        {showFeatureUpdate && !isNew && (
+          <div className="md:order-1 mb-4 flex items-center gap-2.5 bg-blue-600 text-white rounded-2xl px-4 py-2.5 shadow-md">
             <Megaphone className="w-4 h-4 shrink-0" />
-            <div ref={noticeContainerRef} className="flex-1 min-w-0 h-4 overflow-hidden relative">
+            <div ref={noticeContainerRef} className="flex-1 min-w-0 h-4 sm:h-5 overflow-hidden relative">
               {/* 폭 측정 전용 숨김 사본. 항상 같은 위치에 렌더링해 ref가 흔들리지 않게 한다 */}
-              <span ref={noticeTextRef} className="text-xs font-bold whitespace-nowrap invisible absolute pointer-events-none">
+              <span ref={noticeTextRef} className="text-xs sm:text-[13.5px] font-bold whitespace-nowrap invisible absolute pointer-events-none">
                 {featureUpdateMessage}
               </span>
 
               {noticeMarqueeNeeded ? (
                 <span
-                  className="text-xs font-bold animate-notice-sweep"
+                  className="text-xs sm:text-[13.5px] font-bold animate-notice-sweep"
                   style={{ animationDuration: `${noticeSweepDuration}s` }}
                 >
                   {featureUpdateMessage}
                 </span>
               ) : (
-                <span className="text-xs font-bold whitespace-nowrap block truncate">{featureUpdateMessage}</span>
+                <span className="text-xs sm:text-[13.5px] font-bold whitespace-nowrap block truncate">{featureUpdateMessage}</span>
               )}
             </div>
           </div>
         )}
 
-        <Card className={`border-none shadow-md overflow-hidden rounded-[1.75rem] transition-all relative h-full flex flex-row items-stretch gap-0 ${statusUI.cardBg} ${statusUI.isUrgent ? 'animate-strong-glow' : ''}`}>
+        <Card className={`${isNew ? "hidden" : "flex"} border-none shadow-md overflow-hidden rounded-[1.75rem] transition-all relative h-full flex-row items-stretch gap-0 ${statusUI.cardBg} ${statusUI.isUrgent ? 'animate-strong-glow' : ''}`}>
 
           {/* 좌측 파란색 아이콘 박스 (모바일: w-24, PC: sm:w-32) */}
-          <div className={`w-24 sm:w-32 min-h-[120px] ${statusUI.iconBg} flex flex-col items-center justify-center gap-2 relative overflow-hidden shrink-0`}>
+          <div className={`w-24 sm:w-24 min-h-[120px] sm:min-h-0 ${statusUI.iconBg} flex flex-col items-center justify-center gap-2 relative overflow-hidden shrink-0`}>
             <div className="absolute inset-0 bg-black/5"></div>
-            <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center text-white shadow-inner relative z-10">
-              <Zap className="w-6 h-6 sm:w-8 sm:h-8 fill-white/20 animate-pulse" />
+            <div className="w-12 h-12 sm:w-12 sm:h-12 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center text-white shadow-inner relative z-10">
+              <Zap className="w-6 h-6 fill-white/20 animate-pulse" />
             </div>
             {/* 모바일 전용: D-578 배지를 아이콘 하단에 배치 (PC는 우측 타이틀 옆 배지 유지) */}
             <span className="sm:hidden relative z-10 px-2 py-0.5 rounded-full text-[10px] font-black inline-flex items-center gap-1 bg-white/20 backdrop-blur-md text-white border border-white/30">
@@ -1046,37 +1060,38 @@ export function AdminDashboard() {
           </div>
 
           {/* 우측 본문 영역 (가로 배치 유지, 모바일 글자/패딩 축소) */}
-          <div className="p-4 sm:p-6 flex-1 min-w-0 flex flex-col justify-between">
+          <div className="p-4 sm:px-6 sm:py-5 flex-1 min-w-0 flex flex-col justify-between">
             <div>
               <div className="flex flex-wrap items-start justify-between gap-2 mb-1">
-                <h2 className="text-xs sm:text-base font-black text-slate-900 tracking-tight">
+                {/* PC 가독성(2026-12-08): 제목 · 설명 · 버튼 글자를 키움 */}
+                <h2 className="text-xs sm:text-[17px] font-black text-slate-900 tracking-tight">
                   {statusUI.title}
                 </h2>
-                <span className={`hidden sm:inline-flex px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-black items-center gap-1 border shrink-0 ${statusUI.badgeBg}`}>
+                <span className={`hidden sm:inline-flex px-2.5 py-0.5 rounded-full text-[10px] sm:text-[13px] font-black items-center gap-1 border shrink-0 ${statusUI.badgeBg}`}>
                   <Calendar className="w-3 h-3" /> {statusUI.label}
                 </span>
               </div>
 
-              <p className="text-[11px] sm:text-xs text-slate-600 font-medium mb-2 leading-relaxed">
+              <p className="text-[11px] sm:text-sm text-slate-600 font-medium mb-2 leading-relaxed">
                 {statusUI.desc}
               </p>
             </div>
 
             {/* 공유받은 부서를 편집 중이면 결제 버튼 대신 안내(결제는 그 부서 계정에서) — 2026-11-29 */}
             {actingShared ? (
-              <p className="pt-2 border-t border-slate-100 text-[11px] sm:text-xs font-bold text-slate-500">결제·연장은 원래 계정에서 할 수 있어요.</p>
+              <p className="pt-2 border-t border-slate-100 text-[11px] sm:text-[13.5px] font-bold text-slate-500">결제·연장은 원래 계정에서 할 수 있어요.</p>
             ) : (
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
               <button
                 onClick={() => navigate("/admin/pricing")}
-                className="text-[11px] sm:text-xs font-black text-blue-600 hover:text-blue-700 flex items-center gap-1 group cursor-pointer"
+                className="text-[11px] sm:text-[13.5px] font-black text-blue-600 hover:text-blue-700 flex items-center gap-1 group cursor-pointer"
               >
                 연장 및 결제하기
                 <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
               </button>
               <button
                 onClick={() => navigate("/admin/billing")}
-                className="text-[11px] sm:text-xs font-black text-slate-500 hover:text-slate-700 flex items-center gap-1 group cursor-pointer"
+                className="text-[11px] sm:text-[13.5px] font-black text-slate-500 hover:text-slate-700 flex items-center gap-1 group cursor-pointer"
               >
                 카드 · 정기결제 관리
                 <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -1087,7 +1102,18 @@ export function AdminDashboard() {
 
         </Card>
 
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-6 mb-8 mt-6">
+        {/* 휴대폰 전용 숫자 줄(2026-12-08): 카드 3장 대신 한 줄 3칸, 아이콘 없이 숫자만. PC는 아래 기존 카드 그대로 */}
+        <div className={`${isNew ? "hidden" : "md:hidden"} mt-4 mb-2.5 grid grid-cols-3 divide-x divide-slate-100 rounded-2xl bg-white py-3 shadow-sm ring-1 ring-slate-100`}>
+          {stats.map((stat, index) => (
+            <div key={index} className="min-w-0 px-2 text-center">
+              <p className="truncate text-[12px] font-bold text-slate-500">{stat.label}</p>
+              <p className={`mt-0.5 truncate text-[20px] font-black ${index === 2 && daysLeft !== null && daysLeft <= 3 ? "text-red-500" : "text-slate-900"}`}>{stat.value}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* 예전 숫자 카드 3장 — 구 버전 화면에서만 보임(2026-12-08) */}
+        <div className={isNew ? "hidden" : "hidden md:grid md:grid-cols-3 gap-3 sm:gap-6 mb-8 mt-6"}>
           {stats.map((stat, index) => (
             <Card key={index} className={`p-4 sm:p-6 rounded-3xl border-0 bg-white shadow-sm hover:shadow-md transition-all ${index === 2 ? "col-span-2 md:col-span-1" : ""}`}>
               <div className="flex items-start justify-between">
@@ -1095,7 +1121,7 @@ export function AdminDashboard() {
                   <p className="text-gray-500 font-bold mb-1 text-xs sm:text-sm truncate">{stat.label}</p>
                   <p className="text-2xl sm:text-3xl font-black text-gray-900">{stat.value}</p>
                 </div>
-                <div className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br ${stat.color} flex items-center justify-center text-white shadow-lg shrink-0 [&_svg]:w-5 [&_svg]:h-5 sm:[&_svg]:w-6 sm:[&_svg]:h-6`}>
+                <div className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl ${stat.color} flex items-center justify-center text-white shadow-lg shrink-0 [&_svg]:w-5 [&_svg]:h-5 sm:[&_svg]:w-6 sm:[&_svg]:h-6`}>
                   {stat.icon}
                 </div>
               </div>
@@ -1103,9 +1129,173 @@ export function AdminDashboard() {
           ))}
         </div>
 
-        <div className="mb-10 relative">
-          <div className="grid md:grid-cols-3 gap-4 mb-6">
-            <Card onClick={() => !isExpired && navigate("/admin/editor")} className={`p-5 sm:p-6 rounded-3xl border-0 bg-gradient-to-br from-blue-600 to-indigo-700 text-white transition-all group shadow-lg ${isExpired ? 'locked-feature' : 'cursor-pointer hover:shadow-2xl hover:-translate-y-1'}`}>
+        {/* ── PC: 이번 주 주보 + QR (2026-12-08 A안) ── */}
+        <div className={`${isNew ? "grid" : "hidden"} md:order-2 grid-cols-1 md:grid-cols-[minmax(0,1fr)_280px] gap-3 md:gap-4 mb-3 md:mb-4`}>
+          {/* 배경 #191F28(2026-12-08 요청) — 어두운 배경이라 글자 · 버튼 색을 밝게 */}
+          <div className="relative overflow-hidden rounded-[1.25rem] md:rounded-3xl bg-[#191F28] px-5 py-5 md:px-7 md:py-6 shadow-sm flex flex-col">
+            {/* 너무 밋밋하지 않게(2026-12-08): 형광 그라데이션 대신 #191F28 위에 은은한 빛 번짐 + 옅은 점 무늬 + 큰 주보 아이콘 워터마크 */}
+            <span aria-hidden className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(520px 260px at 100% 0%, rgba(49,130,246,.22), transparent 70%), radial-gradient(420px 220px at 0% 100%, rgba(255,255,255,.06), transparent 70%)" }} />
+            <span aria-hidden className="pointer-events-none absolute inset-0 opacity-[.07]" style={{ backgroundImage: "radial-gradient(rgba(255,255,255,.9) 1px, transparent 1px)", backgroundSize: "18px 18px", maskImage: "linear-gradient(115deg, transparent 35%, #000 100%)", WebkitMaskImage: "linear-gradient(115deg, transparent 35%, #000 100%)" }} />
+            <FileText aria-hidden className="pointer-events-none absolute -right-6 -bottom-8 h-48 w-48 rotate-[-12deg] text-white/[.04]" strokeWidth={1.2} />
+            <div className="relative flex flex-1 flex-col">
+            <div className="flex items-center gap-2 -mt-1">
+              <p className="shrink-0 text-[13px] md:text-[14px] font-bold text-slate-400">이번 주 주보</p>
+              {publishedBulletin
+                ? <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2.5 py-0.5 text-[11.5px] font-black text-white"><span className="h-1.5 w-1.5 rounded-full bg-white" />게시 중</span>
+                : <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11.5px] font-bold text-slate-300">게시된 주보 없음</span>}
+              <span className="ml-auto flex items-center gap-0.5">
+                <button type="button" disabled={isExpired} onClick={() => navigate("/admin/history")} className="inline-flex h-8 md:h-9 items-center gap-1.5 rounded-xl px-2 md:px-3 text-[12.5px] md:text-[13.5px] font-semibold text-slate-400 hover:bg-white/10 hover:text-white disabled:opacity-50"><HistoryIcon className="hidden md:block w-4 h-4" />지난 주보</button>
+                <button type="button" disabled={isExpired} onClick={() => navigate("/admin/church-news")} className="inline-flex h-8 md:h-9 items-center gap-1.5 rounded-xl px-2 md:px-3 text-[12.5px] md:text-[13.5px] font-semibold text-slate-400 hover:bg-white/10 hover:text-white disabled:opacity-50"><Megaphone className="hidden md:block w-4 h-4" />교회 소식</button>
+              </span>
+            </div>
+            {publishedBulletin ? (
+              <>
+                <h2 className="mt-2 md:mt-2.5 truncate text-[22px] md:text-[28px] font-black tracking-tight text-white">{publishedBulletin.title || "제목 없음"}</h2>
+                <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] md:text-[15px] font-semibold text-slate-400">
+                  <span className="flex items-center gap-1.5"><Calendar className="w-4 h-4" />{publishedBulletin.date}</span>
+                  {publishedBulletin.scripture && <span className="flex items-center gap-1.5"><BookOpen className="w-4 h-4" />{publishedBulletin.scripture}</span>}
+                </p>
+              </>
+            ) : (
+              <p className="mt-3 text-[13.5px] md:text-[15px] font-medium text-slate-400 break-keep">새 주보를 만들고 [게시하기]를 누르면 여기와 QR에 바로 나와요.</p>
+            )}
+            <div className="mt-auto pt-4 md:pt-5 grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
+              <button type="button" onClick={() => { if (isExpired && actingShared) { toast.error("원래 계정의 이용 기간이 만료되었습니다."); return; } navigate(isExpired ? "/admin/pricing" : "/admin/editor"); }}
+                className="col-span-2 inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-5 text-[14px] md:text-[14.5px] font-bold text-white hover:bg-blue-500 transition-colors">
+                {isExpired ? <Lock className="w-4 h-4" /> : <Plus className="w-4 h-4" />} 새 주보 만들기
+              </button>
+              {/* 이번 주보 복사(2026-12-08): 리스트의 [수정하기]와 겹치던 [이번 주보 수정] 자리 */}
+              {publishedBulletin && (
+                <button type="button" disabled={isExpired || !!copyingId} onClick={() => handleCopy(publishedBulletin)}
+                  className="inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-white/10 px-3 md:px-4 text-[13.5px] md:text-[14.5px] font-bold text-white hover:bg-white/15 transition-colors disabled:opacity-40">
+                  <Copy className="w-4 h-4" /> {copyingId === publishedBulletin.id ? "복사하는 중…" : "이번 주보 복사"}
+                </button>
+              )}
+              <button type="button" disabled={!publishedBulletin || isExpired} onClick={() => publishedBulletin && window.open(fixedViewUrl, "_blank")}
+                className={`${publishedBulletin ? "" : "col-span-2"} inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-white/10 px-3 md:px-4 text-[13.5px] md:text-[14.5px] font-bold text-white hover:bg-white/15 transition-colors disabled:opacity-40`}>
+                <Eye className="w-4 h-4" /> 성도 화면 보기 ↗
+              </button>
+            </div>
+            </div>
+          </div>
+          {/* 휴대폰 신 버전 QR(2026-12-08): 세로 카드 대신 가로 한 줄 — 왼쪽 QR, 오른쪽 안내 + 버튼 */}
+          <div className={`md:hidden flex items-center gap-4 rounded-[1.25rem] bg-white p-4 shadow-sm ring-1 ring-slate-100 ${isExpired ? "locked-feature" : ""}`}>
+            <div className="shrink-0 rounded-xl border border-slate-100 p-1.5"><QRCodeSVG value={fixedViewUrl} size={84} /></div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[14px] font-bold text-slate-800">부서 고정 QR</p>
+              <p className="mt-0.5 text-[12px] font-medium text-slate-400 break-keep">매주 새 주보가 이 QR로 열려요</p>
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                <button type="button" onClick={() => downloadQRCode()} className="inline-flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-blue-600 text-[12.5px] font-bold text-white"><Download className="w-3.5 h-3.5" />QR 저장</button>
+                <button type="button" onClick={() => copyToClipboard()} className="inline-flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 text-[12.5px] font-bold text-slate-700"><Copy className="w-3.5 h-3.5" />링크 복사</button>
+              </div>
+            </div>
+          </div>
+          <div className={`hidden md:flex rounded-3xl bg-white p-6 shadow-sm ring-1 ring-slate-100 flex-col items-center text-center ${isExpired ? "locked-feature" : ""}`}>
+            <p className="text-[14px] font-bold text-slate-500">부서 고정 QR</p>
+            <div className="mt-3 rounded-2xl border border-slate-100 p-2.5"><QRCodeSVG value={fixedViewUrl} size={120} /></div>
+            <p className="mt-2.5 text-[12.5px] font-medium text-slate-400 break-keep">매주 새 주보가 이 QR로 열려요</p>
+            <div className="mt-3 grid w-full grid-cols-2 gap-1.5">
+              <button type="button" onClick={() => downloadQRCode()} className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-blue-600 text-[13px] font-bold text-white hover:bg-blue-700"><Download className="w-3.5 h-3.5" />QR 저장</button>
+              <button type="button" onClick={() => copyToClipboard()} className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-slate-100 text-[13px] font-bold text-slate-700 hover:bg-slate-200"><Copy className="w-3.5 h-3.5" />링크 복사</button>
+            </div>
+          </div>
+        </div>
+
+        {/* ── PC: 숫자 · 이용 상태 한 줄 (2026-12-08 A안) ── */}
+        <div className={`${isNew ? "hidden md:flex" : "hidden"} md:order-3 items-stretch rounded-2xl bg-white shadow-sm ring-1 ring-slate-100 divide-x divide-slate-100 mb-2 ${statusUI.isUrgent ? "ring-2 ring-red-300" : ""}`}>
+          <div className="px-6 py-4 min-w-[140px]"><p className="text-[13px] font-bold text-slate-500">전체 주보</p><p className="mt-0.5 text-[24px] font-black text-slate-900">{stats[0].value}</p></div>
+          <div className="px-6 py-4 min-w-[140px]"><p className="text-[13px] font-bold text-slate-500">이번 달 조회수</p><p className="mt-0.5 text-[24px] font-black text-slate-900">{stats[1].value}</p></div>
+          <div className="px-6 py-4 flex-1 min-w-0 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[13px] font-bold text-slate-500">이용 상태</p>
+              <p className={`mt-0.5 truncate text-[17px] font-black ${statusUI.textColor}`}>{statusUI.title} <span className="ml-1 text-[13px] font-bold text-slate-400">{statusUI.label}</span></p>
+            </div>
+            {actingShared ? (
+              <p className="shrink-0 text-[13px] font-bold text-slate-500">결제·연장은 원래 계정에서 할 수 있어요.</p>
+            ) : (
+              <div className="shrink-0 flex items-center gap-1.5">
+                <button type="button" onClick={() => navigate("/admin/pricing")} className="inline-flex h-9 items-center gap-0.5 rounded-lg bg-blue-50 px-3 text-[13px] font-bold text-blue-700 hover:bg-blue-100">연장 · 결제 <ChevronRight className="w-3.5 h-3.5" /></button>
+                <button type="button" onClick={() => navigate("/admin/billing")} className="inline-flex h-9 items-center gap-0.5 rounded-lg px-3 text-[13px] font-bold text-slate-500 hover:bg-slate-50">카드 · 정기결제 <ChevronRight className="w-3.5 h-3.5" /></button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 휴대폰 신 버전 숫자 · 이용 상태(2026-12-08): PC 한 줄을 휴대폰에선 3칸 + 아래 버튼 줄로 */}
+        <div className={`${isNew ? "md:hidden" : "hidden"} rounded-[1.25rem] bg-white shadow-sm ring-1 ring-slate-100 ${statusUI.isUrgent ? "ring-2 ring-red-300" : ""}`}>
+          <div className="grid grid-cols-3 divide-x divide-slate-100 py-3">
+            {stats.map((stat, index) => (
+              <div key={index} className="min-w-0 px-2 text-center">
+                <p className="truncate text-[12px] font-bold text-slate-500">{stat.label}</p>
+                <p className={`mt-0.5 truncate text-[20px] font-black ${index === 2 && daysLeft !== null && daysLeft <= 3 ? "text-red-500" : "text-slate-900"}`}>{stat.value}</p>
+              </div>
+            ))}
+          </div>
+          {actingShared ? (
+            <p className="border-t border-slate-100 px-4 py-2.5 text-center text-[12px] font-bold text-slate-500">결제·연장은 원래 계정에서 할 수 있어요.</p>
+          ) : (
+            <div className="grid grid-cols-2 divide-x divide-slate-100 border-t border-slate-100">
+              <button type="button" onClick={() => navigate("/admin/pricing")} className="inline-flex h-10 items-center justify-center gap-0.5 text-[12.5px] font-bold text-blue-700">연장 · 결제 <ChevronRight className="w-3.5 h-3.5" /></button>
+              <button type="button" onClick={() => navigate("/admin/billing")} className="inline-flex h-10 items-center justify-center gap-0.5 text-[12.5px] font-bold text-slate-500">카드 · 정기결제 <ChevronRight className="w-3.5 h-3.5" /></button>
+            </div>
+          )}
+        </div>
+
+        <div className={`${isNew ? "hidden" : "mb-5 md:mb-10"} relative`}>
+          {/* 휴대폰 전용 압축 화면(2026-12-08): 큰 카드 3장 + 게시 중 주보 + QR이 자리를 너무 많이 차지해서 한 화면에 들어오게 줄임. PC는 아래 기존 카드 그대로 */}
+          <div className="md:hidden space-y-2.5">
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                { label: "새 주보", icon: isExpired ? <Lock className="w-5 h-5" /> : <Plus className="w-5 h-5" />, go: "/admin/editor", primary: true },
+                { label: "지난 주보", icon: isExpired ? <Lock className="w-5 h-5" /> : <HistoryIcon className="w-5 h-5" />, go: "/admin/history", color: "bg-emerald-500" },
+                { label: "교회 소식", icon: isExpired ? <Lock className="w-5 h-5" /> : <Megaphone className="w-5 h-5" />, go: "/admin/church-news", color: "bg-orange-500" },
+              ] as { label: string; icon: React.ReactNode; go: string; primary?: boolean; color?: string }[]).map((x) => (
+                <button key={x.label} type="button" disabled={isExpired} onClick={() => navigate(x.go)}
+                  className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl py-3 text-[13px] font-bold shadow-sm active:scale-95 transition-transform disabled:opacity-50 ${x.primary ? "bg-blue-600 text-white" : "bg-white text-slate-800 ring-1 ring-slate-100"}`}>
+                  <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${x.primary ? "bg-white/20" : `${x.color} text-white`}`}>{x.icon}</span>
+                  {x.label}
+                </button>
+              ))}
+            </div>
+
+            <div className={`rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100 ${isExpired ? "locked-feature" : ""}`}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-2 text-[15px] font-black text-slate-900">
+                  현재 게시 중인 주보
+                  {publishedBulletin
+                    ? <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10.5px] font-black text-white">LIVE</span>
+                    : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-bold text-slate-500">없음</span>}
+                </p>
+                <button type="button" disabled={!publishedBulletin || isExpired} onClick={() => publishedBulletin && window.open(fixedViewUrl, "_blank")}
+                  className="shrink-0 rounded-full bg-slate-900 px-3.5 py-1.5 text-[12.5px] font-bold text-white disabled:opacity-40">성도 화면 ↗</button>
+              </div>
+              {publishedBulletin ? (
+                <div className="mt-2.5">
+                  <p className="truncate text-[15px] font-bold text-slate-800">{publishedBulletin.title || "제목 없음"}</p>
+                  <p className="mt-0.5 truncate text-[13px] font-semibold text-slate-500">{publishedBulletin.date}{publishedBulletin.scripture ? ` · ${publishedBulletin.scripture}` : ""}</p>
+                </div>
+              ) : (
+                <p className="mt-2 text-[13px] font-medium text-slate-500">주보를 게시하면 QR에 바로 반영돼요.</p>
+              )}
+            </div>
+
+            <div className={`flex items-center gap-3.5 rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-slate-100 ${isExpired ? "locked-feature" : ""}`}>
+              <div className="shrink-0 rounded-xl border border-slate-100 p-1.5">
+                <QRCodeSVG value={fixedViewUrl} size={76} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[15px] font-black text-slate-900">부서 고정 QR 코드</p>
+                <p className="mt-0.5 text-[12.5px] font-medium leading-snug text-slate-500">매주 새 주보가 이 QR로 열려요</p>
+                <div className="mt-2 flex gap-1.5">
+                  <button type="button" disabled={isExpired} onClick={() => downloadQRCode()} className="flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[12px] font-bold text-white disabled:opacity-50"><Download className="w-3.5 h-3.5" />QR 저장</button>
+                  <button type="button" disabled={isExpired} onClick={() => copyToClipboard()} className="flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-[12px] font-bold text-slate-700 disabled:opacity-50"><Copy className="w-3.5 h-3.5" />링크 복사</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="hidden md:grid md:grid-cols-3 gap-4 mb-6">
+            <Card onClick={() => !isExpired && navigate("/admin/editor")} className={`p-5 sm:p-6 rounded-3xl border-0 bg-blue-600 text-white transition-all group shadow-lg ${isExpired ? 'locked-feature' : 'cursor-pointer hover:shadow-2xl hover:-translate-y-1'}`}>
               <div className="flex items-center gap-4 sm:gap-5">
                 <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center group-hover:scale-110 transition-transform shrink-0">
                   {isExpired ? <Lock className="w-6 h-6 sm:w-8 sm:h-8" /> : <Plus className="w-6 h-6 sm:w-8 sm:h-8" />}
@@ -1118,7 +1308,7 @@ export function AdminDashboard() {
             </Card>
             <Card onClick={() => !isExpired && navigate("/admin/history")} className={`p-5 sm:p-6 rounded-3xl border-0 bg-white transition-all group shadow-sm border border-gray-50 ${isExpired ? 'locked-feature' : 'cursor-pointer hover:shadow-xl'}`}>
               <div className="flex items-center gap-4 sm:gap-5">
-                <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center text-white group-hover:scale-110 transition-transform shadow-lg shrink-0">
+                <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-emerald-500 flex items-center justify-center text-white group-hover:scale-110 transition-transform shadow-lg shrink-0">
                   {isExpired ? <Lock className="w-6 h-6 sm:w-8 sm:h-8" /> : <HistoryIcon className="w-6 h-6 sm:w-8 sm:h-8" />}
                 </div>
                 <div className="min-w-0">
@@ -1129,18 +1319,18 @@ export function AdminDashboard() {
             </Card>
             <Card onClick={() => !isExpired && navigate("/admin/church-news")} className={`p-5 sm:p-6 rounded-3xl border-0 bg-white transition-all group shadow-sm border border-gray-50 ${isExpired ? 'locked-feature' : 'cursor-pointer hover:shadow-xl'}`}>
               <div className="flex items-center gap-4 sm:gap-5">
-                <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center text-white group-hover:scale-110 transition-transform shadow-lg shrink-0">
+                <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-orange-500 flex items-center justify-center text-white group-hover:scale-110 transition-transform shadow-lg shrink-0">
                   {isExpired ? <Lock className="w-6 h-6 sm:w-8 sm:h-8" /> : <Megaphone className="w-6 h-6 sm:w-8 sm:h-8" />}
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-base sm:text-xl font-bold mb-1 text-gray-900">교회 소식 모아보기</h3>
-                  <p className="text-gray-500 text-xs sm:text-sm font-medium">지난 주보들의 교회 소식을 날짜순으로</p>
+                  <p className="text-gray-500 text-xs sm:text-sm font-medium">지난 소식을 날짜순으로 모아 봐요</p>
                 </div>
               </div>
             </Card>
           </div>
 
-          <Card className={`mb-6 p-5 sm:p-8 rounded-[2rem] border-0 bg-white shadow-lg overflow-hidden relative border border-blue-50 transition-all ${isExpired ? 'locked-feature' : ''}`}>
+          <Card className={`hidden md:block mb-6 p-5 sm:p-8 rounded-[2rem] border-0 bg-white shadow-lg overflow-hidden relative border border-blue-50 transition-all ${isExpired ? 'locked-feature' : ''}`}>
             <div className="flex flex-col md:flex-row items-center gap-4 sm:gap-8">
               <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-3xl bg-blue-50 flex items-center justify-center text-blue-600 shadow-inner flex-shrink-0">
                 <Globe className="w-7 h-7 sm:w-10 sm:h-10 animate-pulse" />
@@ -1159,7 +1349,7 @@ export function AdminDashboard() {
                   )}
                 </div>
                 {publishedBulletin ? (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2 sm:gap-4 py-1 sm:py-2 text-sm sm:text-base">
+<div className="grid grid-cols-1 md:grid-cols-3 gap-2 sm:gap-4 py-1 sm:py-2 text-sm sm:text-base">
                     <div className="flex items-center justify-center md:justify-start gap-2 text-gray-600 font-bold"><Calendar className="w-4 h-4 sm:w-5 sm:h-5 text-blue-500" />{publishedBulletin.date}</div>
                     <div className="flex items-center justify-center md:justify-start gap-2 text-gray-600 font-bold"><BookOpen className="w-4 h-4 sm:w-5 sm:h-5 text-purple-500" />{publishedBulletin.scripture || "본문 없음"}</div>
                     <div className="flex items-center justify-center md:justify-start gap-2 text-gray-600 font-bold truncate"><FileText className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-500 shrink-0" />{publishedBulletin.title}</div>
@@ -1172,7 +1362,7 @@ export function AdminDashboard() {
             </div>
           </Card>
 
-          <Card className={`p-5 sm:p-8 rounded-[2rem] border-0 bg-white shadow-lg overflow-hidden relative group border border-blue-50 transition-all ${isExpired ? 'locked-feature' : ''}`}>
+          <Card className={`hidden md:block p-5 sm:p-8 rounded-[2rem] border-0 bg-white shadow-lg overflow-hidden relative group border border-blue-50 transition-all ${isExpired ? 'locked-feature' : ''}`}>
             <div className="relative z-10 flex flex-col md:flex-row items-center gap-5 sm:gap-10">
               <div className="bg-white p-3 sm:p-4 rounded-3xl shadow-sm border border-gray-100 shrink-0">
                 <QRCodeSVG id="bulletin-qr" value={fixedViewUrl} size={150} />
@@ -1195,13 +1385,15 @@ export function AdminDashboard() {
             </div>
           </Card>
         </div>
-        <div className={`mt-12 transition-all ${isExpired ? 'relative' : ''}`}>
-          <div className="flex justify-between items-center mb-6 px-2">
-            <h2 className="text-2xl font-bold flex items-center gap-2"><div className="w-2 h-6 bg-purple-600 rounded-full"></div>최근 주보 리스트</h2>
+        <div className={`md:order-4 ${isNew ? "mt-6" : "mt-2"} md:mt-8 transition-all ${isExpired ? 'relative' : ''} ${isNew ? "md:grid md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] md:gap-5 md:items-start" : ""}`}>
+          {/* 새 버전 PC(2026-12-08): 최근 주보는 왼쪽 약 3/5, 오른쪽에 공지사항 */}
+          <div className="min-w-0">
+          <div className="flex justify-between items-center mb-3 sm:mb-4 px-1 h-10">
+            <h2 className="text-xl sm:text-[22px] font-bold flex items-center gap-2"><div className="w-1.5 h-5 bg-blue-600 rounded-full"></div>최근 주보 리스트</h2>
             <Button variant="ghost" onClick={() => !isExpired && navigate("/admin/history")} disabled={isExpired} className="rounded-full font-bold text-gray-500 hover:text-purple-600">전체보기</Button>
           </div>
 
-          <div className="space-y-4">
+          <div className="space-y-2.5 sm:space-y-3">
             {isLoading ? (
               <div className="text-center py-20 bg-white/50 rounded-3xl border-2 border-dashed border-gray-100">
                 <div className="animate-spin w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full mx-auto mb-4"></div>
@@ -1238,26 +1430,93 @@ export function AdminDashboard() {
                   </>
                 )}
               </div>
+            ) : isNew ? (
+              // 최근 주보 리스트 새 디자인(2026-12-08): 카드 여러 장 대신 흰 판 하나에 줄 단위 목록.
+              // 왼쪽 날짜 칸(월/일/요일) · 가운데 제목+상태 · 오른쪽 할 일 버튼. 게시 중인 주보는 파란 날짜 칸 + 옅은 파란 배경으로 구분(왼쪽 막대는 뺌)
+              <div className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-100">
+                <AnimatePresence initial={false}>
+                {recentBulletins.map((bullet, idx) => {
+                  const isCurrentlyActive = publishedBulletin?.id === bullet.id;
+                  const isFresh = freshId === bullet.id;
+                  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(bullet.date || ""));
+                  const isDraft = bullet.status === "draft";
+                  return (
+                    <motion.div key={bullet.id} layout initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                      className={`relative ${idx > 0 ? "border-t border-slate-100" : ""} ${isFresh ? "bg-emerald-50/60" : "hover:bg-slate-50/70"} transition-colors ${isExpired ? "locked-feature" : ""}`}>
+                      {/* 휴대폰(2026-12-08): 줄마다 붙던 버튼 줄을 빼고 한 줄로 — 줄을 누르면 수정, 오른쪽 ⋯ 에 게시·미리보기·수정·복사 */}
+                      <div className="flex items-center gap-2 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+                        <div className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 sm:cursor-default"
+                          onClick={() => { if (!isExpired && window.matchMedia("(max-width: 639px)").matches) navigate(`/admin/editor/${bullet.id}`); }}>
+                          {/* 정리(2026-12-08): 날짜 칸은 모두 같은 회색(게시 중도 파랗게 칠하지 않음), 요일 줄 뺌.
+                              상태 표시는 제목 오른쪽에 작은 글자로 한 개만, 아래 줄은 날짜를 다시 쓰지 않고 본문만(요일은 거의 다 일요일이라 뺌) */}
+                          <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-slate-100 text-slate-800">
+                            <span className="text-[10.5px] font-bold leading-none text-slate-400">{m ? `${Number(m[2])}월` : ""}</span>
+                            <span className="mt-1 text-[18px] font-black leading-none">{m ? Number(m[3]) : "-"}</span>
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <p className="truncate text-[16px] font-bold text-slate-900">{bullet.title || "제목 없음"}</p>
+                              {isFresh ? <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-bold text-emerald-600">방금 복사됨</span>
+                                : isCurrentlyActive ? <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-bold text-blue-600">게시 중</span>
+                                : isDraft ? <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-500">임시 저장</span> : null}
+                            </div>
+                            {bullet.scripture && <p className="mt-1 truncate text-[12.5px] font-medium text-slate-400">{bullet.scripture}</p>}
+                          </div>
+                        </div>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button type="button" aria-label="주보 메뉴" className="sm:hidden inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"><MoreHorizontal className="h-5 w-5" /></button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-40">
+                            {!isCurrentlyActive && <DropdownMenuItem disabled={isExpired} onSelect={() => handlePublish(bullet)} className="text-[14px] font-bold text-blue-600"><Send className="h-4 w-4 text-blue-600" />게시하기</DropdownMenuItem>}
+                            <DropdownMenuItem onSelect={() => window.open(`${window.location.origin}/view/${bullet.id}`, "_blank")} className="text-[14px] font-semibold"><Eye className="h-4 w-4" />미리보기</DropdownMenuItem>
+                            <DropdownMenuItem disabled={isExpired} onSelect={() => navigate(`/admin/editor/${bullet.id}`)} className="text-[14px] font-semibold"><Pencil className="h-4 w-4" />수정</DropdownMenuItem>
+                            <DropdownMenuItem disabled={isExpired || !!copyingId} onSelect={() => handleCopy(bullet)} className="text-[14px] font-semibold"><Copy className="h-4 w-4" />복사</DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                        <div className="hidden sm:flex shrink-0 items-center gap-1.5">
+                          {!isCurrentlyActive && (
+                            <button type="button" disabled={isExpired} onClick={() => handlePublish(bullet)}
+                              className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-lg bg-blue-600 px-3 text-[13px] font-bold text-white hover:bg-blue-700 disabled:opacity-50"><Send className="h-3.5 w-3.5" />게시</button>
+                          )}
+                          <button type="button" onClick={() => window.open(`${window.location.origin}/view/${bullet.id}`, "_blank")} title="성도 화면처럼 미리 보기"
+                            className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold text-slate-600 hover:bg-slate-100"><Eye className="h-3.5 w-3.5" />미리보기</button>
+                          <button type="button" disabled={isExpired} onClick={() => navigate(`/admin/editor/${bullet.id}`)}
+                            className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"><Pencil className="h-3.5 w-3.5" />수정</button>
+                          <button type="button" disabled={isExpired || !!copyingId} onClick={() => handleCopy(bullet)} title="이 주보를 그대로 복사해 새 주보를 만들어요"
+                            className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"><Copy className="h-3.5 w-3.5" />{copyingId === bullet.id ? "복사 중…" : "복사"}</button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+                </AnimatePresence>
+              </div>
             ) : (
-              recentBulletins.map((bullet) => {
+              <AnimatePresence initial={false}>
+              {recentBulletins.map((bullet) => {
                 const isCurrentlyActive = publishedBulletin?.id === bullet.id;
+                const isFresh = freshId === bullet.id;
                 return (
-                  <Card key={bullet.id} className={`p-4 sm:p-6 rounded-[1.75rem] sm:rounded-[2rem] border-0 bg-white shadow-sm hover:shadow-xl transition-all group ${isCurrentlyActive ? 'ring-4 ring-blue-500 bg-blue-50/20 shadow-blue-100' : ''} ${isExpired ? 'locked-feature' : ''}`}>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-6">
+                  // 복사본이 맨 위에 생길 때 기존 주보들이 스르륵 아래로 밀려 내려가게(2026-12-08)
+                  <motion.div key={bullet.id} layout initial={{ opacity: 0, y: -12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}>
+                  <Card className={`p-3.5 sm:px-5 sm:py-4 rounded-2xl border-0 bg-white shadow-sm hover:shadow-md transition-all group ${isCurrentlyActive ? 'ring-2 ring-blue-500 bg-blue-50/20 shadow-blue-100' : ''} ${isFresh ? 'ring-2 ring-emerald-400 bg-emerald-50/40' : ''} ${isExpired ? 'locked-feature' : ''}`}>
+                    <div className={`flex flex-col justify-between gap-3 ${isNew ? "" : "sm:flex-row sm:items-center sm:gap-6"}`}>
                       <div className="flex items-center gap-3 sm:gap-5 flex-1 min-w-0">
-                        <div className={`w-12 h-12 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center shadow-inner transition-all shrink-0 ${isCurrentlyActive ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-400'}`}>
-                          {isExpired ? <Lock className="w-6 h-6 sm:w-8 sm:h-8" /> : <FileText className="w-6 h-6 sm:w-8 sm:h-8" />}
+                        <div className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center shadow-inner transition-all shrink-0 ${isCurrentlyActive ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-400'}`}>
+                          {isExpired ? <Lock className="w-5 h-5 sm:w-6 sm:h-6" /> : <FileText className="w-5 h-5 sm:w-6 sm:h-6" />}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2 mb-1 sm:mb-2">
-                            <h3 className="font-bold text-base sm:text-xl text-gray-900 group-hover:text-blue-600 transition-colors truncate">{bullet.title}</h3>
+                          <div className="flex flex-wrap items-center gap-2 mb-1">
+                            <h3 className="font-bold text-[15px] sm:text-[17px] text-gray-900 group-hover:text-blue-600 transition-colors truncate">{bullet.title}</h3>
+                            {isFresh && <span className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10.5px] sm:text-[11px] font-black shrink-0">방금 복사됨</span>}
                             {isCurrentlyActive && (
-                              <span className="flex items-center gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-blue-600 text-white text-[9px] sm:text-[10px] font-black uppercase tracking-widest shrink-0">
+                              <span className="flex items-center gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-blue-600 text-white text-[10.5px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest shrink-0">
                                 <Globe className="w-2.5 h-2.5 sm:w-3 sm:h-3" /> 게시 중
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-4 text-xs sm:text-sm font-bold text-gray-400">
+                          <div className="flex items-center gap-4 text-[13px] sm:text-sm font-bold text-gray-500 sm:text-gray-400">
                             <span className="flex items-center gap-1.5"><Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4" />{bullet.date}</span>
                           </div>
                         </div>
@@ -1268,20 +1527,82 @@ export function AdminDashboard() {
                           <Button
                             disabled={isExpired}
                             onClick={() => handlePublish(bullet)}
-                            className={`flex-1 sm:flex-none rounded-xl sm:rounded-2xl font-black transition-all shadow-md text-xs sm:text-sm px-3 sm:px-6 ${isExpired ? 'bg-gray-200 text-gray-400' : 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:scale-105'}`}
+                            className={`flex-1 sm:flex-none whitespace-nowrap h-10 sm:h-9 rounded-xl sm:rounded-2xl font-black transition-all shadow-md text-[13px] sm:text-sm px-2 sm:px-6 ${isExpired ? 'bg-gray-200 text-gray-400' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
                           >
-                            <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1 sm:mr-2" /> 게시하기
+                            <Send className="hidden sm:inline-block sm:w-4 sm:h-4 sm:mr-2" />게시하기
                           </Button>
                         )}
-                        <Button variant="outline" className="flex-1 sm:flex-none rounded-xl sm:rounded-2xl font-bold border border-gray-200 hover:bg-gray-50 px-3 sm:px-6 py-2 text-xs sm:text-sm" onClick={() => window.open(`${window.location.origin}/view/${bullet.id}`, "_blank")}>미리보기</Button>
-                        <Button disabled={isExpired} variant="outline" className="flex-1 sm:flex-none rounded-xl sm:rounded-2xl font-bold bg-gray-50 border border-gray-200 text-gray-600 hover:bg-gray-100 px-3 sm:px-6 py-2 text-xs sm:text-sm" onClick={() => navigate(`/admin/editor/${bullet.id}`)}>수정하기</Button>
+                        {/* 휴대폰(2026-12-08): 글자만 있는 것처럼 보여 버튼인지 애매하던 문제 → 아이콘 + 색 있는 버튼 */}
+                        <button type="button" className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 whitespace-nowrap h-10 sm:h-9 rounded-xl sm:rounded-2xl font-bold border border-slate-200 bg-slate-100 text-slate-700 sm:bg-white hover:bg-slate-50 px-2 sm:px-6 text-[13px] sm:text-sm transition-colors" onClick={() => window.open(`${window.location.origin}/view/${bullet.id}`, "_blank")}>미리보기</button>
+                        <button type="button" disabled={isExpired} className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 whitespace-nowrap h-10 sm:h-9 rounded-xl sm:rounded-2xl font-bold border border-blue-200 bg-blue-50 text-blue-700 sm:border-slate-200 sm:bg-slate-50 sm:text-slate-600 hover:bg-blue-100 sm:hover:bg-slate-100 px-2 sm:px-6 text-[13px] sm:text-sm transition-colors disabled:opacity-50" onClick={() => navigate(`/admin/editor/${bullet.id}`)}>수정하기</button>
+                        {/* 복사(2026-12-08, 새 버전 화면만): /admin/history의 [복사]와 같은 기능 */}
+                        {isNew && (
+                          <button type="button" disabled={isExpired || !!copyingId} onClick={() => handleCopy(bullet)} title="이 주보를 그대로 복사해 새 주보를 만들어요"
+                            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 whitespace-nowrap h-10 sm:h-9 rounded-xl sm:rounded-2xl font-bold border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 px-2 sm:px-5 text-[13px] sm:text-sm transition-colors disabled:opacity-50">
+                            <Copy className="hidden sm:block w-4 h-4" />{copyingId === bullet.id ? "복사 중…" : "복사"}
+                          </button>
+                        )}
                       </div>
                     </div>
                   </Card>
+                  </motion.div>
                 );
-              })
+              })}
+              </AnimatePresence>
             )}
           </div>
+          </div>
+          {/* 공지사항(새 버전 PC 오른쪽, 2026-12-08) — 최근 공지 최대 3건 */}
+          {isNew && (
+            <div className="mt-8 flex flex-col md:mt-0 md:sticky md:top-24">
+            {/* 왼쪽 "최근 주보 리스트"와 같은 모양의 섹션 제목(2026-12-08) */}
+            <div className="flex justify-between items-center mb-3 sm:mb-4 px-1 h-10">
+              <h2 className="text-xl sm:text-[22px] font-bold flex items-center gap-2"><div className="w-1.5 h-5 bg-blue-600 rounded-full"></div>공지사항</h2>
+              <button type="button" onClick={() => navigate("/admin/notify")} className="rounded-full px-3 py-2 text-sm font-bold text-gray-500 hover:text-blue-600">전체보기</button>
+            </div>
+            <aside className="rounded-2xl bg-white px-5 py-2 shadow-sm ring-1 ring-slate-100">
+              {cardNotices.length > 0 ? (
+                <ul className="divide-y divide-slate-100">
+                  {cardNotices.slice(0, 3).map((n: any, idx: number) => (
+                    <li key={n.id || idx}>
+                      <button type="button" onClick={() => navigate("/admin/notify")} className="group block w-full py-3 text-left">
+                        <p className="line-clamp-2 break-keep text-[14.5px] font-bold leading-snug text-slate-800 group-hover:text-blue-600">{n.title || "공지사항"}</p>
+                        <p className="mt-1 truncate text-[12.5px] font-medium text-slate-400">{n.content || n.desc || ""}</p>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="py-4 text-[13px] font-medium text-slate-400">새 공지가 없어요.</p>
+              )}
+            </aside>
+            <div className="h-4" />
+            {/* 수련회 등 안내 배너(새 버전 PC 오른쪽, 2026-12-08) — 좁은 칸에 맞춘 세로 모양. 슬라이드 상태 · 버튼 동작은 위 배너와 같음 */}
+            <div onClick={handleBannerClick} className="group relative cursor-pointer overflow-hidden rounded-2xl bg-slate-900 p-5 text-white shadow-sm">
+              <span aria-hidden className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-blue-500/15 blur-2xl" />
+              <div className="relative flex items-center justify-between gap-2">
+                <span className="rounded-full bg-blue-500 px-2 py-0.5 text-[10.5px] font-black text-white">{activeBanner.badge}</span>
+                <span className="flex items-center gap-1">
+                  <button type="button" onClick={handlePrevBanner} aria-label="이전 배너" className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 hover:bg-white/25"><ChevronLeft className="h-4 w-4" /></button>
+                  <button type="button" onClick={handleNextBanner} aria-label="다음 배너" className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 hover:bg-white/25"><ChevronRight className="h-4 w-4" /></button>
+                </span>
+              </div>
+              <AnimatePresence mode="wait">
+                <motion.div key={activeBanner.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35 }} className="relative">
+                  <p className="mt-3 text-[11.5px] font-semibold tracking-wide text-blue-200">{activeBanner.tag}</p>
+                  <p className="mt-1 break-keep text-[16px] font-bold leading-snug group-hover:text-blue-200 transition-colors">{activeBanner.title}</p>
+                  <p className="mt-1.5 line-clamp-2 break-keep text-[12.5px] leading-relaxed text-slate-300">{activeBanner.desc}</p>
+                </motion.div>
+              </AnimatePresence>
+              <div className="relative mt-4 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-[12.5px] font-bold">{activeBanner.buttonText}<ExternalLink className="h-3.5 w-3.5 opacity-70" /></span>
+                <span className="flex items-center gap-1.5">
+                  {bannerSlides.map((_, idx) => <span key={idx} className={`h-1 rounded-full transition-all duration-300 ${currentSlide === idx ? "w-4 bg-blue-400" : "w-1 bg-white/30"}`} />)}
+                </span>
+              </div>
+            </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1297,7 +1618,7 @@ export function AdminDashboard() {
             </div>
           </DialogHeader>
           {/* <Button onClick={() => setShowTrialDialog(false)} className="w-full rounded-2xl py-7 bg-gradient-to-r from-blue-600 to-indigo-600 hover:shadow-xl font-bold text-lg mt-4 transition-all text-white">지금 시작하기</Button> */}
-          <Button onClick={handleClose} className="w-full rounded-2xl py-7 bg-gradient-to-r from-blue-600 to-indigo-600 hover:shadow-xl font-bold text-lg mt-4 transition-all text-white">지금 시작하기</Button>
+          <Button onClick={handleClose} className="w-full rounded-2xl py-7 bg-blue-600 hover:bg-blue-700 font-bold text-lg mt-4 transition-all text-white">지금 시작하기</Button>
         </DialogContent>
       </Dialog>
       <KakaoChannelButton />

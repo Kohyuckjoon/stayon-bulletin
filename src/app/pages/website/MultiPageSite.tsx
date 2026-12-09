@@ -476,6 +476,13 @@ export function MultiPageSite({ site, pathname, preview, previewTo, previewNonce
           </div>
         </div>
       </footer>
+
+      {/* SNS 플로팅 버튼(2026-12-08): 빌더 SNS 링크 > "플로팅 버튼 표시하기"를 켠 교회만. 모든 화면 오른쪽 아래에 고정 */}
+      {c.snsFloating && c.sns.length > 0 && (
+        <div className="fixed bottom-5 right-4 z-40 flex flex-col gap-2.5 sm:bottom-8 sm:right-6">
+          {c.sns.map((x) => <SnsButton key={x.url} label={x.label} url={x.url} />)}
+        </div>
+      )}
     </div>
   );
 }
@@ -495,6 +502,11 @@ function SnsButton({ label, url }: { label: string; url: string }) {
     <span className="flex h-5 w-5 items-center justify-center rounded-[5px] bg-[#03C75A] text-[11px] font-black text-white">b</span>
   ) : label === "스레드" ? (
     <span className="text-[17px] font-black leading-none text-[#111]">@</span>
+  ) : label === "카카오톡 채널" ? (
+    // 카카오톡(2026-12-08): 글자 "카" 대신 노란 바탕 + 말풍선
+    <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" aria-hidden>
+      <path fill="#191919" d="M12 4C7.03 4 3 7.13 3 11c0 2.5 1.68 4.69 4.2 5.93-.18.65-.66 2.37-.75 2.74-.12.46.17.45.35.33.14-.1 2.27-1.54 3.19-2.17.65.1 1.32.15 2.01.15 4.97 0 9-3.13 9-7s-4.03-7-9-7Z" />
+    </svg>
   ) : label === "네이버 밴드" ? (
     <span className="flex h-5 w-5 items-center justify-center rounded-[6px] bg-[#06C755] text-[12px] font-black leading-none text-white">b</span>
   ) : (
@@ -502,7 +514,7 @@ function SnsButton({ label, url }: { label: string; url: string }) {
   );
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" aria-label={label} title={label}
-      className="flex h-11 w-11 items-center justify-center rounded-full bg-white shadow-[0_2px_8px_rgba(0,0,0,0.12)] transition-[transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(0,0,0,0.18)] active:scale-95">
+      className={`flex h-11 w-11 items-center justify-center rounded-full ${label === "카카오톡 채널" ? "bg-[#FEE500]" : "bg-white"} shadow-[0_2px_8px_rgba(0,0,0,0.12)] transition-[transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(0,0,0,0.18)] active:scale-95`}>
       {icon}
     </a>
   );
@@ -2142,13 +2154,24 @@ const ytVideoDay = (v: YtVideo) => {
 //  - 주일 = 영상 날짜(제목의 날짜 → 없으면 올린 날짜)가 일요일
 //  - 같은 주일에 영상이 여러 개(오전·오후 등)면: 그날 주보 설교 제목이 들어간 영상 → 없으면 그날 가장 먼저 올린 영상
 //  - 주일 영상이 하나도 없으면 예전처럼 가장 최근 영상(쇼츠 제외)
+// (2026-12-05) 주일 예배 영상을 밤 12시 넘어(월요일 새벽)나 월요일에 올리는 교회가 많음 → 월요일에 올린 영상도
+//  그 전날 주일 예배로 봄(제목에 날짜가 있으면 제목 날짜 그대로). 시냇가에심은교회: 11/22 영상을 11/23 01시에 올려서
+//  주일 영상이 아니라고 판단 → 일요일 낮에 올린 10/11 영상이 맨 위에 뜨던 문제
+const ytSundayOf = (v: YtVideo): string => {
+  const d = ytVideoDay(v);
+  if (!d) return "";
+  const t = new Date(`${d}T00:00:00Z`);
+  const wd = t.getUTCDay();
+  if (wd === 0) return d;
+  if (wd === 1 && !ymd(v.title || "")) return new Date(t.getTime() - 86400000).toISOString().slice(0, 10);
+  return "";
+};
 function pickMainVideo(list: YtVideo[], sermons: { date: string; title: string }[]): YtVideo | undefined {
   const vids = newestFirst(list).filter((x) => !x.short);
-  const isSun = (d: string) => !!d && new Date(`${d}T00:00:00Z`).getUTCDay() === 0;
-  const sunday = vids.filter((v) => isSun(ytVideoDay(v)));
+  const sunday = vids.filter((v) => !!ytSundayOf(v));
   if (!sunday.length) return vids[0];
-  const day = sunday.map(ytVideoDay).sort().pop()!;
-  const same = sunday.filter((v) => ytVideoDay(v) === day);
+  const day = sunday.map(ytSundayOf).sort().pop()!;
+  const same = sunday.filter((v) => ytSundayOf(v) === day);
   const flat = (t: string) => (t || "").replace(/[\s"'“”‘’]/g, "");
   const st = flat(sermons.find((x) => ymd(x.date) === day)?.title || "");
   return (st ? same.find((v) => flat(v.title).includes(st)) : undefined) || same[same.length - 1];
@@ -2171,7 +2194,7 @@ function LatestVideo({ c, color, picked, anchorRef }: { c: SiteContent; color: s
   // 아래 카드에서 고른 영상이면 오른쪽에 이번 주 설교 대신 그 영상 제목·날짜
   // (2026-12-04) 설교 정보(주보 / 편집 화면 이번 주 말씀)는 영상과 같은 날짜일 때만.
   //  날짜가 다르면 그 영상 제목·날짜 — 12/2 수요예배 영상 옆에 11/29 주일 설교가 나오던 문제
-  const vDate = ytVideoDay(v);
+  const vDate = ytSundayOf(v) || ytVideoDay(v); // 월요일에 올린 주일 영상도 그 주일 설교와 맞춤(2026-12-05)
   const s = picked || !vDate ? undefined : c.sermons.find((x) => ymd(x.date) === vDate);
   return (
     <section ref={anchorRef} className="scroll-mt-24">

@@ -29,8 +29,8 @@ async function resizeToBlob(file: File, maxSize: number, quality = 0.85): Promis
   return new Promise((res) => cv.toBlob((b) => res(b!), "image/jpeg", quality));
 }
 
-// "오늘 하루 보지 않기" 누른 기록(최근 500건). 로그인한 교회는 교회 이름으로, 로그인 안 한 방문자는 날짜별 숫자로
-interface HideRow { id: string; churchName: string | null; email: string | null; loggedIn: boolean; page: string; date: string }
+// "보지 않기" 누른 기록(최근 500건, 2026-12-08 문구 수정: 예전 "오늘 하루" → 지금은 다시 보지 않기 / 가입 30일 안 된 계정은 일주일). 로그인한 교회는 교회 이름으로, 로그인 안 한 방문자는 날짜별 숫자로
+interface HideRow { id: string; churchName: string | null; email: string | null; loggedIn: boolean; page: string; date: string; kind?: "week" | "forever" }
 function HideLog() {
   const [rows, setRows] = useState<HideRow[] | null>(null);
   useEffect(() => {
@@ -44,8 +44,8 @@ function HideLog() {
   const today = new Date().toLocaleDateString("sv-SE");
   return (
     <div className="mt-6 bg-white rounded-2xl md:rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-gray-100 p-4 sm:p-6">
-      <p className="font-bold text-gray-900 text-sm sm:text-base">"오늘 하루 보지 않기" 누른 기록</p>
-      <p className="text-[11px] sm:text-xs text-gray-400 mt-0.5">오늘 {rows.filter((r) => r.date === today).length}건 · 로그인한 교회는 이름이 남고, 로그인 안 한 방문자는 숫자로만 남아요 (최근 500건)</p>
+      <p className="font-bold text-gray-900 text-sm sm:text-base">"보지 않기" 누른 기록</p>
+      <p className="text-[11px] sm:text-xs text-gray-400 mt-0.5">오늘 {rows.filter((r) => r.date === today).length}건 · 로그인한 교회는 이름이 남고, 로그인 안 한 방문자는 숫자로만 남아요 (최근 500건) · 12월 8일 전 기록은 그때 버튼(오늘 하루·일주일)으로 누른 것</p>
 
       <p className="mt-5 text-xs font-bold text-gray-500">교회 {churches.length}건</p>
       <div className="mt-2 overflow-x-auto">
@@ -57,7 +57,7 @@ function HideLog() {
                 <td className="py-2 pr-3 whitespace-nowrap">{r.date}</td>
                 <td className="py-2 pr-3 font-bold text-gray-900">{r.churchName || "(교회 이름 없음)"}</td>
                 <td className="py-2 pr-3 text-gray-500">{r.email}</td>
-                <td className="py-2 whitespace-nowrap">{r.page === "/admin" ? "주보 관리 화면" : "첫 화면"}</td>
+                <td className="py-2 whitespace-nowrap">{r.page === "/admin" ? "주보 관리 화면" : "첫 화면"}{r.kind && <span className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-bold ${r.kind === "week" ? "bg-amber-50 text-amber-600" : "bg-gray-100 text-gray-500"}`}>{r.kind === "week" ? "일주일" : "다시 안 봄"}</span>}</td>
               </tr>
             ))}
             {!churches.length && <tr><td colSpan={4} className="py-6 text-center text-gray-400">아직 없어요</td></tr>}
@@ -144,7 +144,7 @@ export const AdminPromoPopup = () => {
           <h1 className="text-xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">홍보 팝업</h1>
           <p className="text-gray-500 mt-1.5 md:mt-2 text-xs sm:text-base font-medium leading-relaxed">
             주보 플랫폼 <b>첫 화면</b>과 교회 <b>주보 관리 화면</b>에 들어오자마자 뜨는 팝업이에요.
-            성도님들이 보는 주보 화면과 교회 홈페이지에는 뜨지 않아요. "오늘 하루 보지 않기"를 누른 사람에게는 그날 다시 안 떠요.
+            성도님들이 보는 주보 화면과 교회 홈페이지에는 뜨지 않아요. "다시 보지 않기"를 누르면 그 사람에게는 더 안 떠요(가입한 지 30일이 안 된 계정은 "일주일 보지 않기"로 나오고 7일 뒤 다시 떠요).
           </p>
         </div>
 

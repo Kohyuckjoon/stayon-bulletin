@@ -21,6 +21,7 @@ import { TierGate } from "../components/TierGate"; // 요금제 잠금(2026-12-0
 import { WorshipFormsManager, WorshipFormPicker } from "../components/WorshipTemplates";
 import { Textarea } from "../components/ui/textarea";
 import { Switch } from "../components/ui/switch";
+import { TimePickerField } from "../components/DatePickerField"; // 예배별 찬양 콘티 공개 시간(2026-12-08)
 import { Checkbox } from "../components/ui/checkbox";
 import {
   ArrowLeft, Eye, Plus, Trash2, Send, Save, Music, UserCheck, Wallet, ChevronUp,
@@ -216,6 +217,14 @@ const ED_SECTIONS = [
   { key: "paper", label: "종이 주보" },
 ];
 
+// (2026-12-08) 섬기시는 분 카톡 공유용 스테이온 기본 이미지(public/team-covers, 1200×630)
+const TEAM_COVER_DEFAULT = "/team-covers/servants-1.png";
+const TEAM_COVER_PRESETS: { label: string; files: string[] }[] = [
+  { label: "섬기는 사람들", files: [1, 2, 3].map((n) => `/team-covers/servants-${n}.png`) },
+  { label: "교사 소개", files: [1, 2, 3].map((n) => `/team-covers/teachers-${n}.png`) },
+  { label: "리더 소개", files: [1, 2, 3].map((n) => `/team-covers/leaders-${n}.png`) },
+];
+
 export function AdminEditor() {
   const navigate = useNavigate();
   useEffect(() => { preloadAdminPages(); }, []);
@@ -303,6 +312,13 @@ export function AdminEditor() {
   const [coverImageLoading, setCoverImageLoading] = useState(true);
   const [coverImageUploading, setCoverImageUploading] = useState(false);
   const coverImageInputRef = useRef<HTMLInputElement | null>(null);
+  // (2026-12-08) 섬기시는 분(/view/:id/team) 카톡 공유 이미지. 비우면 스테이온 기본 이미지.
+  const [teamCover, setTeamCover] = useState("");
+  const [teamCoverUploading, setTeamCoverUploading] = useState(false);
+  const teamCoverInputRef = useRef<HTMLInputElement | null>(null);
+  // (2026-12-08) 카톡 제목에 붙일 부서명(users.teamShareDept). 비우면 "교회명 섬기시는 분"
+  const [teamShareDept, setTeamShareDept] = useState("");
+  const [teamShareDeptSaved, setTeamShareDeptSaved] = useState("");
 
   // 카카오톡 미리보기에서 실제로 보일 부분을 관리자가 직접 조절할 수 있게 하는 편집 모드.
   // 자동으로 가운데만 잘라주면 원하는 부분(얼굴, 글씨 등)이 잘려나갈 수 있어서,
@@ -339,6 +355,8 @@ export function AdminEditor() {
         if (snap.exists()) {
           const data = snap.data();
           if (typeof data.coverImage === "string") setCoverImage(data.coverImage);
+          if (typeof data.teamCoverImage === "string") setTeamCover(data.teamCoverImage); // (2026-12-08)
+          if (typeof data.teamShareDept === "string") { setTeamShareDept(data.teamShareDept); setTeamShareDeptSaved(data.teamShareDept); }
           if (typeof data.coverImageOriginal === "string") setCoverOriginal(data.coverImageOriginal);
           if (typeof data.coverImageOffsetX === "number") {
             setCoverOffsetX(data.coverImageOffsetX);
@@ -505,6 +523,86 @@ export function AdminEditor() {
     img.src = coverOriginal;
   };
 
+  // (2026-12-08) 섬기시는 분 공유 이미지: 가운데 기준 1200×630으로 잘라 바로 저장
+  const handleTeamCoverFile = (file: File) => {
+    if (!auth.currentUser) return;
+    const uid = actingUid();
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const W = 1200, H = 630;
+        const scale = Math.max(W / img.width, H / img.height);
+        const sw = W / scale, sh = H / scale;
+        const canvas = document.createElement("canvas");
+        canvas.width = W; canvas.height = H;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, W, H);
+        canvas.toBlob(async (blob) => {
+          if (!blob) { toast.error("이미지 처리에 실패했습니다."); return; }
+          setTeamCoverUploading(true);
+          try {
+            const fileRef = storageRef(storage, `churchTeamCovers/${uid}.jpg`);
+            await uploadBytes(fileRef, blob, { contentType: "image/jpeg" });
+            const url = await getDownloadURL(fileRef);
+            await setDoc(doc(db, "users", uid), { teamCoverImage: url }, { merge: true });
+            setTeamCover(url);
+            toast.success("섬기시는 분 공유 이미지를 저장했어요.");
+          } catch (error) {
+            console.error("섬기시는 분 공유 이미지 업로드 실패:", error);
+            toast.error("업로드 중 오류가 발생했습니다.");
+          } finally {
+            setTeamCoverUploading(false);
+          }
+        }, "image/jpeg", 0.85);
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // 스테이온 기본 제공 이미지 고르기 — "/team-covers/..." 경로로 저장(서버가 주소를 붙임)
+  const handlePickTeamCover = async (src: string) => {
+    if (!auth.currentUser) return;
+    const prev = teamCover;
+    setTeamCover(src);
+    try {
+      await setDoc(doc(db, "users", actingUid()), { teamCoverImage: src }, { merge: true });
+      toast.success("공유 이미지를 바꿨어요.");
+    } catch (error) {
+      console.error(error);
+      setTeamCover(prev);
+      toast.error("저장 중 오류가 발생했습니다.");
+    }
+  };
+
+  const handleSaveTeamShareDept = async () => {
+    const v = teamShareDept.trim().slice(0, 20);
+    if (!auth.currentUser || v === teamShareDeptSaved) return;
+    try {
+      await setDoc(doc(db, "users", actingUid()), { teamShareDept: v }, { merge: true });
+      setTeamShareDept(v);
+      setTeamShareDeptSaved(v);
+      toast.success(v ? `부서명을 "${v}"(으)로 저장했어요.` : "부서명을 지웠어요.");
+    } catch (error) {
+      console.error(error);
+      toast.error("저장 중 오류가 발생했습니다.");
+    }
+  };
+
+  const handleResetTeamCover = async () => {
+    if (!auth.currentUser) return;
+    try {
+      await setDoc(doc(db, "users", actingUid()), { teamCoverImage: "" }, { merge: true });
+      setTeamCover("");
+      toast.success("스테이온 기본 이미지로 돌아갔어요.");
+    } catch (error) {
+      console.error(error);
+      toast.error("저장 중 오류가 발생했습니다.");
+    }
+  };
+
   const handleToggleBulletinSearchable = async (checked: boolean) => {
     if (!auth.currentUser) {
       toast.error("로그인이 필요합니다");
@@ -590,6 +688,7 @@ export function AdminEditor() {
     accountHolder: "",
     youtubeId: "",
     praiseConti: "", // 찬양 콘티 세로 이미지(2026-12-03). 매주 새로 올림(지난 주보에서 이어받지 않음)
+    praiseContiUntil: 0, // 콘티를 보여 줄 마지막 시각(밀리초, 2026-12-08). 인스타에서 적용하면 콘티 날짜 다음 날 0시 → 지나면 Welcome 이미지
     backgroundImage: "/stayon_image.png",
     pageBgTheme: DEFAULT_PAGE_BG_THEME_ID,
     // 설교 제목(히어로) 글자 크기(px). titleFontSizeEnabled가 꺼져 있으면 저장 시 null로
@@ -913,12 +1012,49 @@ export function AdminEditor() {
       const fileRef = storageRef(storage, `praiseConti/${actingUid()}/${Date.now()}.jpg`);
       await uploadBytes(fileRef, blob, { contentType: "image/jpeg" });
       const url = await getDownloadURL(fileRef);
-      setBulletinData((p) => ({ ...p, praiseConti: url }));
+      // 손으로 올린 콘티는 기한 없음(인스타에서 적용한 "날짜 지나면 Welcome" 기한은 지움, 2026-12-08)
+      setBulletinData((p) => ({ ...p, praiseConti: url, praiseContiUntil: 0 }));
       toast.success("찬양 콘티를 올렸어요. 주보를 저장·발행하면 성도 화면에 보여요.");
     } catch (err) {
       console.error("찬양 콘티 업로드 실패:", err);
       toast.error("업로드 중 오류가 발생했어요.");
     } finally { setContiUploading(false); }
+  };
+  // 예배별 찬양 콘티 탭(2026-12-08): 켜면 성도 "이번 주 찬양" 위에 탭(예: 청년부 예배 · 찬양 예배).
+  // 탭마다 이름·콘티 이미지·유튜브 링크·공개 시작/끝(서울 시간 "YYYY-MM-DDTHH:mm"). 주보 날짜 다음 날 0시에 탭 전체가 저절로 꺼짐.
+  // 새 주보는 이어받지 않음(꺼진 상태로 시작)
+  type PraiseTab = { id: string; name: string; conti: string; youtubeId: string; from: string; until: string };
+  const [praiseTabsEnabled, setPraiseTabsEnabled] = useState(false);
+  const [praiseMainTabName, setPraiseMainTabName] = useState("");
+  const [praiseTabs, setPraiseTabs] = useState<PraiseTab[]>([]);
+  const [tabUploading, setTabUploading] = useState("");
+  const patchPraiseTab = (tid: string, p: Partial<PraiseTab>) => setPraiseTabs((l) => l.map((t) => (t.id === tid ? { ...t, ...p } : t)));
+  const uploadPraiseTabImage = async (tid: string, file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) { toast.error("이미지 파일(jpg, png 등)만 올릴 수 있어요."); return; }
+    setTabUploading(tid);
+    try {
+      const blob = await new Promise<Blob | null>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+          const c = document.createElement("canvas");
+          c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+          const g = c.getContext("2d"); if (g) { g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); }
+          c.toBlob(resolve, "image/jpeg", 0.9);
+          URL.revokeObjectURL(img.src);
+        };
+        img.onerror = () => resolve(null);
+        img.src = URL.createObjectURL(file);
+      });
+      if (!blob) { toast.error("이미지를 읽지 못했어요."); return; }
+      const fileRef = storageRef(storage, `praiseConti/${actingUid()}/${Date.now()}-tab.jpg`);
+      await uploadBytes(fileRef, blob, { contentType: "image/jpeg" });
+      patchPraiseTab(tid, { conti: await getDownloadURL(fileRef) });
+    } catch (err) {
+      console.error("예배별 콘티 업로드 실패:", err);
+      toast.error("업로드 중 오류가 발생했어요.");
+    } finally { setTabUploading(""); }
   };
   const copyPraiseLink = async () => {
     const url = `https://bulletin.stayon-platform.com/view/${actingUid()}/praise`;
@@ -1545,6 +1681,10 @@ export function AdminEditor() {
   const toggleMinisterPhoneFreeFormat = (ministerId: string) => {
     setMinisters(ministers.map((m: any) => (m.id === ministerId ? { ...m, phoneFreeFormat: !m.phoneFreeFormat } : m)));
   };
+  // 사역자 가리기(2026-12-06): hidden이면 성도 화면·홈페이지·검색봇에서 뺌. showFrom("YYYY-MM-DD")이 있으면 그날(한국 시간)부터 저절로 보임
+  const setMinisterHide = (ministerId: string, patch: { hidden?: boolean; showFrom?: string }) => {
+    setMinisters(ministers.map((m: any) => (m.id === ministerId ? { ...m, ...patch, ...(patch.hidden === false ? { showFrom: "" } : {}) } : m)));
+  };
 
   // 이미지 파일 선택 시 압축 후 Storage에 업로드하고, 문서엔 URL만 저장하는 핸들러.
   // base64로 문서에 직접 저장하면 사역자가 여러 명일 때 Firestore 문서 용량 제한(1MB)을
@@ -2083,11 +2223,19 @@ export function AdminEditor() {
               accountHolder: data.accountHolder || "",
               youtubeId: data.youtubeId || "",
               praiseConti: typeof data.praiseConti === "string" ? data.praiseConti : "",
+              praiseContiUntil: Number(data.praiseContiUntil) || 0,
               backgroundImage: data.backgroundImage || "/stayon_image.png",
               pageBgTheme: data.pageBgTheme || DEFAULT_PAGE_BG_THEME_ID,
               titleFontSize: Number(data.titleFontSize) || 24,
             });
             setTitleFontSizeEnabled(!!data.titleFontSize);
+            // 예배별 찬양 콘티 탭(2026-12-08)
+            setPraiseTabsEnabled(data.praiseTabsEnabled === true);
+            setPraiseMainTabName(typeof data.praiseMainTabName === "string" ? data.praiseMainTabName : "");
+            setPraiseTabs(Array.isArray(data.praiseTabs) ? data.praiseTabs.map((t: any, i: number) => ({
+              id: String(t?.id || `t${i}`), name: String(t?.name || ""), conti: String(t?.conti || ""), youtubeId: String(t?.youtubeId || ""),
+              from: String(t?.from || ""), until: String(t?.until || ""),
+            })) : []);
             setSections(data.sections || []);
             setAnnouncements(data.announcements || []);
             setAnnouncementsIntro(String(data.announcementsIntro || ""));
@@ -2363,6 +2511,9 @@ export function AdminEditor() {
           photoUrl: String(m.photoUrl || ""),
           phoneFreeFormat: Boolean(m.phoneFreeFormat),
           description: String(m.description || ""),
+          // 사역자 가리기(2026-12-06)
+          hidden: Boolean(m.hidden),
+          showFrom: m.hidden && /^\d{4}-\d{2}-\d{2}$/.test(String(m.showFrom || "")) ? String(m.showFrom) : "",
         }));
 
       // 중직자도 부교역자와 동일하게, 이름을 안 채운 빈 행은 저장하지 않는다.
@@ -2475,6 +2626,12 @@ export function AdminEditor() {
         accountHolder: String(bulletinData.accountHolder || ""),
         youtubeId: String(bulletinData.youtubeId || ""),
         praiseConti: String(bulletinData.praiseConti || ""),
+        praiseContiUntil: Number(bulletinData.praiseContiUntil) || null,
+        // 예배별 찬양 콘티 탭(2026-12-08)
+        praiseTabsEnabled,
+        praiseMainTabName: praiseMainTabName.trim(),
+        praiseTabs: praiseTabs.map((t) => ({ id: t.id, name: t.name.trim(), conti: t.conti, youtubeId: t.youtubeId.trim(), from: t.from, until: t.until }))
+          .filter((t) => t.name || t.conti || t.youtubeId),
         extraHymns: sanitizedExtraHymns,
         extraHymnsEnabled,
         backgroundImage: String(bulletinData.backgroundImage || "/stayon_image.png"),
@@ -3422,7 +3579,7 @@ export function AdminEditor() {
               {bulletinData.praiseConti && (
                 <div className="mt-3 flex items-end gap-3">
                   <img src={bulletinData.praiseConti} alt="찬양 콘티" className="h-40 w-auto rounded-xl border border-gray-200 bg-white object-contain" />
-                  <button type="button" onClick={() => setBulletinData({ ...bulletinData, praiseConti: "" })} className="text-[11px] font-bold text-gray-400 hover:text-red-500">삭제</button>
+                  <button type="button" onClick={() => setBulletinData({ ...bulletinData, praiseConti: "", praiseContiUntil: 0 })} className="text-[11px] font-bold text-gray-400 hover:text-red-500">삭제</button>
                 </div>
               )}
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-red-100 pt-3">
@@ -3431,6 +3588,98 @@ export function AdminEditor() {
                 </Button>
                 <span className="text-[11px] text-gray-400 leading-relaxed">매주 바뀌지 않는 고정 링크예요. 톡방에 한 번만 올려 두면 늘 최신 주보의 찬양이 열려요.</span>
               </div>
+            </div>
+
+            {/* 예배별 찬양 콘티 탭(2026-12-08) — 같은 주에 예배가 여럿일 때(예: 청년부 예배 + 찬양 예배) 콘티를 탭으로 나눔 */}
+            <div className="relative z-10 rounded-2xl border border-red-100 bg-white p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-700">예배별 콘티 나누기 <span className="text-[11px] font-medium text-gray-400">(선택)</span></p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-gray-400">켜면 성도 화면 <b className="text-gray-500">이번 주 찬양</b> 위에 예배별 탭이 생겨요. 끄면 탭이 아예 안 보여요.</p>
+                </div>
+                {/* 켜짐/꺼짐이 한눈에 보이는 알약 토글(2026-12-08, 사역자 "주보에 표시 중"과 같은 모양) */}
+                <label htmlFor="praise-tabs-toggle"
+                  className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${praiseTabsEnabled ? "bg-indigo-50/80 shadow-sm border border-indigo-100" : "bg-gray-100/70 border border-transparent"}`}>
+                  <span className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${praiseTabsEnabled ? "bg-indigo-600 animate-pulse" : "bg-gray-400"}`} />
+                    <span className={`text-xs font-bold transition-colors whitespace-nowrap ${praiseTabsEnabled ? "text-indigo-700" : "text-gray-500"}`}>{praiseTabsEnabled ? "사용 중" : "사용 안 함"}</span>
+                  </span>
+                  <Switch id="praise-tabs-toggle" checked={praiseTabsEnabled}
+                    onCheckedChange={(v) => { setPraiseTabsEnabled(v); if (v && praiseTabs.length === 0) setPraiseTabs([{ id: `t${Date.now().toString(36)}`, name: "", conti: "", youtubeId: "", from: "", until: "" }]); }}
+                    className="data-[state=checked]:bg-indigo-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200" />
+                </label>
+              </div>
+              {praiseTabsEnabled && (() => {
+                const offAt = /^\d{4}-\d{2}-\d{2}$/.test(bulletinData.date || "") ? new Date(`${bulletinData.date}T00:00:00+09:00`).getTime() + 86400000 : 0;
+                const offLabel = offAt ? new Date(offAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", weekday: "short", hour: "numeric" }) : "";
+                const split = (v: string) => { const m = v.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/); return m ? { d: m[1], t: m[2] } : { d: "", t: "" }; };
+                const join = (d: string, t: string) => (d ? `${d}T${t || "00:00"}` : "");
+                return (
+                  <div className="mt-4 space-y-3">
+                    {/* 안내: 공개 시간 규칙 · 자동으로 꺼짐 */}
+                    <div className="rounded-xl bg-amber-50 px-3.5 py-3 text-[12px] leading-relaxed text-amber-900">
+                      <p className="font-bold">📌 공개 시간 안내</p>
+                      <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                        <li><b>언제부터 공개 · 언제까지 공개</b>를 <b>둘 다 비워 두면</b> 그 탭은 늘 공개돼요.</li>
+                        <li>"언제부터"만 넣으면 그 시간 전에는 탭에 <b>"○월 ○일 ○시에 공개돼요"</b>가 나와요.</li>
+                        <li>"언제까지"를 넣으면 그 시간이 지나면 탭이 <b>사라져요</b>.</li>
+                        <li>예배별 탭은 {offLabel ? <b>{offLabel}(이 주보 날짜 다음 날 0시, 서울 시간)</b> : <b>이 주보 날짜 다음 날 0시(서울 시간)</b>}에 <b>자동으로 꺼져서</b> 성도 화면에서 사라져요.</li>
+                      </ul>
+                    </div>
+                    {offAt > 0 && Date.now() >= offAt && (
+                      <p className="rounded-xl bg-gray-100 px-3.5 py-2.5 text-[12px] font-bold text-gray-500">이 주보는 날짜가 지나서 예배별 탭이 이미 자동으로 꺼졌어요(성도 화면에 안 보여요).</p>
+                    )}
+                    {/* 첫 탭 = 위의 유튜브 링크 · 찬양 콘티 이미지 */}
+                    <div className="rounded-xl border border-gray-200 p-3">
+                      <p className="text-[12px] font-bold text-gray-500">첫 번째 탭 <span className="font-medium text-gray-400">· 위에 넣은 유튜브 링크와 찬양 콘티 이미지가 이 탭에 나와요</span></p>
+                      <Input value={praiseMainTabName} onChange={(e) => setPraiseMainTabName(e.target.value)} placeholder="탭 이름 (예: 청년부 예배) · 비우면 '주일 예배'" className="mt-2 rounded-xl h-10 text-sm" />
+                    </div>
+                    {praiseTabs.map((t, i) => {
+                      const f = split(t.from), u = split(t.until);
+                      return (
+                        <div key={t.id} className="rounded-xl border border-red-100 bg-red-50/30 p-3 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[12px] font-bold text-red-500">{i + 2}번째 탭</p>
+                            <button type="button" onClick={() => setPraiseTabs((l) => l.filter((x) => x.id !== t.id))} className="text-[11px] font-bold text-gray-400 hover:text-red-500">탭 삭제</button>
+                          </div>
+                          <Input value={t.name} onChange={(e) => patchPraiseTab(t.id, { name: e.target.value })} placeholder="탭 이름 (예: 찬양 예배)" className="rounded-xl h-10 text-sm bg-white" />
+                          <Input value={t.youtubeId} onChange={(e) => patchPraiseTab(t.id, { youtubeId: e.target.value })} placeholder="유튜브 링크 (선택) · [바로 듣기]에 연결돼요" className="rounded-xl h-10 text-sm bg-white" />
+                          <div className="flex items-end gap-3">
+                            {t.conti && <img src={t.conti} alt="" className="h-28 w-auto rounded-lg border border-gray-200 bg-white object-contain" />}
+                            <label className="inline-flex cursor-pointer items-center rounded-full border border-red-200 bg-white px-3.5 h-9 text-xs font-bold text-red-500 hover:bg-red-50">
+                              {tabUploading === t.id ? "올리는 중…" : t.conti ? "콘티 이미지 바꾸기" : "콘티 이미지 올리기"}
+                              <input type="file" accept="image/*" className="hidden" onChange={(e) => { const fl = e.target.files?.[0]; e.target.value = ""; void uploadPraiseTabImage(t.id, fl); }} />
+                            </label>
+                            {t.conti && <button type="button" onClick={() => patchPraiseTab(t.id, { conti: "" })} className="text-[11px] font-bold text-gray-400 hover:text-red-500">이미지 삭제</button>}
+                          </div>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <div>
+                              <p className="mb-1 text-[11.5px] font-bold text-gray-500">언제부터 공개 <span className="font-medium text-gray-400">(비우면 바로)</span></p>
+                              <div className="grid grid-cols-[1fr_auto] gap-1.5">
+                                <DatePickerField value={f.d} onChange={(d) => patchPraiseTab(t.id, { from: join(d, f.t) })} />
+                                <div className="w-32"><TimePickerField value={f.t} placeholder="시간" onChange={(tm) => patchPraiseTab(t.id, { from: join(f.d || (bulletinData.date || ""), tm) })} /></div>
+                              </div>
+                              {t.from && <button type="button" onClick={() => patchPraiseTab(t.id, { from: "" })} className="mt-1 text-[11px] font-bold text-gray-400 hover:text-red-500">비우기</button>}
+                            </div>
+                            <div>
+                              <p className="mb-1 text-[11.5px] font-bold text-gray-500">언제까지 공개 <span className="font-medium text-gray-400">(비우면 계속)</span></p>
+                              <div className="grid grid-cols-[1fr_auto] gap-1.5">
+                                <DatePickerField value={u.d} onChange={(d) => patchPraiseTab(t.id, { until: join(d, u.t) })} />
+                                <div className="w-32"><TimePickerField value={u.t} placeholder="시간" onChange={(tm) => patchPraiseTab(t.id, { until: join(u.d || (bulletinData.date || ""), tm) })} /></div>
+                              </div>
+                              {t.until && <button type="button" onClick={() => patchPraiseTab(t.id, { until: "" })} className="mt-1 text-[11px] font-bold text-gray-400 hover:text-red-500">비우기</button>}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {praiseTabs.length < 3 && (
+                      <button type="button" onClick={() => setPraiseTabs((l) => [...l, { id: `t${Date.now().toString(36)}`, name: "", conti: "", youtubeId: "", from: "", until: "" }])}
+                        className="w-full rounded-xl border border-dashed border-red-200 py-2.5 text-[13px] font-bold text-red-500 hover:bg-red-50">+ 탭 추가 (최대 4개)</button>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </Card>
@@ -4516,6 +4765,87 @@ export function AdminEditor() {
               </p>
             </div>
 
+            {/* (2026-12-08) 섬기시는 분 화면을 카톡으로 보낼 때 보이는 이미지 */}
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3">
+              <p className="text-sm font-bold text-slate-700">카카오톡 공유 이미지</p>
+              <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                섬기시는 분 화면 링크를 카카오톡으로 보낼 때 맨 위에 크게 보이는 이미지예요.
+              </p>
+              <ul className="mt-1 text-[11px] text-slate-400 leading-relaxed list-disc pl-4">
+                <li>장년 예배는 <b className="text-slate-500">섬기는 사람들</b>, 교회학교는 <b className="text-slate-500">교사 소개</b>, 청년부·소그룹은 <b className="text-slate-500">리더 소개</b>를 골라 보세요.</li>
+                <li>아무것도 고르지 않으면 <b className="text-slate-500">섬기는 사람들 1번</b>이 나갑니다.</li>
+                <li>직접 만든 이미지는 <b className="text-slate-500">가로 1200 × 세로 630px</b>로 올려 주세요. 크기가 다르면 가운데 기준으로 잘려요.</li>
+                <li>카카오톡은 미리보기를 한동안 기억해서, 바꾼 이미지가 바로 안 보일 수 있어요.</li>
+              </ul>
+              <div className="mt-2.5">
+                <p className="text-[11px] font-bold text-slate-500 mb-1">부서명 (선택)</p>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    value={teamShareDept}
+                    onChange={(e) => setTeamShareDept(e.target.value.slice(0, 20))}
+                    onBlur={handleSaveTeamShareDept}
+                    onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                    placeholder="예: 청년부, 중고등부"
+                    className="h-8 rounded-lg border-slate-200 bg-white text-sm"
+                  />
+                  {teamShareDept.trim() !== teamShareDeptSaved && (
+                    <Button type="button" size="sm" className="h-8 shrink-0 rounded-lg text-xs" onClick={handleSaveTeamShareDept}>저장</Button>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400 leading-relaxed">
+                  카톡 제목: <b className="text-slate-600">{[previewChurchName || "우리 교회", teamShareDept.trim()].filter(Boolean).join(" ")} 섬기시는 분</b>
+                  {!teamShareDept.trim() && " · 부서 주보라면 부서명을 넣어 주세요."}
+                </p>
+              </div>
+              <div className="mt-2.5 space-y-2">
+                {TEAM_COVER_PRESETS.map((g) => (
+                  <div key={g.label}>
+                    <p className="text-[11px] font-bold text-slate-500 mb-1">{g.label}</p>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {g.files.map((src) => {
+                        const on = teamCover === src || (!teamCover && src === TEAM_COVER_DEFAULT);
+                        return (
+                          <button
+                            key={src}
+                            type="button"
+                            disabled={teamCoverUploading}
+                            onClick={() => handlePickTeamCover(src)}
+                            className={`relative aspect-[1200/630] overflow-hidden rounded-lg border-2 transition ${on ? "border-blue-500 ring-2 ring-blue-200" : "border-transparent hover:border-slate-300"}`}
+                          >
+                            <img src={src} alt={g.label} className="h-full w-full object-cover" loading="lazy" />
+                            {on && <span className="absolute right-1 top-1 rounded-full bg-blue-600 px-1.5 text-[10px] font-bold text-white">선택됨</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-3 text-[11px] font-bold text-slate-500">직접 올리기</p>
+              <input
+                ref={teamCoverInputRef}
+                type="file"
+                accept="image/png, image/jpeg, image/jpg, image/webp"
+                className="hidden"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) handleTeamCoverFile(f); e.target.value = ""; }}
+              />
+              <div className="mt-2 flex items-center gap-3">
+                <div className="w-[152px] aspect-[1200/630] rounded-lg overflow-hidden border border-slate-200 bg-white shrink-0 flex items-center justify-center">
+                  {teamCover && !teamCover.startsWith("/team-covers/")
+                    ? <img src={teamCover} alt="섬기시는 분 공유 이미지" className="w-full h-full object-cover" />
+                    : <span className="text-[11px] text-slate-400 font-bold">올린 이미지 없음</span>}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Button type="button" size="sm" variant="outline" className="rounded-full text-xs h-8" disabled={teamCoverUploading} onClick={() => teamCoverInputRef.current?.click()}>
+                    {teamCoverUploading ? "저장 중..." : "이미지 올리기"}
+                  </Button>
+                  {teamCover && !teamCover.startsWith("/team-covers/") && !teamCoverUploading && (
+                    <button type="button" className="text-[11px] text-slate-400 underline" onClick={handleResetTeamCover}>기본 이미지로</button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <label
                 htmlFor="ministers-toggle"
@@ -4655,10 +4985,23 @@ export function AdminEditor() {
           {ministersEnabled && (
           <div className="space-y-3">
             {ministers.map((minister, index) => (
-              <div key={minister.id} className="p-4 bg-slate-50/80 rounded-[1.5rem] border border-slate-100 hover:bg-white hover:shadow-md transition-all">
+              <div key={minister.id} className={`p-4 bg-slate-50/80 rounded-[1.5rem] border hover:bg-white hover:shadow-md transition-all ${(minister as any).hidden ? "border-dashed border-slate-300" : "border-slate-100"}`}>
                 <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
-                  <h4 className="font-extrabold text-slate-800 text-sm">사역자 #{index + 1}</h4>
+                  <h4 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                    사역자 #{index + 1}
+                    {/* 가림 표시(2026-12-06) */}
+                    {(minister as any).hidden && (
+                      <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-white">
+                        가림{(minister as any).showFrom ? ` · ${String((minister as any).showFrom).replace(/^(\d{4})-(\d{2})-(\d{2})$/, (_: string, y: string, mo: string, d: string) => `${y}. ${Number(mo)}. ${Number(d)}.`)}부터 보임` : ""}
+                      </span>
+                    )}
+                  </h4>
                   <div className="flex items-center gap-2 shrink-0">
+                    {/* 사역자 가리기(2026-12-06): 켜면 성도에게 안 보임. 날짜를 고르면 그날부터 저절로 보임 */}
+                    <label htmlFor={`hide-${minister.id}`} title="체크하면 성도 주보·교회 홈페이지에 이 사역자가 보이지 않아요" className="flex items-center gap-1.5 cursor-pointer select-none">
+                      <Checkbox id={`hide-${minister.id}`} checked={!!(minister as any).hidden} onCheckedChange={(v) => setMinisterHide(minister.id, { hidden: v === true })} />
+                      <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">가리기</span>
+                    </label>
                     <label
                       htmlFor={`phone-free-${minister.id}`}
                       title="체크하면 010-0000-0000 형식 대신 숫자/하이픈을 자유롭게 직접 입력할 수 있어요 (0507 안심번호, 지역번호 등)"
@@ -4681,6 +5024,16 @@ export function AdminEditor() {
                     </Button>
                   </div>
                 </div>
+
+                {(minister as any).hidden && (
+                  <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2.5 border border-slate-200">
+                    <span className="text-[12.5px] font-bold text-slate-600">이 날부터 보이기</span>
+                    <div className="w-52"><DatePickerField value={String((minister as any).showFrom || "")} onChange={(d) => setMinisterHide(minister.id, { showFrom: d })} /></div>
+                    {(minister as any).showFrom
+                      ? <button type="button" onClick={() => setMinisterHide(minister.id, { showFrom: "" })} className="h-8 rounded-full bg-slate-100 px-3 text-[12px] font-bold text-slate-500 hover:bg-slate-200">날짜 지우기</button>
+                      : <span className="text-[12px] text-slate-400">비워 두면 [가리기]를 끌 때까지 계속 가려져요</span>}
+                  </div>
+                )}
 
                 {/* 사진 | 직분·이름 / 연락처 / 소개 문구 — 사진은 왼쪽 칸 높이를 꽉 채우는 세로형 */}
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] sm:grid-cols-[128px_minmax(0,1fr)] gap-x-3 gap-y-2.5 items-start">

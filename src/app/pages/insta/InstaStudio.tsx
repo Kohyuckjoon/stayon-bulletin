@@ -3,12 +3,19 @@ import { useSmoothNavigate as useNavigate } from "../../../utils/smoothNavigate"
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc, getDocs, collection, query, where, orderBy, limit, updateDoc, addDoc, setDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
-import { ArrowLeft, Download, Send, ClipboardPaste, RotateCcw, Music, CalendarDays, BookOpen, Megaphone, PartyPopper, HeartHandshake, Sparkles, X, Save, FolderOpen, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, Send, ClipboardPaste, RotateCcw, ImagePlus, Music, CalendarDays, BookOpen, Megaphone, PartyPopper, HeartHandshake, Sparkles, X, Save, FolderOpen, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { auth, db, storage } from "../../../firebase";
 import { actingUid } from "../../../utils/actingAccount";
 import { isOperatorEmail } from "../../../utils/operator";
 import { ComingSoonGate } from "../../components/ComingSoonGate";
+import { DatePickerField } from "../../components/DatePickerField"; // 찬양 콘티 날짜 달력(2026-12-08)
+
+// 찬양 콘티 날짜 표기(2026-12-08): 일요일은 "12월 6일 주일", 다른 요일은 "12월 9일 (수)"
+const DOW = ["일", "월", "화", "수", "목", "금", "토"];
+const setlistDateLabel = (d: Date) => `${d.getMonth() + 1}월 ${d.getDate()}일 ${d.getDay() === 0 ? "주일" : `(${DOW[d.getDay()]})`}`;
+// 그 날짜 다음 날 0시(서울 시간) — 이때부터 성도 화면 "이번 주 찬양"은 콘티 대신 Welcome 이미지
+const nextDayKst = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(`${iso}T00:00:00+09:00`).getTime() + 86400000 : 0);
 
 // 인스타 이미지 만들기(2026-12-02) — /admin/insta
 //  "디자인 프로그램을 열 일이 없어졌어요": 용도 고르기 → 글자만 넣기(한꺼번에 붙여 넣기 가능) → PNG 내려받기
@@ -92,7 +99,9 @@ const LAYOUTS: Record<LayoutKey, { label: string; sub: string; icon: ReactNode; 
       { key: "leader", label: "인도", aliases: ["찬양 인도", "찬양인도", "인도자"] },
       CHURCH,
     ],
-    sample: { label: "오늘의 찬양", date: "12월 7일 주일", title: "주일예배 찬양", songs: "주 하나님 지으신 모든 세계\n나의 갈 길 다 가도록\n예수 사랑하심은\n은혜 아니면\n시편 23편", leader: "찬양 인도 · 찬양팀", church: "" },
+    sample: { label: "오늘의 찬양", date: "12월 7일 주일", title: "주일예배 찬양", songs: "주 하나님 지으신 모든 세계\n나의 갈 길 다 가도록\n예수 사랑하심은\n은혜 아니면\n시편 23편", leader: "찬양 인도 · 찬양팀", church: "",
+      // 여러 장 · 사진 배경(2026-12-05): 켜기 전엔 비어 있음. 커버 큰 제목·부제목, 예배 일시는 비우면 교회 이름·날짜로
+      coverOn: "", coverTop: "WORSHIP SETLIST", coverTitle: "", coverSub: "", endOn: "", endTime: "", endPlace: "본당", endAccount: "", photo: "", dim: "0.5" },
     bulkOrder: [], bulkHint: "곡 제목을 한 줄에 하나씩 붙여 넣으세요.\n(번호 · 점은 알아서 지워요)\n\n예)\n1. 주 하나님 지으신 모든 세계\n2. 나의 갈 길 다 가도록\n3. 예수 사랑하심은",
   },
   worship: {
@@ -194,12 +203,45 @@ function toneOf(zone: Zone): Tone {
 
 type Block =
   | { t: "chip"; text: string; mt?: number }
-  | { t: "text"; text: string; size: number; weight: number; color: "main" | "sub" | "accent"; serif?: boolean; lh?: number; mt?: number }
+  | { t: "text"; text: string; size: number; weight: number; color: "main" | "sub" | "accent"; serif?: boolean; lh?: number; mt?: number; ls?: number }
   | { t: "list"; items: string[]; size: number; mark: "num" | "dot"; mt?: number }
   | { t: "rows"; rows: [string, string][]; size: number; mt?: number }
-  | { t: "divider"; mt?: number };
+  | { t: "divider"; mt?: number }
+  | { t: "setlist"; items: SetItem[]; size: number; mt?: number };
 
 const lines = (s: string) => (s || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+
+// 찬양 콘티 곡 목록 나누기(2026-12-05): 예배 순서를 통째로 붙여 넣어도 곡에만 번호가 붙게
+//   주님 곁으로 날 이끄소서 A      → 곡(번호)
+//   | 설교 / | 기도곡 - 물 위를 걷는 자 Bb → 소제목(번호 없음, 뒤에 곡명이 있으면 같은 줄에)
+//   제목 : … / 본문 : …            → 설명 줄(번호 없음, 연한 글씨, 값만 표시)
+//   빈 줄                          → 간격
+type SetItem =
+  | { k: "song"; text: string }
+  | { k: "head"; label: string; text: string }
+  | { k: "note"; text: string }
+  | { k: "gap" };
+function parseSetlist(s: string): SetItem[] {
+  const out: SetItem[] = [];
+  for (const raw of (s || "").split(/\r?\n/)) {
+    const ln = raw.trim();
+    if (!ln) {
+      if (out.length && out[out.length - 1].k !== "gap") out.push({ k: "gap" });
+      continue;
+    }
+    if (/^[|｜]/.test(ln)) {
+      const body = ln.replace(/^[|｜]\s*/, "");
+      const m = body.match(/^(.+?)\s+[-–—:：]\s*(.+)$/);
+      out.push(m ? { k: "head", label: m[1].trim(), text: m[2].trim() } : { k: "head", label: body, text: "" });
+      continue;
+    }
+    const note = ln.match(/^([가-힣A-Za-z]{1,4})\s*[:：]\s*(.+)$/);
+    if (note) { out.push({ k: "note", text: note[2].trim() }); continue; }
+    out.push({ k: "song", text: ln.replace(/^(\d+\s*[.)]|[-•·*])\s*/, "") });
+  }
+  while (out.length && out[out.length - 1].k === "gap") out.pop();
+  return out;
+}
 function buildBlocks(layout: LayoutKey, v: Values): { head: Block[]; body: Block[]; align: "left" | "center" } {
   const T = (text: string, size: number, weight: number, color: "main" | "sub" | "accent", mt = 0, extra: Partial<Extract<Block, { t: "text" }>> = {}): Block[] =>
     text.trim() ? [{ t: "text", text: text.trim(), size, weight, color, mt, ...extra }] : [];
@@ -216,7 +258,7 @@ function buildBlocks(layout: LayoutKey, v: Values): { head: Block[]; body: Block
     case "welcome":
       return { head: head.slice(0, 1), align: "left", body: [...T(v.title, 104, 900, "main", 0, { lh: 1.28 }), ...T(v.accent, 104, 900, "accent", 0, { lh: 1.28 }), ...(v.church?.trim() ? [{ t: "divider", mt: 44 } as Block] : []), ...T(v.church || "", 36, 700, "main", 44)] };
     case "setlist":
-      return { head, align: "left", body: [...T(v.title, 66, 900, "main"), { t: "list", items: lines(v.songs).map((x) => x.replace(/^(\d+\s*[.)]|[-•·*])\s*/, "")), size: 42, mark: "num", mt: 30 }, ...T(v.leader, 30, 700, "accent", 36), ...church] };
+      return { head, align: "left", body: [...T(v.title, 66, 900, "main"), { t: "setlist", items: parseSetlist(v.songs), size: 42, mt: 30 }, ...T(v.leader, 30, 700, "accent", 36), ...church] };
     case "worship":
       return { head, align: "left", body: [...T(v.title, 78, 900, "main"), ...T(v.scripture, 38, 700, "accent", 20), ...rows([["설교", v.preacher || ""], ["시간", v.time || ""], ["장소", v.place || ""]]), ...church] };
     case "verse":
@@ -275,6 +317,8 @@ function renderBlocks(ctx: CanvasRenderingContext2D, blocks: Block[], x: number,
       cy += h;
     } else if (b.t === "text") {
       ctx.font = `${b.weight} ${b.size * s}px ${b.serif ? SERIF : SANS}`;
+      const lsCtx = ctx as CanvasRenderingContext2D & { letterSpacing?: string }; // 글자 간격(2026-12-05, 커버 영문 문구)
+      if (b.ls) lsCtx.letterSpacing = `${b.size * s * b.ls}px`;
       const lh = b.size * s * (b.lh ?? 1.35);
       for (const ln of wrap(ctx, b.text, w)) {
         if (draw) {
@@ -283,6 +327,7 @@ function renderBlocks(ctx: CanvasRenderingContext2D, blocks: Block[], x: number,
         }
         cy += lh;
       }
+      if (b.ls) lsCtx.letterSpacing = "0px";
     } else if (b.t === "list") {
       const fs = b.size * s, lh = fs * 1.4, pad = 16 * s, markW = (b.mark === "num" ? 76 : 44) * s;
       b.items.forEach((it, k) => {
@@ -313,6 +358,52 @@ function renderBlocks(ctx: CanvasRenderingContext2D, blocks: Block[], x: number,
         }
         cy += ls.length * lh;
       });
+    } else if (b.t === "setlist") {
+      // 찬양 콘티 전용(2026-12-05): 곡만 번호, 소제목·설명 줄·간격은 번호 없이
+      // 가운데 정렬(사진 배경 기본)이면 번호·소제목과 첫 줄을 한 덩어리로 가운데에, 구분선은 안 그림
+      const fs = b.size * s, lh = fs * 1.4, pad = 16 * s, markW = 76 * s, gapW = 22 * s, center = align === "center";
+      const markFont = `900 ${fs * 0.86}px ${SANS}`, textFont = `500 ${fs}px ${SANS}`;
+      const row = (mark: string, text: string, top: number): number => {
+        ctx.font = markFont;
+        const mw = mark ? ctx.measureText(mark).width : 0;
+        const lead = center ? (mark ? (text ? mw + gapW : mw) : 0) : Math.max(markW, mw ? mw + gapW : 0);
+        ctx.font = textFont;
+        const ls = text ? wrap(ctx, text, w - lead) : [""];
+        if (draw) {
+          ctx.textAlign = "left";
+          const x0 = center ? x + (w - (lead + ctx.measureText(ls[0]).width)) / 2 : x;
+          if (mark) { ctx.font = markFont; ctx.fillStyle = tone.accent; ctx.fillText(mark, x0, top + lh / 2); }
+          ctx.font = textFont; ctx.fillStyle = tone.main;
+          ls.forEach((ln, j) => {
+            const lx = center ? (j === 0 ? x0 + lead : x + (w - ctx.measureText(ln).width) / 2) : x + lead;
+            ctx.fillText(ln, lx, top + lh * j + lh / 2);
+          });
+        }
+        return ls.length;
+      };
+      let no = 0;
+      b.items.forEach((it, k) => {
+        if (it.k === "gap") { cy += 22 * s; return; }
+        if (it.k === "note") {
+          const nfs = fs * 0.82, nlh = nfs * 1.4;
+          ctx.font = `500 ${nfs}px ${SANS}`;
+          const ls = wrap(ctx, it.text, center ? w : w - markW);
+          const top = cy + 2 * s;
+          if (draw) {
+            ctx.fillStyle = tone.sub;
+            ctx.textAlign = center ? "center" : "left";
+            ls.forEach((ln, j) => ctx.fillText(ln, center ? x + w / 2 : x + markW, top + nlh * j + nlh / 2));
+          }
+          cy = top + ls.length * nlh + 8 * s;
+        } else {
+          const top = cy + pad;
+          const n = it.k === "song" ? row(String(++no).padStart(2, "0"), it.text, top) : row(it.label, it.text, top);
+          cy = top + n * lh + pad;
+        }
+        // 구분선: 다음 줄이 곡·소제목일 때만(설명 줄은 위 소제목에 붙이고, 빈 줄 앞뒤엔 안 그림)
+        const nx = b.items[k + 1];
+        if (draw && !center && nx && (nx.k === "song" || nx.k === "head")) { ctx.fillStyle = tone.line; ctx.fillRect(x, cy, w, Math.max(1, 2 * s)); }
+      });
     } else if (b.t === "divider") {
       if (draw) { ctx.fillStyle = tone.line; ctx.fillRect(x, cy, align === "center" ? w : w, Math.max(1, 2 * s)); }
       cy += 2 * s;
@@ -333,22 +424,74 @@ function fitPlan(ctx: CanvasRenderingContext2D, blocks: Block[], zone: Zone, ton
 // 글자 위치(2026-12-03): 탭마다 위아래 이동(dy, 피드 4:5 기준 px) · 좌우 정렬(auto = 탭 기본)
 type Pos = { dy: number; align: "auto" | "left" | "center" };
 const POS0: Pos = { dy: 0, align: "auto" };
-async function paint(canvas: HTMLCanvasElement, st: { layout: LayoutKey; size: SizeKey; bg: number; values: Values; scale: number; pos?: Pos }) {
+
+// ── 찬양 콘티 여러 장 · 사진 배경(2026-12-05) ──────────────────
+//  [커버] → [찬양 콘티] → [예배 안내] 순서로 인스타 게시물처럼 넘겨 보는 묶음.
+//  사진은 한 장만 올려 세 장 모두 배경으로 쓰고, 글씨가 읽히게 어둡게 덮음(values.photo · values.dim)
+type Page = "cover" | "main" | "end";
+const PAGE_LABEL: Record<Page, string> = { cover: "커버", main: "찬양 콘티", end: "예배 안내" };
+function drawPhotoBg(ctx: CanvasRenderingContext2D, img: HTMLImageElement, W: number, H: number, dim: number) {
+  const r = Math.max(W / img.width, H / img.height); // 꽉 차게(넘치는 쪽은 가운데 기준으로 잘림)
+  const dw = img.width * r, dh = img.height * r;
+  ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  ctx.fillStyle = `rgba(8,12,28,${dim})`;
+  ctx.fillRect(0, 0, W, H);
+  const g = ctx.createLinearGradient(0, H * 0.55, 0, H); // 아래쪽을 조금 더 어둡게
+  g.addColorStop(0, "rgba(8,12,28,0)"); g.addColorStop(1, "rgba(8,12,28,0.35)");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+function coverBlocks(v: Values): Block[] {
+  const top = (v.coverTop || "").trim();
+  const title = (v.coverTitle || "").trim() || (v.church || "").trim();
+  const sub = (v.coverSub || "").trim() || [(v.date || "").trim(), "예배 리스트"].filter(Boolean).join(" ");
+  const out: Block[] = [];
+  if (top) out.push({ t: "text", text: top, size: 40, weight: 700, color: "main", serif: true, ls: 0.3 });
+  if (title) out.push({ t: "text", text: title, size: 92, weight: 900, color: "main", lh: 1.15, mt: 56 });
+  if (sub) out.push({ t: "text", text: sub, size: 54, weight: 800, color: "main", mt: 96 });
+  return out;
+}
+function endBlocks(v: Values): Block[] {
+  const when = (v.endTime || "").trim() || (v.date || "").trim();
+  const place = (v.endPlace || "").trim(), account = (v.endAccount || "").trim();
+  const out: Block[] = [];
+  if (when) out.push({ t: "text", text: "DATE / TIME", size: 40, weight: 800, color: "accent", ls: 0.04 }, { t: "text", text: when, size: 54, weight: 700, color: "main", mt: 20 });
+  if (place) out.push({ t: "text", text: "LOCATION", size: 40, weight: 800, color: "accent", ls: 0.04, mt: 64 }, { t: "text", text: place, size: 54, weight: 700, color: "main", mt: 20 });
+  if (account) out.push({ t: "text", text: account, size: 34, weight: 700, color: "sub", mt: 84, ls: 0.04 });
+  return out;
+}
+
+async function paint(canvas: HTMLCanvasElement, st: { layout: LayoutKey; size: SizeKey; bg: number; values: Values; scale: number; pos?: Pos; page?: Page }) {
   const sz = SIZES[st.size];
   const bg = BGS.find((b) => b.id === st.bg) || BGS[0];
-  const img = await loadImg(bg.src);
+  // 사진 배경·여러 장은 찬양 콘티에서만(2026-12-05)
+  const photo = st.layout === "setlist" ? (st.values.photo || "") : "";
+  const page: Page = st.layout === "setlist" ? (st.page || "main") : "main";
+  const img = await loadImg(photo || bg.src);
   canvas.width = sz.w; canvas.height = sz.h;
   const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, sz.w, sz.h);
-  drawBg(ctx, img, st.size);
+  if (photo) drawPhotoBg(ctx, img, sz.w, sz.h, Math.min(0.85, Math.max(0.15, Number(st.values.dim) || 0.5)));
+  else drawBg(ctx, img, st.size);
+  let z = zonesOf(bg.color, st.size);
+  // 사진 배경엔 오른쪽 위 아이콘이 없으니 머리 문구도 넓게, 글씨는 흰색 계열
+  if (photo) z = { head: { ...z.head, w: z.body.w, tone: "light" }, body: { ...z.body, tone: "light" } };
+  if (page !== "main") {
+    // 커버 · 예배 안내: 가운데 정렬, 그림 가운데에
+    const blocks = page === "cover" ? coverBlocks(st.values) : endBlocks(st.values);
+    const zone: Zone = { x: z.body.x, y: z.head.y, w: z.body.w, h: z.body.y + z.body.h - z.head.y, tone: z.body.tone };
+    const p = fitPlan(ctx, blocks, zone, toneOf(zone), "center", st.scale);
+    if (p) renderBlocks(ctx, blocks, zone.x, p.y, zone.w, p.s, toneOf(zone), "center", true);
+    return;
+  }
   const { head, body, align } = buildBlocks(st.layout, st.values);
-  const z = zonesOf(bg.color, st.size);
   const pos = st.pos || POS0;
-  const al: "left" | "center" = pos.align === "auto" ? align : pos.align;
+  // 사진 배경이면 "기본" 정렬을 가운데로(올려 준 예시 이미지처럼)
+  const centerAll = pos.align === "center" || (!!photo && pos.align === "auto");
+  const al: "left" | "center" = pos.align === "auto" ? (photo ? "center" : align) : pos.align;
   // 글자 전체(머리 문구 + 본문)를 같이 옮김. 가운데 정렬이면 머리 문구도 본문 폭 기준 가운데
-  const hz = { ...z.head, ...(pos.align === "center" ? { x: z.body.x, w: z.body.w } : {}) };
+  const hz = { ...z.head, ...(centerAll ? { x: z.body.x, w: z.body.w } : {}) };
   const bz = z.body;
-  const hAl: "left" | "center" = pos.align === "center" ? "center" : "left";
+  const hAl: "left" | "center" = centerAll ? "center" : "left";
   const hp = fitPlan(ctx, head, hz, toneOf(hz), hAl, st.scale);
   const bp = fitPlan(ctx, body, bz, toneOf(bz), al, st.scale);
   // 찬양 콘티(2026-12-03): 날짜와 제목 사이가 너무 떠 보여서 그 간격을 절반으로(본문을 위로 당김)
@@ -371,11 +514,25 @@ function parseBulk(layout: LayoutKey, text: string): Values {
   const listF = L.fields.find((f) => f.multiline);
   const out: Values = {};
   const rest: string[] = [];
-  for (const line of lines(text)) {
+  // 찬양 콘티(2026-12-05): 빈 줄도 남기고(간격), "| 설교" 같은 소제목이 나온 뒤의
+  // "제목 : …"은 이미지 제목이 아니라 설교 제목이므로 곡 목록에 그대로 둠
+  const isSet = layout === "setlist";
+  let inOrder = false;
+  for (const line of isSet ? (text || "").split(/\r?\n/).map((x) => x.trim()) : lines(text)) {
+    if (isSet && !line) { rest.push(""); continue; }
+    if (isSet && /^[|｜]/.test(line)) inOrder = true;
     const m = line.match(/^([^:：]{1,12})\s*[:：]\s*(.+)$/);
-    const f = m ? L.fields.find((ff) => [ff.label, ...(ff.aliases || [])].some((a) => norm(a) === norm(m[1]))) : undefined;
+    let f = m ? L.fields.find((ff) => [ff.label, ...(ff.aliases || [])].some((a) => norm(a) === norm(m[1]))) : undefined;
+    if (isSet && inOrder && f?.key === "title") f = undefined;
     if (m && f) { out[f.key] = f.multiline && out[f.key] ? `${out[f.key]}\n${m[2].trim()}` : m[2].trim(); continue; }
     rest.push(line);
+  }
+  if (isSet) {
+    // 찬양 콘티: 앞뒤 빈 줄만 걷고 나머지는 그대로(번호·소제목 정리는 parseSetlist가 함)
+    while (rest.length && !rest[0]) rest.shift();
+    while (rest.length && !rest[rest.length - 1]) rest.pop();
+    if (rest.length) out.songs = [out.songs, rest.join("\n")].filter(Boolean).join("\n");
+    return out;
   }
   if (!rest.length) return out;
   if (layout === "welcome") {
@@ -418,6 +575,8 @@ function groupByMonth(list: SaveItem[]): { key: string; label: string; items: Sa
   }
   return out;
 }
+// 글꼴 미리 받을 글자(2026-12-05): 사진(긴 dataURL)은 빼고
+const textOf = (v: Values) => Object.entries(v).filter(([k]) => k !== "photo").map(([, x]) => x).join("") + "0123456789“DATE/TIMELOCATION";
 const todayLabel = () => { const d = new Date(); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
 
 export function InstaStudio() {
@@ -436,7 +595,7 @@ export function InstaStudio() {
   const [busy, setBusy] = useState(false);
   // 온라인 주보에 적용(2026-12-03): 만든 이미지를 고른 주보의 찬양 콘티(praiseConti)로 넣음 → 성도 화면 "이번 주 찬양" 맨 위
   const [applyOpen, setApplyOpen] = useState(false);
-  const [applyList, setApplyList] = useState<{ id: string; date: string; title: string; conti: string }[] | null>(null);
+  const [applyList, setApplyList] = useState<{ id: string; date: string; title: string; conti: string; welcome?: string }[] | null>(null);
   const [applyingId, setApplyingId] = useState("");
   // 저장한 이미지(2026-12-04)
   const [saveOpen, setSaveOpen] = useState(false);
@@ -446,6 +605,7 @@ export function InstaStudio() {
   const [savesShown, setSavesShown] = useState(false); // [저장한 이미지] 버튼: 가운데 미리보기를 줄이고 옆에 목록(팝업 아님)
   const [currentSave, setCurrentSave] = useState<{ id: string; name: string } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [page, setPage] = useState<Page>("main"); // 찬양 콘티 여러 장 중 미리보기로 볼 장(2026-12-05)
 
   useEffect(() => { ensureFontLink(); }, []);
   useEffect(() => onAuthStateChanged(auth, async (u) => {
@@ -481,6 +641,9 @@ export function InstaStudio() {
     try { localStorage.setItem(storeKey(uid), JSON.stringify({ layout, size, bg, scale, values: all, pos: posAll } as Saved)); } catch { /* 저장 못 해도 화면은 그대로 */ }
   }, [uid, loaded, layout, size, bg, scale, all, posAll]);
   const pos: Pos = posAll[layout] || POS0;
+  // 찬양 콘티 여러 장(2026-12-05): 켠 장만 순서대로
+  const pages: Page[] = layout === "setlist" ? [...(values.coverOn ? ["cover" as Page] : []), "main", ...(values.endOn ? ["end" as Page] : [])] : ["main"];
+  const curPage: Page = pages.includes(page) ? page : "main";
   const setPos = (p: Partial<Pos>) => setPosAll((o) => ({ ...o, [layout]: { ...(o[layout] || POS0), ...p } }));
 
   // 미리보기: 바로 그리고, 글꼴이 다 받아지면 한 번 더
@@ -488,13 +651,38 @@ export function InstaStudio() {
     const cv = canvasRef.current;
     if (!cv) return;
     let alive = true;
-    const st = { layout, size, bg, values, scale, pos };
+    const st = { layout, size, bg, values, scale, pos, page: curPage };
     paint(cv, st).catch(() => {});
-    loadFonts(Object.values(values).join("") + "0123456789“").then(() => { if (alive) paint(cv, st).catch(() => {}); });
+    loadFonts(textOf(values)).then(() => { if (alive) paint(cv, st).catch(() => {}); });
     return () => { alive = false; };
-  }, [layout, size, bg, values, scale, pos]);
+  }, [layout, size, bg, values, scale, pos, curPage]);
 
   const setField = (k: string, v: string) => setAll((p) => ({ ...p, [layout]: { ...(p[layout] || {}), [k]: v } }));
+  // 배경 사진 올리기(2026-12-05, 찬양 콘티): 브라우저 안에서 줄여(긴 쪽 1600px JPEG) 글자 값과 같이 보관
+  //  → [저장하기]하면 저장본 안에 같이 들어감(Firestore 문서 1MB 제한 때문에 650KB 아래로 맞춤). 따로 서버에 파일을 올리지 않음
+  const onPhoto = async (file: File) => {
+    if (!file.type.startsWith("image/")) { toast.error("사진 파일만 올릴 수 있어요"); return; }
+    const url = URL.createObjectURL(file);
+    try {
+      const im: HTMLImageElement = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const r = Math.min(1, 1600 / Math.max(im.width, im.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(im.width * r); cv.height = Math.round(im.height * r);
+      cv.getContext("2d")!.drawImage(im, 0, 0, cv.width, cv.height);
+      let q = 0.82, data = cv.toDataURL("image/jpeg", q);
+      while (data.length > 650_000 && q > 0.45) { q -= 0.08; data = cv.toDataURL("image/jpeg", q); }
+      if (data.length > 650_000) { // 그래도 크면 한 번 더 줄임
+        const c2 = document.createElement("canvas");
+        c2.width = Math.round(cv.width * 0.7); c2.height = Math.round(cv.height * 0.7);
+        c2.getContext("2d")!.drawImage(cv, 0, 0, c2.width, c2.height);
+        data = c2.toDataURL("image/jpeg", 0.7);
+      }
+      setField("photo", data);
+      toast.success("사진을 배경으로 깔았어요");
+    } catch {
+      toast.error("사진을 읽지 못했어요. 다른 사진으로 해 주세요.");
+    } finally { URL.revokeObjectURL(url); }
+  };
   const resetLayout = () => { setAll((p) => { const n = { ...p }; delete n[layout]; return n; }); toast.success("예시 내용으로 되돌렸어요"); };
 
   const applyBulk = () => {
@@ -505,24 +693,53 @@ export function InstaStudio() {
     toast.success(`${Object.keys(got).length}개 칸에 넣었어요`);
   };
 
+  // 버튼 기록(2026-12-05): [내려받기]·[저장하기]·[온라인 주보에 적용하기]를 누를 때마다 instaEvents에 한 줄
+  //  → 운영자 메일(서버 onInstaEvent, 같은 교회·같은 버튼은 10분에 한 번) · /super 인스타 이미지 화면.
+  //  화면을 막지 않게 뒤에서 보내고, 실패해도 사용자에겐 안 알림
+  const logInsta = (action: "download" | "save" | "apply", extra: Record<string, unknown>) => {
+    if (!uid) return;
+    const snap = { layout, size, bg, values, scale, pos, page: "main" as Page };
+    void (async () => {
+      try {
+        const big = document.createElement("canvas");
+        await paint(big, snap);
+        const sm = document.createElement("canvas");
+        sm.width = 160; sm.height = Math.round((160 * big.height) / big.width);
+        sm.getContext("2d")!.drawImage(big, 0, 0, sm.width, sm.height);
+        await addDoc(collection(db, "instaEvents"), {
+          action, ownerUid: actingUid() || uid, actorUid: uid, byOperator: isOperatorEmail(auth.currentUser?.email),
+          church: values.church || "", layout, layoutLabel: LAYOUTS[layout].label, pages: pages.length, size,
+          thumb: sm.toDataURL("image/jpeg", 0.7), createdAt: serverTimestamp(), ...extra,
+        });
+      } catch (e) { console.warn("인스타 기록 남기기 실패:", e); }
+    })();
+  };
+
   const download = async (keys: SizeKey[]) => {
     setBusy(true);
     try {
-      await loadFonts(Object.values(values).join("") + "0123456789“");
+      await loadFonts(textOf(values));
+      const n = keys.length * pages.length;
       for (const k of keys) {
-        const cv = document.createElement("canvas");
-        await paint(cv, { layout, size: k, bg, values, scale, pos });
-        const blob: Blob | null = await new Promise((r) => cv.toBlob(r, "image/png"));
-        if (!blob) throw new Error("blob");
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        const who = (values.church || "stayon").replace(/[\\/:*?"<>|\s]+/g, "");
-        a.download = `${who}_${LAYOUTS[layout].label.replace(/\s+/g, "")}_${SIZES[k].w}x${SIZES[k].h}.png`;
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-        if (keys.length > 1) await new Promise((r) => setTimeout(r, 400));
+        // 찬양 콘티 여러 장(2026-12-05): 켠 장을 01_커버 · 02_찬양콘티 · 03_예배안내 순서로
+        for (const [pi, pg] of pages.entries()) {
+          const cv = document.createElement("canvas");
+          await paint(cv, { layout, size: k, bg, values, scale, pos, page: pg });
+          const blob: Blob | null = await new Promise((r) => cv.toBlob(r, "image/png"));
+          if (!blob) throw new Error("blob");
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          const who = (values.church || "stayon").replace(/[\\/:*?"<>|\s]+/g, "");
+          a.download = pages.length > 1
+            ? `${who}_${String(pi + 1).padStart(2, "0")}_${PAGE_LABEL[pg].replace(/\s+/g, "")}_${SIZES[k].w}x${SIZES[k].h}.png`
+            : `${who}_${LAYOUTS[layout].label.replace(/\s+/g, "")}_${SIZES[k].w}x${SIZES[k].h}.png`;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+          if (n > 1) await new Promise((r) => setTimeout(r, 400));
+        }
       }
-      toast.success(keys.length > 1 ? "세 가지 크기를 모두 내려받았어요" : "이미지를 내려받았어요");
+      logInsta("download", { sizes: keys });
+      toast.success(keys.length > 1 ? (pages.length > 1 ? `세 가지 크기 × ${pages.length}장을 모두 내려받았어요` : "세 가지 크기를 모두 내려받았어요") : pages.length > 1 ? `${pages.length}장을 순서대로 내려받았어요` : "이미지를 내려받았어요");
     } catch {
       toast.error("내려받지 못했어요. 다시 시도해 주세요.");
     } finally { setBusy(false); }
@@ -536,7 +753,7 @@ export function InstaStudio() {
         where("status", "==", "published"), orderBy("publishedAt", "desc"), limit(8)));
       setApplyList(snap.docs.map((d) => {
         const x = d.data();
-        return { id: d.id, date: String(x.date || ""), title: String(x.title || x.subtitle || ""), conti: typeof x.praiseConti === "string" ? x.praiseConti : "" };
+        return { id: d.id, date: String(x.date || ""), title: String(x.title || x.subtitle || ""), conti: typeof x.praiseConti === "string" ? x.praiseConti : "", welcome: typeof x.praiseWelcome === "string" ? x.praiseWelcome : "" };
       }));
     } catch (e) {
       console.error("주보 목록 불러오기 실패:", e);
@@ -547,7 +764,7 @@ export function InstaStudio() {
   const applyTo = async (bid: string) => {
     setApplyingId(bid);
     try {
-      await loadFonts(Object.values(values).join("") + "0123456789“");
+      await loadFonts(textOf(values));
       const cv = document.createElement("canvas");
       await paint(cv, { layout, size, bg, values, scale, pos });
       const blob: Blob | null = await new Promise((r) => cv.toBlob(r, "image/png"));
@@ -555,9 +772,22 @@ export function InstaStudio() {
       const fileRef = storageRef(storage, `praiseConti/${actingUid() || uid}/${Date.now()}-insta.png`);
       await uploadBytes(fileRef, blob, { contentType: "image/png" });
       const url = await getDownloadURL(fileRef);
-      await updateDoc(doc(db, "bulletins", bid), { praiseConti: url });
-      setApplyList((p) => (p ? p.map((b) => (b.id === bid ? { ...b, conti: url } : b)) : p));
-      toast.success("적용되었습니다. 성도 화면 '이번 주 찬양'에 이 이미지가 보여요.", { duration: 6000 });
+      // 적용할 자리(2026-12-08)
+      //  · Welcome: praiseWelcome(콘티가 없거나 콘티 날짜가 지나면 성도 화면에 나오는 이미지) — 콘티는 그대로 둠
+      //  · 찬양 콘티: praiseConti + praiseContiUntil(고른 날짜 다음 날 0시, 서울 시간). 그때부터 Welcome 이미지로 자동으로 바뀜
+      //  · 그 밖: praiseConti(기한 없음)
+      const until = layout === "setlist" ? nextDayKst(values.dateIso || "") : 0;
+      const patch: Record<string, unknown> = layout === "welcome" ? { praiseWelcome: url } : { praiseConti: url, praiseContiUntil: until || null };
+      // 이 주보에 Welcome 이미지가 없으면 최근 주보에 적용해 둔 것을 이어받음(매주 다시 적용하지 않아도 되게)
+      if (layout !== "welcome" && !applyList?.find((b) => b.id === bid)?.welcome) {
+        const prev = applyList?.find((b) => b.welcome)?.welcome;
+        if (prev) patch.praiseWelcome = prev;
+      }
+      await updateDoc(doc(db, "bulletins", bid), patch);
+      setApplyList((p) => (p ? p.map((b) => (b.id === bid ? (layout === "welcome" ? { ...b, welcome: url } : { ...b, conti: url }) : b)) : p));
+      logInsta("apply", { bulletinId: bid, bulletinDate: applyList?.find((b) => b.id === bid)?.date || "" });
+      toast.success(layout === "welcome" ? "적용되었습니다. 콘티가 없거나 콘티 날짜가 지나면 '이번 주 찬양'에 이 Welcome 이미지가 보여요."
+        : until ? "적용되었습니다. 콘티 날짜가 지나면(다음 날 0시) 자동으로 Welcome 이미지로 바뀌어요." : "적용되었습니다. 성도 화면 '이번 주 찬양'에 이 이미지가 보여요.", { duration: 6000 });
       setApplyOpen(false);
     } catch (e) {
       console.error("주보 적용 실패:", e);
@@ -576,7 +806,7 @@ export function InstaStudio() {
     setSaving(true);
     try {
       // 목록에 보일 작은 그림(가로 216px JPEG)
-      await loadFonts(Object.values(values).join("") + "0123456789“");
+      await loadFonts(textOf(values));
       const big = document.createElement("canvas");
       await paint(big, { layout, size, bg, values, scale, pos });
       const sm = document.createElement("canvas");
@@ -594,6 +824,7 @@ export function InstaStudio() {
         setCurrentSave({ id: r.id, name });
       }
       loadSaves();
+      logInsta("save", { name, overwrite: !!(overwrite && currentSave) });
       setSaveOpen(false);
       toast.success(`"${name}"(으)로 저장했어요. 왼쪽 [저장한 이미지]에서 다시 열 수 있어요.`);
     } catch (e) {
@@ -644,12 +875,13 @@ export function InstaStudio() {
   return (
     <div className="min-h-screen bg-[#F6F8FB] text-slate-900">
       <header className="sticky top-0 z-30 flex h-[64px] items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6">
-        <button type="button" onClick={() => navigate("/admin")} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-bold text-slate-600 hover:bg-slate-100">
-          <ArrowLeft className="h-4 w-4" /> 대시보드
+        <button type="button" onClick={() => navigate("/admin")} aria-label="대시보드로 돌아가기" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] font-bold text-slate-600 hover:bg-slate-100 sm:px-2.5">
+          {/* 휴대폰 가독성(2026-12-08): 좁은 화면은 화살표만, "대시보드" 글자가 두 줄로 깨지지 않게 */}
+          <ArrowLeft className="h-5 w-5 sm:h-4 sm:w-4" /> <span className="hidden sm:inline">대시보드</span>
         </button>
         <div className="min-w-0">
-          <p className="truncate text-[16px] font-black">인스타 이미지 만들기</p>
-          <p className="truncate text-[11.5px] font-semibold text-slate-400">글자만 넣으면 바로 이미지가 나와요 · 디자인 프로그램을 열 일이 없어요</p>
+          <p className="truncate text-[17px] font-black sm:text-[16px]">인스타 이미지 만들기</p>
+          <p className="hidden truncate text-[11.5px] font-semibold text-slate-400 sm:block">글자만 넣으면 바로 이미지가 나와요 · 디자인 프로그램을 열 일이 없어요</p>
         </div>
       </header>
 
@@ -659,28 +891,32 @@ export function InstaStudio() {
         {/* 왼쪽: 용도 · 크기 */}
         <aside className="space-y-4 lg:sticky lg:top-[84px] lg:self-start">
           <div>
-            <p className="mx-1.5 mb-2 text-[11px] font-extrabold tracking-[0.08em] text-slate-400">무엇을 만들까요</p>
+            <p className="mx-1.5 mb-2 text-[12.5px] font-extrabold tracking-[0.04em] text-slate-500 lg:text-[11px] lg:tracking-[0.08em] lg:text-slate-400">무엇을 만들까요</p>
             <div className="grid grid-cols-2 gap-1 rounded-[18px] border border-slate-200 bg-[#EEF1F5] p-1.5 lg:grid-cols-1">
               {LAYOUT_ORDER.map((k) => (
                 <button key={k} type="button" onClick={() => setLayout(k)}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors ${layout === k ? "bg-white shadow-sm" : "hover:bg-white/70"}`}>
+                  className={`flex items-center gap-2.5 rounded-xl px-2.5 py-3 text-left transition-colors lg:px-3 lg:py-2.5 ${layout === k ? "bg-white shadow-sm ring-1 ring-blue-200 lg:ring-0" : "hover:bg-white/70"}`}>
                   <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${layout === k ? "bg-blue-600 text-white" : "bg-white text-slate-500"}`}>{LAYOUTS[k].icon}</span>
+                  {/* 휴대폰 가독성(2026-12-08): 좁은 화면은 설명을 자르지 않고 줄바꿈, 글자를 조금 크고 진하게 */}
                   <span className="min-w-0">
-                    <span className="block truncate text-[13.5px] font-bold text-slate-800">{LAYOUTS[k].label}</span>
-                    <span className="block truncate text-[11px] font-semibold text-slate-400">{LAYOUTS[k].sub}</span>
+                    <span className={`block truncate text-[14px] font-bold lg:text-[13.5px] ${layout === k ? "text-blue-700 lg:text-slate-800" : "text-slate-800"}`}>{LAYOUTS[k].label}</span>
+                    <span className="mt-0.5 block break-keep text-[12px] font-semibold leading-snug text-slate-500 lg:mt-0 lg:truncate lg:text-[11px] lg:leading-normal lg:text-slate-400">{LAYOUTS[k].sub}</span>
                   </span>
                 </button>
               ))}
             </div>
           </div>
           <div>
-            <p className="mx-1.5 mb-2 text-[11px] font-extrabold tracking-[0.08em] text-slate-400">크기</p>
+            <p className="mx-1.5 mb-2 text-[12.5px] font-extrabold tracking-[0.04em] text-slate-500 lg:text-[11px] lg:tracking-[0.08em] lg:text-slate-400">크기</p>
             <div className="grid grid-cols-3 gap-1 rounded-[18px] border border-slate-200 bg-[#EEF1F5] p-1.5 lg:grid-cols-1">
               {(Object.keys(SIZES) as SizeKey[]).map((k) => (
                 <button key={k} type="button" onClick={() => setSize(k)}
-                  className={`rounded-xl px-3 py-2 text-left transition-colors ${size === k ? "bg-white shadow-sm" : "hover:bg-white/70"}`}>
-                  <span className={`block text-[13px] font-bold ${size === k ? "text-blue-600" : "text-slate-700"}`}>{SIZES[k].label}</span>
-                  <span className="block truncate text-[10.5px] font-semibold text-slate-400">{SIZES[k].sub} · {SIZES[k].w}×{SIZES[k].h}</span>
+                  className={`flex flex-col justify-start rounded-xl px-2.5 py-2.5 text-left transition-colors lg:block lg:px-3 lg:py-2 ${size === k ? "bg-white shadow-sm ring-1 ring-blue-200 lg:ring-0" : "hover:bg-white/70"}`}>
+                  <span className={`block text-[13.5px] font-bold lg:text-[13px] ${size === k ? "text-blue-600" : "text-slate-700"}`}>{SIZES[k].label}</span>
+                  {/* 휴대폰 가독성(2026-12-08): 좁은 화면은 쓰는 곳 · 픽셀을 두 줄로 나눠 자르지 않음 */}
+                  <span className="mt-0.5 block break-keep text-[11.5px] font-semibold leading-snug text-slate-500 lg:hidden">{SIZES[k].sub}</span>
+                  <span className="block text-[11px] font-semibold text-slate-400 lg:hidden">{SIZES[k].w}×{SIZES[k].h}</span>
+                  <span className="hidden truncate text-[10.5px] font-semibold text-slate-400 lg:block">{SIZES[k].sub} · {SIZES[k].w}×{SIZES[k].h}</span>
                 </button>
               ))}
             </div>
@@ -691,7 +927,7 @@ export function InstaStudio() {
             <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${savesShown ? "bg-blue-600 text-white" : "bg-white text-slate-500"}`}><FolderOpen className="h-4 w-4" /></span>
             <span className="min-w-0 flex-1">
               <span className={`block text-[13.5px] font-bold ${savesShown ? "text-blue-700" : "text-slate-800"}`}>저장한 이미지{saves && saves.length > 0 ? ` · ${saves.length}` : ""}</span>
-              <span className="block truncate text-[11px] font-semibold text-slate-400">{savesShown ? "누르면 목록을 닫아요" : "저장해 둔 이미지 다시 열기"}</span>
+              <span className="block truncate text-[12px] font-semibold text-slate-500 lg:text-[11px] lg:text-slate-400">{savesShown ? "누르면 목록을 닫아요" : "저장해 둔 이미지 다시 열기"}</span>
             </span>
           </button>
         </aside>
@@ -704,6 +940,17 @@ export function InstaStudio() {
             {/* 미리보기는 남은 자리 가운데, 목록은 카드 왼쪽 끝에 붙음 */}
             <div className="flex w-full min-w-0 flex-1 justify-center">
             <div className="w-full transition-[max-width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]" style={{ maxWidth: savesShown ? (size === "story" ? 300 : size === "square" ? 420 : 390) : (size === "story" ? 360 : size === "square" ? 520 : 460) }}>
+              {/* 찬양 콘티 여러 장(2026-12-05): 미리보기로 볼 장 고르기 */}
+              {pages.length > 1 && (
+                <div className="mb-3 flex justify-center gap-1 rounded-xl bg-slate-100 p-1">
+                  {pages.map((pg, i) => (
+                    <button key={pg} type="button" onClick={() => setPage(pg)}
+                      className={`flex-1 rounded-lg px-2 py-1.5 text-[12.5px] font-bold transition-colors ${curPage === pg ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>
+                      {i + 1}. {PAGE_LABEL[pg]}
+                    </button>
+                  ))}
+                </div>
+              )}
               <canvas ref={canvasRef} width={sz.w} height={sz.h} className="block h-auto w-full rounded-xl shadow-[0_8px_30px_rgba(15,23,42,.12)]" />
             </div>
             </div>
@@ -740,7 +987,7 @@ export function InstaStudio() {
               </div>
             </div>
             </div>
-            <p className="mt-3 text-center text-[12px] font-semibold text-slate-400">{sz.label} · {sz.w}×{sz.h} PNG로 내려받아요</p>
+            <p className="mt-3 text-center text-[12px] font-semibold text-slate-400">{sz.label} · {sz.w}×{sz.h} PNG로 내려받아요{pages.length > 1 ? ` · ${pages.length}장을 순서대로(01, 02, 03…)` : ""}</p>
             {currentSave && <p className="mt-1 text-center text-[12px] font-bold text-blue-600">지금 연 저장본: {currentSave.name}</p>}
           </div>
           <div className="flex w-full flex-wrap justify-center gap-2">
@@ -750,7 +997,7 @@ export function InstaStudio() {
             </button>
             <button type="button" disabled={busy} onClick={() => download([size])}
               className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-[14px] font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60">
-              <Download className="h-4 w-4" /> {sz.label} 내려받기
+              <Download className="h-4 w-4" /> {sz.label} {pages.length > 1 ? `${pages.length}장 ` : ""}내려받기
             </button>
             <button type="button" disabled={busy} onClick={() => download(["feed", "square", "story"])}
               className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-[14px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
@@ -780,7 +1027,11 @@ export function InstaStudio() {
               {L.fields.map((f) => (
                 <label key={f.key} className="block">
                   <span className="mb-1 block text-[12px] font-bold text-slate-500">{f.label}{f.multiline && <span className="ml-1 font-semibold text-slate-400">· 한 줄에 하나씩</span>}</span>
-                  {f.multiline ? (
+                  {layout === "setlist" && f.key === "date" ? (
+                    // 찬양 콘티 날짜는 달력으로(2026-12-08). 고른 날짜(dateIso)는 온라인 주보에 적용할 때 "언제까지 콘티를 보여 줄지"에 씀
+                    <DatePickerField value={values.dateIso || ""} placeholder="달력에서 날짜 고르기" formatLabel={setlistDateLabel}
+                      onChange={(iso) => setAll((p) => ({ ...p, [layout]: { ...(p[layout] || {}), dateIso: iso, date: setlistDateLabel(new Date(`${iso}T00:00:00`)) } }))} />
+                  ) : f.multiline ? (
                     <textarea value={values[f.key] || ""} onChange={(e) => setField(f.key, e.target.value)} rows={f.key === "verse" ? 4 : 6} placeholder={f.placeholder}
                       className="w-full resize-y rounded-xl border border-slate-200 px-3 py-2 text-[14px] leading-relaxed outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
                   ) : (
@@ -789,6 +1040,40 @@ export function InstaStudio() {
                   )}
                 </label>
               ))}
+              {/* 찬양 콘티 여러 장(2026-12-05): 맨 앞 커버 · 마지막 예배 안내 켜기 */}
+              {layout === "setlist" && (
+                <div className="space-y-3 rounded-xl bg-slate-50 p-3">
+                  <p className="text-[12px] font-bold text-slate-500">여러 장으로 올리기 <span className="font-semibold text-slate-400">· 인스타에서 넘겨 보는 묶음</span></p>
+                  {([["coverOn", "맨 앞 커버", "교회 이름 · 예배 리스트를 크게", "cover"], ["endOn", "마지막 예배 안내", "일시 · 장소 · 인스타 계정", "end"]] as const).map(([k, t, d, pg]) => (
+                    <div key={k}>
+                      <button type="button" onClick={() => { const on = !values[k]; setField(k, on ? "1" : ""); setPage(on ? pg : "main"); }}
+                        className="flex w-full items-center gap-3 rounded-xl bg-white px-3 py-2.5 text-left ring-1 ring-slate-200 hover:ring-blue-200">
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-bold text-slate-800">{t}</span>
+                          <span className="block text-[11px] font-semibold text-slate-400">{d}</span>
+                        </span>
+                        <span className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${values[k] ? "bg-blue-600" : "bg-slate-300"}`}>
+                          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${values[k] ? "left-[18px]" : "left-0.5"}`} />
+                        </span>
+                      </button>
+                      {values[k] && k === "coverOn" && (
+                        <div className="mt-2 space-y-2 px-1" onFocus={() => setPage("cover")}>
+                          <input value={values.coverTop || ""} onChange={(e) => setField("coverTop", e.target.value)} placeholder="작은 영문 문구 (예: MANNA YOUTH)" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[14px] outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+                          <textarea value={values.coverTitle || ""} onChange={(e) => setField("coverTitle", e.target.value)} rows={2} placeholder={`큰 제목 · 비우면 교회 이름(${values.church || "교회 이름"})`} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[14px] outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 resize-y leading-relaxed" />
+                          <input value={values.coverSub || ""} onChange={(e) => setField("coverSub", e.target.value)} placeholder={`부제목 · 비우면 "${[values.date, "예배 리스트"].filter(Boolean).join(" ")}"`} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[14px] outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+                        </div>
+                      )}
+                      {values[k] && k === "endOn" && (
+                        <div className="mt-2 space-y-2 px-1" onFocus={() => setPage("end")}>
+                          <input value={values.endTime || ""} onChange={(e) => setField("endTime", e.target.value)} placeholder={`일시 · 비우면 "${values.date || "날짜"}" (예: 2026.12.6 (주일) 오후 1시)`} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[14px] outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+                          <input value={values.endPlace || ""} onChange={(e) => setField("endPlace", e.target.value)} placeholder="장소 (예: 2층 예루살렘홀(본당))" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[14px] outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+                          <input value={values.endAccount || ""} onChange={(e) => setField("endAccount", e.target.value)} placeholder="인스타 계정 (예: @manna_youthgroup)" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[14px] outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
               <label className="block">
                 <span className="mb-1 flex items-center justify-between text-[12px] font-bold text-slate-500">글자 크기 <span className="text-slate-400">{Math.round(scale * 100)}%</span></span>
                 <input type="range" min={0.7} max={1.3} step={0.05} value={scale} onChange={(e) => setScale(Number(e.target.value))} className="w-full accent-blue-600" />
@@ -822,7 +1107,36 @@ export function InstaStudio() {
 
           <div className="rounded-[22px] border border-slate-200 bg-white p-4">
             <p className="mb-3 text-[14.5px] font-black">배경 고르기 <span className="text-[12px] font-semibold text-slate-400">30가지</span></p>
-            <div className="grid grid-cols-5 gap-1.5">
+            {/* 내 사진 배경(2026-12-05, 찬양 콘티만): 올리면 여러 장 모두 이 사진이 깔림 */}
+            {layout === "setlist" && (
+              <div className="mb-3 rounded-xl bg-slate-50 p-3">
+                <div className="flex items-center gap-3">
+                  {values.photo
+                    ? <img src={values.photo} alt="" className="h-14 w-11 shrink-0 rounded-md object-cover" />
+                    : <span className="flex h-14 w-11 shrink-0 items-center justify-center rounded-md bg-white text-slate-300 ring-1 ring-slate-200"><ImagePlus className="h-5 w-5" /></span>}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-bold text-slate-800">내 사진을 배경으로</p>
+                    <p className="text-[11px] font-semibold leading-snug text-slate-400">{values.photo ? "커버 · 콘티 · 예배 안내 모두 이 사진이 깔려요" : "예배 사진을 올리면 어둡게 덮고 흰 글씨를 얹어요"}</p>
+                  </div>
+                  <div className="flex shrink-0 flex-col gap-1">
+                    <label className="cursor-pointer rounded-lg bg-white px-3 py-1.5 text-center text-[12px] font-bold text-blue-600 ring-1 ring-slate-200 hover:bg-blue-50">
+                      {values.photo ? "바꾸기" : "사진 올리기"}
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); }} />
+                    </label>
+                    {values.photo && <button type="button" onClick={() => setField("photo", "")} className="rounded-lg px-3 py-1 text-[11.5px] font-bold text-slate-400 hover:bg-white hover:text-red-500">빼기</button>}
+                  </div>
+                </div>
+                {values.photo && (
+                  <label className="mt-3 block">
+                    <span className="mb-1 flex items-center justify-between text-[12px] font-bold text-slate-500">어둡게 <span className="text-slate-400">{Math.round((Number(values.dim) || 0.5) * 100)}%</span></span>
+                    <input type="range" min={0.2} max={0.8} step={0.05} value={Number(values.dim) || 0.5} onChange={(e) => setField("dim", e.target.value)} className="w-full accent-blue-600" />
+                    <span className="block text-[11px] font-semibold text-slate-400">글씨가 잘 안 읽히면 더 어둡게 해 주세요</span>
+                  </label>
+                )}
+              </div>
+            )}
+            {layout === "setlist" && values.photo && <p className="mb-2 text-[11.5px] font-semibold text-slate-400">사진을 빼면 아래 배경이 쓰여요</p>}
+            <div className={`grid grid-cols-5 gap-1.5 ${layout === "setlist" && values.photo ? "opacity-50" : ""}`}>
               {BGS.map((b) => (
                 <button key={b.id} type="button" onClick={() => setBg(b.id)} title={`배경 ${b.id}`}
                   className={`overflow-hidden rounded-lg transition ${bg === b.id ? "ring-2 ring-blue-600 ring-offset-2" : "opacity-90 hover:opacity-100"}`}>

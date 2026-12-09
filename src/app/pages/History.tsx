@@ -3,6 +3,7 @@ import { useSmoothNavigate as useNavigate, preloadAdminPages } from "../../utils
 import { auth, db } from "../../firebase"; // Firebase 설정 경로 확인 필요
 import { collection, query, where, orderBy, getDocs, deleteDoc, doc, addDoc, serverTimestamp, getDoc} from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
+import { actingUid } from "../../utils/actingAccount"; // 편집 공유·운영자 대신 편집(2026-12-06)
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
@@ -57,9 +58,12 @@ export function History() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
-        setCurrentUserId(user.uid);
-        fetchBulletins(user.uid);
-        fetchChurchProfile(user.uid);
+        // 지금 편집 중인 교회 계정(2026-12-06): 공유받은 계정·운영자 대신 편집으로 들어왔으면 그 교회 주보를 보여 줌.
+        // 예전엔 로그인한 본인 계정(user.uid) 주보가 떠서, 모그교회로 들어가도 운영자 계정 주보 목록이 보였음
+        const uid = actingUid() || user.uid;
+        setCurrentUserId(uid);
+        fetchBulletins(uid);
+        fetchChurchProfile(uid);
       } else {
         navigate("/login");
       }

@@ -7,11 +7,12 @@ import { Calendar } from "./ui/calendar";
 
 // 날짜 선택(토스·머티리얼 스타일 달력 팝업). 값은 "YYYY-MM-DD" 문자열 그대로 주고받는다.
 // 주보 편집 화면(AdminEditor)의 날짜 선택과 같은 모양.
-export function DatePickerField({ value, onChange, placeholder = "날짜 선택", compact }: {
+export function DatePickerField({ value, onChange, placeholder = "날짜 선택", compact, formatLabel }: {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   compact?: boolean; // 좁은 칸용: "2026. 11. 1. (일)"처럼 짧게 표시
+  formatLabel?: (d: Date) => string; // 칸에 보일 글자를 직접 정할 때(2026-12-08, 인스타 찬양 콘티 "12월 6일 주일")
 }) {
   const [open, setOpen] = useState(false);
   const selectedDate = value ? new Date(`${value}T00:00:00`) : undefined;
@@ -19,7 +20,7 @@ export function DatePickerField({ value, onChange, placeholder = "날짜 선택"
   // 열 때마다 고른 날짜(없으면 오늘)의 달로 맞추고, 버튼은 이 값만 바꿈
   const [month, setMonth] = useState<Date>(() => selectedDate ?? new Date());
   const label = selectedDate
-    ? format(selectedDate, compact ? "yyyy. M. d. (EEE)" : "yyyy년 M월 d일 (EEE)", { locale: ko })
+    ? (formatLabel ? formatLabel(selectedDate) : format(selectedDate, compact ? "yyyy. M. d. (EEE)" : "yyyy년 M월 d일 (EEE)", { locale: ko }))
     : placeholder;
 
   return (

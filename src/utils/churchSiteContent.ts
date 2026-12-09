@@ -11,6 +11,9 @@ import { hasTierOrAbove } from "./subscriptionTier";
 import { fetchPlanTier } from "./planGate";
 import { resolveDenomination, Denomination } from "./denominations";
 
+// 사역자 가리기(2026-12-06): hidden이면 빼고, showFrom("YYYY-MM-DD")이 있으면 그날(한국 시간)부터 보임
+const ministerShown = (m: any) => !m?.hidden || (/^\d{4}-\d{2}-\d{2}$/.test(String(m?.showFrom || "")) && new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) >= String(m.showFrom));
+
 export interface Person { role: string; name: string; desc?: string; photoUrl?: string; department?: string }
 export interface WorshipItem { group: string; title: string; time: string; place?: string; note?: string }
 // fileUrl: 종이 주보 분석으로 넣은 설교면 그 주보 파일 주소(누르면 파일이 열림)
@@ -96,6 +99,7 @@ export interface SiteContent {
   phone: string;
   email: string;
   sns: { label: string; url: string }[];
+  snsFloating: boolean; // SNS 플로팅 버튼 표시(2026-12-08)
   // 앨범(홈페이지 편집 화면 > 소개·소식). 최신 날짜가 먼저
   albums: { id: string; title: string; date: string; photos: string[] }[];
   columnPosts: { id: string; title: string; date: string; photos: string[]; content: string }[]; // 목회 칼럼(홈페이지 편집 화면, 2026-12-01)
@@ -179,7 +183,29 @@ export function latestBulletinSermon(owner: OwnerData): { date: string; title: s
 }
 
 // 주보 쪽 원본 데이터(교회 계정 하나당 한 번만 조회 — 빌더 미리보기에서 글자 칠 때마다 다시 부르지 않게)
-export interface OwnerData { list: { id: string; data: any }[]; userStatus: string; columns: PastoralColumn[]; churchName?: string }
+// paperFiles(2026-12-08): 주보 편집 "종이 주보"에서 올린 파일(paperJuboFiles). 예전엔 홈페이지에 안 나와서 한 번 올리면 양쪽에 다 나오게 합침
+export interface OwnerData { list: { id: string; data: any }[]; userStatus: string; columns: PastoralColumn[]; churchName?: string; paperFiles?: PaperBulletin[] }
+
+// 주보 편집에서 올린 종이 주보 → 홈페이지 "교회 주보" 한 줄. PDF는 한 파일씩, 같은 날짜 사진은 한 묶음(올린 순서대로)
+async function fetchPaperFiles(ownerId: string): Promise<PaperBulletin[]> {
+  const snap = await getDocs(query(collection(db, "paperJuboFiles"), where("ownerId", "==", ownerId)));
+  const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }))
+    .filter((x) => isUrl(x.fileUrl))
+    .sort((a, z) => (a.createdAt?.toMillis?.() || 0) - (z.createdAt?.toMillis?.() || 0));
+  const out: PaperBulletin[] = [];
+  const imgByDate = new Map<string, PaperBulletin>();
+  rows.forEach((x) => {
+    const date = s(x.date);
+    const pdf = s(x.fileType) === "application/pdf" || /\.pdf$/i.test(s(x.fileName));
+    if (pdf) { out.push({ id: `admin-${x.id}`, date, title: s(x.title) || `${date.replace(/-/g, ".")} 주보`, fileUrl: s(x.fileUrl), fileName: s(x.fileName), fileType: "pdf", images: [] }); return; }
+    const g = imgByDate.get(date);
+    if (g) { g.images.push(s(x.fileUrl)); return; }
+    const item: PaperBulletin = { id: `admin-${x.id}`, date, title: s(x.title) || `${date.replace(/-/g, ".")} 주보`, fileUrl: s(x.fileUrl), fileName: s(x.fileName), fileType: "images", images: [s(x.fileUrl)] };
+    imgByDate.set(date, item);
+    out.push(item);
+  });
+  return out;
+}
 
 // maxCount: 교회 홈페이지 첫 화면을 빨리 띄우려고 최근 주보 몇 개만 먼저 받을 때 씀(나머지는 뒤에서 전체 조회)
 export async function fetchOwnerData(ownerIdRaw: unknown, maxCount?: number): Promise<OwnerData> {
@@ -222,7 +248,11 @@ export async function fetchOwnerData(ownerIdRaw: unknown, maxCount?: number): Pr
       console.error("목회 칼럼 조회 실패:", e);
     }
   }
-  return { list, userStatus, columns, churchName };
+  let paperFiles: PaperBulletin[] = [];
+  if (ownerId) {
+    try { paperFiles = await fetchPaperFiles(ownerId); } catch (e) { console.error("종이 주보 파일 조회 실패:", e); }
+  }
+  return { list, userStatus, columns, churchName, paperFiles };
 }
 
 // 브라우저 저장용으로 줄인 주보 데이터: 최신 주보는 전부, 나머지는 홈페이지 목록·소식에 쓰는 칸만
@@ -286,7 +316,7 @@ export function builderDefaultsFromBulletin(owner: OwnerData): BuilderDefaults |
     text,
     worshipServices: bulletinWorship(b).map((w) => ({ title: w.title, time: w.time, place: w.place || "", note: "", group: w.group })),
     staffMembers: b.ministersEnabled !== false
-      ? arr(b.ministers).filter((m) => s(m?.name)).map((m) => ({
+      ? arr(b.ministers).filter((m) => s(m?.name) && ministerShown(m)).map((m) => ({
           role: s(m.role), name: s(m.name), department: "", phone: s(m.phone), email: "",
           photoUrl: [m.photoUrl, m.photoURL].find(isImage) || "",
         }))
@@ -335,7 +365,7 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
   const bulletinStaff: Person[] = [];
   if (senior) bulletinStaff.push({ role: s(senior.role) || "담임목사", name: s(senior.name), desc: s(senior.description), photoUrl: isImage(senior.photoUrl) ? s(senior.photoUrl) : "" });
   if (b.ministersEnabled !== false) {
-    arr(b.ministers).filter((m) => s(m?.name)).forEach((m) => bulletinStaff.push({
+    arr(b.ministers).filter((m) => s(m?.name) && ministerShown(m)).forEach((m) => bulletinStaff.push({
       role: s(m.role), name: s(m.name), desc: s(m.description),
       photoUrl: [m.photoUrl, m.photoURL].find(isImage) || "",
     }));
@@ -518,11 +548,16 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
       return list;
     })(),
     bulletins: summaries,
-    paperBulletins: arr(site.paperBulletins)
-      .filter((p) => isUrl(p?.fileUrl))
-      .map((p) => ({ id: s(p.id), date: s(p.date), title: s(p.title), fileUrl: s(p.fileUrl), fileName: s(p.fileName), fileType: s(p.fileType).toLowerCase(),
-        images: arr(p.images).filter(isUrl).map((u) => s(u)) }))
-      .sort((a, z) => z.date.localeCompare(a.date)),
+    // 홈페이지에서 올린 주보 + 주보 편집에서 올린 주보(2026-12-08, 같은 파일은 한 번만)
+    paperBulletins: (() => {
+      const fromSite: PaperBulletin[] = arr(site.paperBulletins)
+        .filter((p) => isUrl(p?.fileUrl))
+        .map((p) => ({ id: s(p.id), date: s(p.date), title: s(p.title), fileUrl: s(p.fileUrl), fileName: s(p.fileName), fileType: s(p.fileType).toLowerCase(),
+          images: arr(p.images).filter(isUrl).map((u) => s(u)) }));
+      const urls = new Set(fromSite.flatMap((p) => [p.fileUrl, ...p.images]));
+      const fromAdmin = (noBulletin ? [] : owner.paperFiles || []).filter((p) => !urls.has(p.fileUrl));
+      return [...fromSite, ...fromAdmin].sort((a, z) => z.date.localeCompare(a.date));
+    })(),
     latestBulletinId: latest?.id || "",
     news,
     columns,
@@ -543,6 +578,7 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
     phone: s(site.phone) || (b.pastorGreeting?.phoneSectionEnabled !== false ? s(b.pastorGreeting?.churchPhone) : ""),
     email: s(site.email) || s(b.pastorGreeting?.email),
     sns,
+    snsFloating: site.snsFloating === true,
     albums: arr(site.albums)
       .filter((a) => s(a?.title) || arr(a?.photos).some(isImage))
       .map((a, i) => ({ id: s(a.id) || String(i), title: s(a.title) || "앨범", date: s(a.date), photos: arr(a.photos).filter(isImage) }))
