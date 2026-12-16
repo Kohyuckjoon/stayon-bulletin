@@ -377,7 +377,7 @@ function ApplyForm({ r, onCancel, onDone }: { r: Retreat; onCancel: () => void; 
           <div className="grid grid-cols-2 gap-2">{["남", "여"].map((g) => <button key={g} type="button" onClick={() => set("gender", g)} className="rounded-xl py-3 text-[15px] font-bold transition-colors" style={choice(v.gender === g)}>{g}</button>)}</div>
         </div>
       )}
-      {on("group") && <div><label className={label} style={{ color: MUTED }}>{RETREAT_FIELD_LABELS.group}</label><input className={input} style={inputStyle} value={v.group || ""} onChange={(e) => set("group", e.target.value)} placeholder="예: 청년부 2셀" /></div>}
+      {on("group") && <div><label className={label} style={{ color: MUTED }}>{RETREAT_FIELD_LABELS.group}</label><input className={input} style={inputStyle} value={v.group || ""} onChange={(e) => set("group", e.target.value)} placeholder="예: OOO셀" /></div>}
       {on("attendance") && (
         <div><label className={label} style={{ color: MUTED }}>{RETREAT_FIELD_LABELS.attendance}</label>
           <div className="grid grid-cols-2 gap-2">{["참석", "불참"].map((g) => <button key={g} type="button" onClick={() => set("attendance", g)} className="rounded-xl py-3 text-[15px] font-bold transition-colors" style={choice(v.attendance === g)}>{g}</button>)}</div>

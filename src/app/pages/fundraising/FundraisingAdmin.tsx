@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
-  collection, doc, getDoc, getDocs, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where, writeBatch, deleteDoc,
+  collection, doc, getDoc, getDocs, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where, writeBatch, deleteDoc, arrayUnion, arrayRemove,
 } from "firebase/firestore";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { QRCodeCanvas } from "qrcode.react";
 import {
-  LayoutGrid, Gift, QrCode, ListChecks, Smartphone, GripVertical, ImageIcon, Trash2, Info, Check, Download, Copy, Settings,
+  LayoutGrid, Gift, QrCode, ListChecks, Smartphone, GripVertical, ImageIcon, Trash2, Info, Check, Download, Copy, Settings, Search, X,
 } from "lucide-react";
 import { auth, db, storage } from "../../../firebase";
 import { isOperatorEmail } from "../../../utils/operator";
@@ -22,11 +22,12 @@ import { DatePickerField } from "../../components/DatePickerField";
 type Status = "draft" | "open" | "closed";
 type DStatus = "pending" | "confirmed" | "rejected";
 interface Bank { name: string; account: string; holder: string; memoGuide: string }
-interface RandomGift { enabled: boolean; label: string; desc: string; goal: number | null }
+interface RandomGift { enabled: boolean; label: string; desc: string; goal: number | null; showRaised?: boolean } // showRaised(2026-12-09): 모인 금액 보이기(기본 켬)
 interface Project {
   id: string; ownerUid: string; churchName: string; title: string; startDate: string; endDate: string; status: Status;
   bank: Bank; displayMode: "instant" | "confirmed"; randomGift: RandomGift; displayShowQr?: boolean; kakaoCover?: string;
   qrIssuedAt?: { toDate?: () => Date } | null;
+  legacyIds?: string[]; // (2026-12-09) 이 모금으로 넘겨 줄 지운 모금의 QR 번호
   headline: string; notice: string; // 성도 화면·9:16 화면 큰 제목 / 맨 아래 안내 문구
   setupDone: boolean; // /super 에서 "러브링 허용"으로 만든 프로젝트는 교회가 셋팅을 마치기 전까지 false(2026-12-02)
 }
@@ -51,7 +52,8 @@ const BANKS = ["KB국민", "신한", "우리", "하나", "NH농협", "IBK기업"
 const giveUrl = (pid: string) => `${window.location.origin}/give/${pid}`;
 
 // 사진을 줄여서 올림(긴 쪽 maxSize, jpg)
-async function resizeToBlob(file: File, maxSize: number, quality = 0.82): Promise<Blob> {
+// (2026-12-12) type 추가: 투명 배경 PNG는 PNG로 저장(JPG로 바꾸면 투명한 곳이 검게 됨)
+async function resizeToBlob(file: File, maxSize: number, quality = 0.82, type: "image/jpeg" | "image/png" = "image/jpeg"): Promise<Blob> {
   const img = await new Promise<HTMLImageElement>((res, rej) => {
     const i = new Image();
     i.onload = () => res(i);
@@ -64,7 +66,7 @@ async function resizeToBlob(file: File, maxSize: number, quality = 0.82): Promis
   cv.height = Math.round(img.height * scale);
   cv.getContext("2d")!.drawImage(img, 0, 0, cv.width, cv.height);
   URL.revokeObjectURL(img.src);
-  return new Promise((res) => cv.toBlob((b) => res(b!), "image/jpeg", quality));
+  return new Promise((res) => cv.toBlob((b) => res(b!), type, quality));
 }
 
 // 토스 스타일 ON/OFF 스위치
@@ -128,6 +130,7 @@ function useProject(pid: string) {
         randomGift: { enabled: false, label: "", desc: "", goal: null, ...(d.randomGift || {}) },
         displayShowQr: d.displayShowQr !== false, kakaoCover: d.kakaoCover || "",
         qrIssuedAt: d.qrIssuedAt || null,
+        legacyIds: Array.isArray(d.legacyIds) ? d.legacyIds.filter((x): x is string => typeof x === "string") : [],
         headline: d.headline || "", notice: d.notice || "",
         setupDone: (d as { setupDone?: boolean }).setupDone !== false,
       });
@@ -180,6 +183,45 @@ function downloadCanvas(canvas: HTMLCanvasElement | null, filename: string) {
 }
 
 // ── 화면: 모니터링 (시안 07) ─────────────────────────────
+// (2026-12-13) 성도 화면 조회수(QR / 링크). 서버(giveOG)가 fundraisers/{id}/meta/views 에 셈
+type Views = { qr: number; link: number; today: { qr: number; link: number } };
+function useViews(pid: string): Views | null {
+  const [v, setV] = useState<Views | null>(null);
+  useEffect(() => onSnapshot(doc(db, "fundraisers", pid, "meta", "views"), (s) => {
+    const d = s.data() || {};
+    const day = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
+    const t = (d.days && d.days[day]) || {};
+    setV({ qr: Number(d.qr) || 0, link: Number(d.link) || 0, today: { qr: Number(t.qr) || 0, link: Number(t.link) || 0 } });
+  }, () => setV(null)), [pid]);
+  return v;
+}
+function ViewsCard({ pid }: { pid: string }) {
+  const v = useViews(pid);
+  if (!v) return null;
+  const total = v.qr + v.link;
+  const share = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
+  const Item = ({ label, n, today }: { label: string; n: number; today: number }) => (
+    <div className="rounded-2xl p-5" style={{ background: C.bg }}>
+      <p className="text-sm" style={{ color: C.sub }}>{label}</p>
+      <p className="mt-2 text-[26px] font-black tabular-nums" style={{ color: C.ink }}>{n.toLocaleString("ko-KR")}회 <span className="text-[15px] font-bold" style={{ color: C.sub }}>{share(n)}%</span></p>
+      <p className="mt-1 text-sm tabular-nums" style={{ color: C.sub }}>오늘 {today.toLocaleString("ko-KR")}회</p>
+    </div>
+  );
+  return (
+    <Card className="mt-6 p-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg font-black" style={{ color: C.ink }}>성도 화면 조회수 <span className="tabular-nums" style={{ color: C.blue }}>{total.toLocaleString("ko-KR")}회</span></h2>
+        <p className="text-sm" style={{ color: C.muted }}>화면을 열 때마다 1회(새로고침 포함) · 9:16 화면은 빼고 셈</p>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <Item label="QR로 들어온 수" n={v.qr} today={v.today.qr} />
+        <Item label="링크로 들어온 수" n={v.link} today={v.today.link} />
+      </div>
+      <p className="mt-3 text-[13px] leading-relaxed" style={{ color: C.muted }}>링크는 [입금 계좌 · QR]의 [주소 복사]로 보낸 주소만 따로 셉니다. 그 밖의 주소(QR, 이미 인쇄한 QR, 예전에 보낸 주소)는 QR로 셉니다.</p>
+    </Card>
+  );
+}
+
 function Monitoring({ project, wishes, donations, stats, onTab, qrSmallRef }: {
   project: Project; wishes: Wish[]; donations: Donation[]; stats: ReturnType<typeof useStats>; onTab: (t: Tab) => void; qrSmallRef: React.RefObject<HTMLCanvasElement | null>;
 }) {
@@ -212,6 +254,8 @@ function Monitoring({ project, wishes, donations, stats, onTab, qrSmallRef }: {
         <Card className="p-6"><p className="text-sm" style={{ color: C.sub }}>참여 건수</p><p className="mt-3 text-[28px] font-black tabular-nums" style={{ color: C.ink }}>{stats.count}건</p><p className="mt-2 text-sm" style={{ color: C.sub }}>익명 {stats.anon}건</p></Card>
         <Card className="p-6"><p className="text-sm" style={{ color: C.sub }}>모금 기간</p><p className="mt-3 text-[28px] font-black" style={{ color: C.ink }}>{dday(project.endDate)}</p><p className="mt-2 text-sm" style={{ color: C.sub }}>{md(project.startDate)} ~ {md(project.endDate)}</p></Card>
       </div>
+
+      <ViewsCard pid={project.id} />
 
       <Card className="mt-6 p-6">
         <div className="flex items-center justify-between">
@@ -278,7 +322,7 @@ function Monitoring({ project, wishes, donations, stats, onTab, qrSmallRef }: {
 }
 
 // 입금 알림 표(모니터링 · 입금 알림 내역 공통)
-function DonationTable({ project, wishes, donations }: { project: Project; wishes: Wish[]; donations: Donation[] }) {
+function DonationTable({ project, wishes, donations, animate = false }: { project: Project; wishes: Wish[]; donations: Donation[]; animate?: boolean }) {
   const [editing, setEditing] = useState<Donation | null>(null);
   const [eAmount, setEAmount] = useState("");
   const [eName, setEName] = useState("");
@@ -306,20 +350,23 @@ function DonationTable({ project, wishes, donations }: { project: Project; wishe
         </tr></thead>
         <tbody>
           {donations.length === 0 && <tr><td colSpan={6} className="px-3 py-10 text-center" style={{ color: C.muted }}>아직 들어온 입금 알림이 없어요.</td></tr>}
-          {donations.map((d) => (
-            <tr key={d.id} className="border-b" style={{ borderColor: "#F2F4F6", opacity: d.status === "rejected" ? 0.55 : 1 }}>
+          {donations.map((d, i) => (
+            // animate(2026-12-16): 입금 알림 내역 화면에서 줄이 위에서부터 차례로 스르륵(앞 20줄만 순서 지연)
+            <tr key={d.id} className={`border-b ${animate ? "animate-in fade-in slide-in-from-bottom-1 fill-mode-both duration-300 ease-out" : ""}`}
+              style={{ borderColor: "#F2F4F6", opacity: d.status === "rejected" ? 0.55 : 1, ...(animate ? { animationDelay: `${Math.min(i, 20) * 25}ms` } : {}) }}>
               <td className="px-3 py-4 tabular-nums" style={{ color: C.sub }}>{hm(tsDate(d.createdAt))}</td>
               <td className="px-3 py-4">{d.anonymous || !d.name ? <span style={{ color: C.sub }}>(익명){d.name ? ` ${d.name}` : ""}</span> : d.name}</td>
               <td className="px-3 py-4">{wishName(d.wishId)}</td>
               <td className="px-3 py-4 font-bold tabular-nums">{won(d.amount)}</td>
               <td className="px-3 py-4"><StatusPill s={d.status} /></td>
               <td className="px-3 py-4">
-                <div className="flex flex-wrap gap-3 text-[15px] font-bold underline" style={{ color: C.blue }}>
-                  {d.status !== "confirmed" && <button type="button" onClick={() => setStatus(d, "confirmed")}>확인</button>}
-                  {d.status === "confirmed" && <button type="button" onClick={() => setStatus(d, "pending")} style={{ color: C.sub }}>확인 취소</button>}
-                  <button type="button" onClick={() => { setEditing(d); setEAmount(String(d.amount)); setEName(d.name); }}>수정</button>
-                  {d.status !== "rejected" && <button type="button" onClick={() => setStatus(d, "rejected")} style={{ color: C.sub }}>반려</button>}
-                  <button type="button" onClick={() => remove(d)} style={{ color: C.red }}>삭제</button>
+                {/* (2026-12-10) 밑줄 텍스트 → 알약 버튼 */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold">
+                  {d.status !== "confirmed" && <button type="button" onClick={() => setStatus(d, "confirmed")} className="h-8 rounded-lg px-3 text-white transition-transform active:scale-95" style={{ background: C.blue }}>✓ 확인</button>}
+                  {d.status === "confirmed" && <button type="button" onClick={() => setStatus(d, "pending")} className="h-8 rounded-lg border px-3 transition-colors hover:bg-[#F4F5F7] active:scale-95" style={{ borderColor: C.line, color: C.sub }}>확인 취소</button>}
+                  <button type="button" onClick={() => { setEditing(d); setEAmount(String(d.amount)); setEName(d.name); }} className="h-8 rounded-lg px-3 transition-transform active:scale-95" style={{ background: C.blueBg, color: C.blue }}>수정</button>
+                  {d.status !== "rejected" && <button type="button" onClick={() => setStatus(d, "rejected")} className="h-8 rounded-lg px-3 transition-transform active:scale-95" style={{ background: C.bg, color: C.sub }}>반려</button>}
+                  <button type="button" onClick={() => remove(d)} className="h-8 rounded-lg px-3 transition-transform active:scale-95" style={{ background: C.redBg, color: C.red }}>삭제</button>
                 </div>
               </td>
             </tr>
@@ -512,9 +559,12 @@ function WishesEditor({ project, wishes, stats, uid }: { project: Project; wishe
     const w = list[i];
     setUploading(w.id);
     try {
-      const blob = await resizeToBlob(file, 1000);
-      const r = storageRef(storage, `fundraisers/${project.id}/wishes/${w.id}-${Date.now()}.jpg`);
-      await uploadBytes(r, blob, { contentType: "image/jpeg", customMetadata: { uploadedBy: uid } });
+      // (2026-12-12) PNG·WEBP·GIF(투명 가능)는 PNG로, 나머지는 JPG로
+      const keepAlpha = /image\/(png|webp|gif)/.test(file.type);
+      const type = keepAlpha ? "image/png" : "image/jpeg";
+      const blob = await resizeToBlob(file, 1000, 0.82, type);
+      const r = storageRef(storage, `fundraisers/${project.id}/wishes/${w.id}-${Date.now()}.${keepAlpha ? "png" : "jpg"}`);
+      await uploadBytes(r, blob, { contentType: type, customMetadata: { uploadedBy: uid } });
       patch(i, { imageUrl: await getDownloadURL(r) });
     } catch (e) {
       console.error(e); notify({ tone: "error", title: "사진을 올리지 못했어요", desc: "인터넷 연결을 확인하고 다시 시도해 주세요." });
@@ -535,7 +585,7 @@ function WishesEditor({ project, wishes, stats, uid }: { project: Project; wishe
       });
       removed.forEach((id) => b.delete(doc(db, "fundraisers", project.id, "wishes", id)));
       b.update(doc(db, "fundraisers", project.id), {
-        randomGift: { enabled: gift.enabled, label: gift.label.trim(), desc: gift.desc.trim(), goal: gift.goal && gift.goal > 0 ? Math.round(gift.goal) : null },
+        randomGift: { enabled: gift.enabled, label: gift.label.trim(), desc: gift.desc.trim(), goal: gift.goal && gift.goal > 0 ? Math.round(gift.goal) : null, showRaised: gift.showRaised !== false },
         headline: headline.trim(),
         notice: notice.trim(),
         updatedAt: serverTimestamp(),
@@ -655,6 +705,17 @@ function WishesEditor({ project, wishes, stats, uid }: { project: Project; wishe
                     className="min-w-0 flex-1 bg-transparent text-right text-[18px] font-bold tabular-nums outline-none" />
                   <span className="ml-1.5 font-bold">원</span>
                 </div>
+              </div>
+            </div>
+            {/* (2026-12-09) 성도 화면·9:16 화면의 "지금까지 ○원 모였어요" 보이기/숨기기 */}
+            <div className="mt-5 flex items-center justify-between gap-4 rounded-2xl border px-5 py-4" style={{ borderColor: C.line }}>
+              <div>
+                <p className="text-[15px] font-bold" style={{ color: C.ink }}>지금까지 모인 금액 보이기</p>
+                <p className="mt-0.5 text-sm" style={{ color: C.sub }}>끄면 성도 화면과 9:16 화면의 랜덤 선물 칸에 "지금까지 ○원 모였어요"가 안 보여요</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-3">
+                <span className="text-[15px] font-bold" style={{ color: gift.showRaised !== false ? C.blue : C.muted }}>{gift.showRaised !== false ? "ON" : "OFF"}</span>
+                <Toggle on={gift.showRaised !== false} onChange={(v) => { touch(); setGift((g) => ({ ...g, showRaised: v })); }} label="모인 금액 보이기" />
               </div>
             </div>
             <label className="mt-5 flex cursor-pointer items-center gap-3 text-[15px]" style={{ color: C.ink }}>
@@ -836,7 +897,7 @@ function AccountQr({ project, qrSmallRef }: { project: Project; qrSmallRef: Reac
             <div className="min-w-0 flex-1">
               <p className="text-sm" style={{ color: C.sub }}>찍으면 열리는 주소</p>
               <p className="mt-2 break-all text-[15px] font-bold" style={{ color: C.ink }}>{url}</p>
-              <button type="button" onClick={() => navigator.clipboard.writeText(url).then(() => notify({ tone: "success", title: "주소를 복사했어요", desc: "원하는 곳에 붙여넣기 해 주세요." }))} className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border py-3 text-[15px] font-bold" style={{ borderColor: C.line, color: C.ink }}><Copy className="h-4 w-4" /> 주소 복사</button>
+              <button type="button" onClick={() => navigator.clipboard.writeText(`${url}?from=link`).then(() => notify({ tone: "success", title: "주소를 복사했어요", desc: "원하는 곳에 붙여넣기 해 주세요." }))} className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border py-3 text-[15px] font-bold" style={{ borderColor: C.line, color: C.ink }}><Copy className="h-4 w-4" /> 주소 복사</button>
             </div>
           </div>
           <div className="mt-5 grid grid-cols-2 gap-3">
@@ -856,6 +917,7 @@ function AccountQr({ project, qrSmallRef }: { project: Project; qrSmallRef: Reac
         </Card>
       </div>
       <KakaoCoverCard project={project} />
+      <LegacyQrCard project={project} />
     </div>
   );
 }
@@ -918,22 +980,115 @@ function KakaoCoverCard({ project }: { project: Project }) {
   );
 }
 
+// ── (2026-12-09) 이전 QR 연결: 지운 모금의 QR(이미 인쇄된 것)로 들어오면 이 모금으로 넘김 ──
+function LegacyQrCard({ project }: { project: Project }) {
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ids = project.legacyIds || [];
+  const add = async () => {
+    const raw = input.trim();
+    const id = (raw.match(/\/give\/([A-Za-z0-9_-]+)/)?.[1] || raw).replace(/[^A-Za-z0-9_-]/g, "");
+    if (!id) { notify({ tone: "warn", title: "QR 주소를 넣어 주세요", desc: "예: https://bulletin.stayon-platform.com/give/… 또는 끝의 번호만" }); return; }
+    if (id === project.id || ids.includes(id)) { notify({ tone: "warn", title: "이미 이 모금 주소예요", desc: "" }); return; }
+    setBusy(true);
+    try {
+      const live = await getDoc(doc(db, "fundraisers", id));
+      if (live.exists()) { notify({ tone: "warn", title: "아직 있는 모금의 주소예요", desc: "지운 모금의 QR만 연결할 수 있어요." }); return; }
+      const dup = await getDocs(query(collection(db, "fundraisers"), where("legacyIds", "array-contains", id)));
+      if (!dup.empty) { notify({ tone: "warn", title: "다른 모금에 이미 연결된 QR이에요", desc: "그 모금에서 먼저 연결을 풀어 주세요." }); return; }
+      await updateDoc(doc(db, "fundraisers", project.id), { legacyIds: arrayUnion(id), updatedAt: serverTimestamp() });
+      setInput("");
+      notify({ tone: "success", title: "이전 QR을 연결했어요", desc: "이제 그 QR로 들어오면 이 모금 화면이 열려요." });
+    } catch (e) {
+      console.error(e); notify({ tone: "error", title: "연결하지 못했어요", desc: "잠시 후 다시 시도해 주세요." });
+    } finally { setBusy(false); }
+  };
+  const remove = async (id: string) => {
+    try { await updateDoc(doc(db, "fundraisers", project.id), { legacyIds: arrayRemove(id), updatedAt: serverTimestamp() }); notify({ tone: "success", title: "연결을 풀었어요", desc: "" }); }
+    catch (e) { console.error(e); notify({ tone: "error", title: "풀지 못했어요", desc: "잠시 후 다시 시도해 주세요." }); }
+  };
+  return (
+    <Card className="mt-6 p-7">
+      <p className="text-lg font-black" style={{ color: C.ink }}>이전 QR 연결</p>
+      <p className="mt-1 text-[15px]" style={{ color: C.sub }}>지운 모금의 QR을 이미 인쇄했다면, 그 QR 주소를 여기 넣어 주세요. 그 QR로 들어온 성도에게 이 모금 화면이 열려요.</p>
+      <div className="mt-4 flex gap-2">
+        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }}
+          placeholder="https://bulletin.stayon-platform.com/give/…" className="h-12 min-w-0 flex-1 rounded-2xl border px-4 text-[15px]" style={{ borderColor: C.line }} />
+        <button type="button" onClick={add} disabled={busy} className="h-12 shrink-0 rounded-2xl px-5 text-[15px] font-bold text-white disabled:opacity-50" style={{ background: C.blue }}>{busy ? "확인 중…" : "연결"}</button>
+      </div>
+      {ids.length > 0 && (
+        <ul className="mt-4 space-y-2">
+          {ids.map((id) => (
+            <li key={id} className="flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm" style={{ background: C.bg }}>
+              <span className="min-w-0 break-all" style={{ color: C.ink }}>/give/{id}</span>
+              <button type="button" onClick={() => remove(id)} className="shrink-0 text-sm font-bold underline" style={{ color: C.sub }}>연결 풀기</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 // ── 화면: 입금 알림 내역 ─────────────────────────────
+// 초성 검색(2026-12-16): "ㅇㅊㅎ" → 이창훈, "이ㅊ훈"처럼 섞어 써도 됨
+const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+const choOf = (ch: string) => { const c = ch.charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 ? CHO[Math.floor(c / 588)] : ch; };
+const charHit = (t: string, q: string) => t === q || (CHO.includes(q) && choOf(t) === q);
+const koIncludes = (text: string, q: string) => {
+  const T = [...text], Q = [...q];
+  for (let i = 0; i + Q.length <= T.length; i++) if (Q.every((qc, j) => charHit(T[i + j], qc))) return true;
+  return false;
+};
 function DonationsPage({ project, wishes, donations }: { project: Project; wishes: Wish[]; donations: Donation[] }) {
   const [f, setF] = useState<"all" | DStatus>("all");
-  const shown = f === "all" ? donations : donations.filter((d) => d.status === f);
-  const n = (s: DStatus) => donations.filter((d) => d.status === s).length;
+  // 검색(2026-12-16): 이름 · 소원 · 금액. 상태 버튼과 같이 걸림
+  const [q, setQ] = useState("");
+  const wishName = (id: string) => (id === "random" ? (project.randomGift.label || "랜덤 선물") : wishes.find((w) => w.id === id)?.name || "");
+  const qText = q.trim().toLowerCase().replace(/\s+/g, "");
+  const qNum = q.replace(/[^\d]/g, "");
+  const hit = (d: Donation) => {
+    if (!qText) return true;
+    const text = `${d.name || ""}${d.anonymous || !d.name ? "익명" : ""}${wishName(d.wishId)}`.toLowerCase().replace(/\s+/g, "");
+    return koIncludes(text, qText) || (!!qNum && String(d.amount).includes(qNum));
+  };
+  const searched = donations.filter(hit);
+  const shown = f === "all" ? searched : searched.filter((d) => d.status === f);
+  const n = (s: DStatus) => searched.filter((d) => d.status === s).length;
+  const opts = [["all", "전체", searched.length], ["pending", "확인 대기", n("pending")], ["confirmed", "확인 완료", n("confirmed")], ["rejected", "반려", n("rejected")]] as const;
+  // 하나로 합친 버튼(2026-12-16): 고른 칸 뒤로 검은 바탕이 스르륵 옮겨 감
+  const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = btnRefs.current[f];
+    if (el) setPill({ left: el.offsetLeft, width: el.offsetWidth });
+  }, [f, searched.length, opts.map((o) => o[2]).join(",")]);
   return (
     <div>
       <h1 className="text-[28px] font-black" style={{ color: C.ink }}>입금 알림 내역</h1>
       <p className="mt-1 text-[15px]" style={{ color: C.sub }}>성도가 "보냈어요"를 누르면 여기에 바로 들어와요. 통장 내역과 대조 후 [확인]을 눌러 주세요.</p>
       <Card className="mt-6 p-6">
-        <div className="flex flex-wrap gap-2">
-          {([["all", `전체 ${donations.length}`], ["pending", `확인 대기 ${n("pending")}`], ["confirmed", `확인 완료 ${n("confirmed")}`], ["rejected", `반려 ${n("rejected")}`]] as const).map(([k, l]) => (
-            <button key={k} type="button" onClick={() => setF(k)} className="rounded-full px-4 py-2 text-sm font-bold" style={f === k ? { background: C.ink, color: "white" } : { background: C.bg, color: C.sub }}>{l}</button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative inline-flex rounded-full p-1" style={{ background: C.bg }}>
+            {pill && <span aria-hidden className="absolute top-1 bottom-1 rounded-full shadow-sm transition-all duration-300 ease-out" style={{ left: pill.left, width: pill.width, background: C.ink }} />}
+            {opts.map(([k, l, c]) => (
+              <button key={k} ref={(el) => { btnRefs.current[k] = el; }} type="button" onClick={() => setF(k)}
+                className="relative z-10 rounded-full px-4 py-2 text-sm font-bold transition-colors duration-300"
+                style={{ color: f === k ? "#FFFFFF" : C.muted }}>
+                {l} <span className="tabular-nums">{c}</span>
+              </button>
+            ))}
+          </div>
+          <label className="flex h-10 w-full items-center gap-2 rounded-full border px-4 sm:w-72" style={{ borderColor: C.line }}>
+            <Search className="h-4 w-4 shrink-0" style={{ color: C.muted }} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름 · 소원 · 금액 검색 (초성 가능)"
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none" style={{ color: C.ink }} />
+            {q && <button type="button" onClick={() => setQ("")} aria-label="검색 지우기" className="shrink-0 rounded-full p-0.5 hover:bg-[#F4F5F7]"><X className="h-4 w-4" style={{ color: C.muted }} /></button>}
+          </label>
         </div>
-        <DonationTable project={project} wishes={wishes} donations={shown} />
+        {qText && shown.length === 0
+          ? <p className="py-14 text-center text-sm" style={{ color: C.muted }}>"{q.trim()}" 검색 결과가 없어요.</p>
+          : <DonationTable key={f /* 버튼을 바꾸면 목록을 새로 그려 줄이 차례로 떠오름. 검색은 이미 보이던 줄은 그대로 두고 새로 나타나는 줄만 떠오름(2026-12-16) */} project={project} wishes={wishes} donations={shown} animate />}
       </Card>
     </div>
   );

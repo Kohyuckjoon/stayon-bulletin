@@ -49,7 +49,7 @@ export function readTestPlan(): TestPlanKey | null {
 export const TEST_PLAN_LABEL: Record<TestPlanKey, string> = { basic: '베이직', standard: '스탠다드', pro: '셀프형', lite: '라이트', max: '맥스' }
 export function buildTestPayInfo(k: TestPlanKey): PayInfo {
   const p = k === 'basic' ? { label: '베이직', amount: 990, refund: 0, scope: '주보' }
-    : k === 'standard' ? { label: '스탠다드', amount: 2900, refund: 0, scope: '주보' }
+    : k === 'standard' ? { label: '스탠다드', amount: 3900, refund: 0, scope: '주보' }
     : k === 'pro' ? { label: '프로 · 셀프형', amount: 9900, refund: SELF_PLAN_REFUND.refund, scope: '주보·홈페이지' }
     : { label: MANAGED_PLANS[k].label, amount: MANAGED_PLANS[k].monthly, refund: MANAGED_PLANS[k].refund, scope: '주보·홈페이지' }
   const name = `${p.label} ${p.scope} 정기결제 플랜 (테스트)`

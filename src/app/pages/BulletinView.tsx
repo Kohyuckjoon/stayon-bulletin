@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { RetreatBanner } from "../components/RetreatBanner";
 import { useParams, useNavigate, useLocation } from "react-router";
 import { db } from "../../firebase";
@@ -10,6 +10,7 @@ import { resolveEffectiveTemplateId, isCustomDesignFreePeriod, type CustomDesign
 import { SAMPLE_BULLETIN } from "../../utils/sampleBulletin";
 import { churchLogoHeightClass } from "../../utils/churchLogo";
 import { BulletinMenu } from "./bulletin/BulletinMenu";
+import { SaveBulletinImageSheet } from "./bulletin/SaveBulletinImage"; // 주보 이미지로 저장(2026-12-11)
 import { fetchPlanTier, gateBulletin } from "../../utils/planGate"; // 요금제별 기능 잠금(2026-12-04)
 import { WarmIvoryTemplate } from "./bulletinTemplates/WarmIvoryTemplate";
 import { WarmIvoryOpenTemplate } from "./bulletinTemplates/WarmIvoryOpenTemplate";
@@ -60,6 +61,9 @@ export function BulletinView() {
   const [loading, setLoading] = useState(true);
   const [bulletin, setBulletin] = useState<any>(null);
   const [copied, setCopied] = useState(false);
+  // 주보 이미지로 저장(2026-12-11): 주보 본문 묶음을 그림으로
+  const captureRef = useRef<HTMLDivElement | null>(null);
+  const [saveImageOpen, setSaveImageOpen] = useState(false);
   const [shortcutActiveIndex, setShortcutActiveIndex] = useState(0);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   // "커스텀 디자인" 탭의 아이폰 미리보기(iframe)에서만 켜지는 모드. 고정 데모 데이터로
@@ -356,6 +360,14 @@ export function BulletinView() {
           pastoralColumnsEnabled={bulletin.pastoralColumnsEnabled === true}
           officersEnabled={bulletin.officersEnabled !== false}
           snsEnabled={bulletin.snsEnabled !== false}
+          onSaveImage={() => setSaveImageOpen(true)}
+        />
+      )}
+      {saveImageOpen && (
+        <SaveBulletinImageSheet
+          target={captureRef.current}
+          fileName={`주보_${String(bulletin.date || "").replace(/[\\/:*?"<>|\s]+/g, "_") || "이번주"}.png`}
+          onClose={() => setSaveImageOpen(false)}
         />
       )}
       {/* 토스 스타일의 미리보기 알림 바 */}
@@ -367,7 +379,7 @@ export function BulletinView() {
       )}
 
       {/* <div className="w-full max-w-md p-4"> */}
-      <div className="w-full max-w-md p-0 sm:p-2">
+      <div ref={captureRef} className="w-full max-w-md p-0 sm:p-2">
         {/* <div className="flex justify-between items-center mb-6 mt-4 px-2 text-white">
           <button onClick={() => window.close()} className="hover:opacity-70 transition-opacity bg-white/10 p-2 rounded-full"><ChevronLeft className="w-5 h-5" /></button>
           <h1 className="text-lg font-bold tracking-tight">온라인 주보</h1>

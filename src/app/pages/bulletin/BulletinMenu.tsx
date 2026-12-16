@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router";
-import { Menu, X, Home, Church, Users, Clock, Share2, MapPin, Network, Lock, ChevronRight, Landmark, MessageCircleHeart, Newspaper, Megaphone, UsersRound } from "lucide-react";
+import { Menu, X, Home, Church, Users, Clock, Share2, MapPin, Network, Lock, ChevronRight, Landmark, MessageCircleHeart, Newspaper, Megaphone, UsersRound, ImageDown } from "lucide-react";
 import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
 import { toast } from "sonner";
 
@@ -17,6 +17,7 @@ interface BulletinMenuProps {
   pastoralColumnsEnabled?: boolean; // false면 "목회 칼럼" 메뉴 항목 자체를 목록에서 뺀다
   officersEnabled?: boolean; // false면 "중직자" 메뉴 항목 자체를 목록에서 뺀다
   snsEnabled?: boolean; // false면 "교회 SNS·유튜브" 메뉴 항목 자체를 목록에서 뺀다
+  onSaveImage?: () => void; // (2026-12-11) 있으면 메뉴 맨 아래에 [주보 이미지로 저장] — 주보 홈 화면에서만 넘김
 }
 
 // 주보 id → 메뉴에 보일지(2026-12-01): 반·셀 모임 연결 / 교회 소개 / 담임목사 인사말 — 주보 편집에서 "사용 안 함"이거나 내용이 없으면 메뉴에서 뺌
@@ -32,7 +33,7 @@ const flagsOf = (b: any): MenuFlags => ({
   pastor: b?.pastorGreetingEnabled !== false && (String(b?.pastorGreeting?.greetingText ?? "").trim() !== "" || String(b?.pastorGreeting?.content ?? "").trim() !== ""),
 });
 
-export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", accent = "#2563eb", pastoralColumnsEnabled = false, officersEnabled = true, snsEnabled = true }: BulletinMenuProps) {
+export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", accent = "#2563eb", pastoralColumnsEnabled = false, officersEnabled = true, snsEnabled = true, onSaveImage }: BulletinMenuProps) {
   const [open, setOpen] = useState(false); // 사용자 의도(열림/닫힘)
   const [mounted, setMounted] = useState(false); // DOM 유지 여부 (닫는 애니메이션 동안 남겨둠)
   const [show, setShow] = useState(false); // transform 구동 (열림=제자리, 닫힘=우측 밖)
@@ -210,6 +211,26 @@ export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", ac
                 );
               })}
             </nav>
+
+            {/* (2026-12-11) 주보 이미지로 저장 */}
+            {onSaveImage && (
+              <div className="px-4 pt-3 pb-1 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => { setOpen(false); setTimeout(onSaveImage, 300); }}
+                  className="w-full flex items-center gap-3 rounded-2xl px-4 py-3 text-left transition-colors hover:brightness-95"
+                  style={{ backgroundColor: `${accent}12` }}
+                >
+                  <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white" style={{ backgroundColor: accent }}>
+                    <ImageDown className="w-[18px] h-[18px]" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-bold" style={{ color: accent }}>주보 이미지로 저장</span>
+                    <span className="block text-[11px] text-slate-400 font-medium mt-0.5">이번 주 주보를 사진 한 장으로</span>
+                  </span>
+                </button>
+              </div>
+            )}
 
             <p className="px-5 py-4 text-[10px] text-slate-300 font-medium border-t border-slate-100">
               STAYON 온라인 주보

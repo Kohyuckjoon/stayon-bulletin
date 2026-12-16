@@ -8,6 +8,7 @@ import { auth, storage, db } from '../../../firebase'
 import { getExpiryInfo, getPlanTierMeta, type ExpiryInfo } from '../../../utils/subscriptionTier'
 import { getChurchSite, getChurchSitesByOwner, createChurchSite, updateChurchSite, publishChurchSite, extendChurchSiteAccess, extractYoutubeId, MENU_ITEMS as menuItems, ChurchSite } from '../../../utils/churchSite'
 import { checkSlugFormat, isSlugTaken, confirmPermanentAddress } from '../../../utils/slugValidation'
+import { downloadImage } from '../../../utils/downloadImage' // 사진 칸 [다운로드](2026-12-11)
 import { DEFAULT_DENOMINATION, NO_DENOMINATION, resolveDenomination, hasDenominationBranch } from '../../../utils/denominations'
 import { fetchOwnerData, builderDefaultsFromBulletin, latestBulletinSermon, BuilderDefaults, presetSrc } from '../../../utils/churchSiteContent'
 import { isOperatorEmail } from '../../../utils/operator'
@@ -1001,6 +1002,7 @@ export default function BuilderPage({ onBack }: Props) {
   const [uploadingBannerKey, setUploadingBannerKey] = useState<string | null>(null)
   const [mainWorshipGroup, setMainWorshipGroup] = useState<string>('')
   const [worshipGroupPhotos, setWorshipGroupPhotos] = useState<Record<string, string>>({}) // 예배 구분별 대표 사진
+  const [worshipCardLayout, setWorshipCardLayout] = useState<"row" | "column">("row") // (2026-12-14) 예배 사진 카드 PC 모양: 가로형(사진 왼쪽) / 세로형(사진 위, 2개씩 나란히)
   const [uploadingWorshipGroup, setUploadingWorshipGroup] = useState<string | null>(null)
   const [eduPresetPick, setEduPresetPick] = useState<{ i: number; kind: string } | null>(null) // 주일학교 기본 디자인 펼친 부서
   const [presetPickGroup, setPresetPickGroup] = useState<string | null>(null) // 주일예배 기본 디자인 고르기 펼친 구분
@@ -1115,7 +1117,9 @@ export default function BuilderPage({ onBack }: Props) {
 
   // 주보 내용을 편집 칸에 채움. overwrite=true면 지금 칸 값을 주보 내용으로 바꿈(연동 선택 시),
   // false면 빈 칸만 채움. 편집 칸은 언제나 수정 가능
-  const applyBulletinDefaults = (overwrite: boolean) => {
+  // onLoad=true(빌더를 열 때): 저장된 예배 목록이 있으면 주보로 덮지 않음(2026-12-14) — 홈페이지에 실제로 나오는 목록을
+  // 그대로 보여 줘야 고칠 수 있음(시냇가에심은교회: 홈페이지엔 다음세대예배가 나오는데 빌더엔 안 보이던 문제)
+  const applyBulletinDefaults = (overwrite: boolean, onLoad = false) => {
     const d = bulletinDefaults
     if (!d || currentPending) return
     setForm(p => {
@@ -1129,7 +1133,7 @@ export default function BuilderPage({ onBack }: Props) {
       })
       return next
     })
-    setWorshipServices(prev => (overwrite && d.worshipServices.length ? d.worshipServices : (prev.length ? prev : d.worshipServices)))
+    setWorshipServices(prev => (overwrite && !(onLoad && prev.length) && d.worshipServices.length ? d.worshipServices : (prev.length ? prev : d.worshipServices)))
     setStaffMembers(prev => (overwrite && d.staffMembers.length ? d.staffMembers : (prev.length ? prev : d.staffMembers)))
     setLayLeaders(prev => (overwrite && d.layLeaders.length ? d.layLeaders : (prev.length ? prev : d.layLeaders)))
   }
@@ -1139,7 +1143,7 @@ export default function BuilderPage({ onBack }: Props) {
     if (!key || currentPending || !bulletinDefaults || bulletinDefaultsOwner !== currentOwnerId || prefilledFor.current === key) return
     prefilledFor.current = key
     // 연동(1번, 또는 아직 선택 안 함) 상태면 주보 최신 내용으로 칸을 맞추고, 2·3번이면 빈 칸만 채움
-    applyBulletinDefaults(dataSource === null || dataSource === 'bulletin')
+    applyBulletinDefaults(dataSource === null || dataSource === 'bulletin', true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bulletinDefaults, bulletinDefaultsOwner, currentOwnerId, currentPending, selectedProject, creating])
 
@@ -1767,6 +1771,7 @@ export default function BuilderPage({ onBack }: Props) {
     setSermonDisplayMode('video')
     setMainWorshipGroup('')
     setWorshipGroupPhotos({})
+    setWorshipCardLayout("row")
     setSlug('')
     setSlugError('')
     setSelectedColor('#1B3A6B')
@@ -1888,6 +1893,7 @@ export default function BuilderPage({ onBack }: Props) {
     setSermonDisplayMode(site.sermonDisplayMode === 'text' ? 'text' : 'video')
     setMainWorshipGroup(site.mainWorshipGroup || '')
     setWorshipGroupPhotos({ ...(site.worshipGroupPhotos || {}) })
+    setWorshipCardLayout(site.worshipCardLayout === "column" ? "column" : "row")
     setSelectedColor(site.primaryColor || '#1B3A6B')
     setBannerMode(site.bannerMode === 'color' || site.bannerMode === 'off' ? site.bannerMode : 'photo')
     setBannerColors(Array.isArray(site.bannerColors) && site.bannerColors.length === 2 ? [site.bannerColors[0], site.bannerColors[1]] : null)
@@ -2063,6 +2069,7 @@ export default function BuilderPage({ onBack }: Props) {
       })),
     onlineWorshipEnabled,
     mainWorshipGroup,
+    worshipCardLayout,
     worshipGroupPhotos: Object.fromEntries(Object.entries(worshipGroupPhotos).filter(([g, v]) => v && worshipServices.some(w => (w.group?.trim() || WORSHIP_DEFAULT_GROUP) === g))),
     primaryColor: selectedColor,
     activeMenus,
@@ -2587,6 +2594,7 @@ export default function BuilderPage({ onBack }: Props) {
                     setSermonDisplayMode('video')
                     setMainWorshipGroup('')
                     setWorshipGroupPhotos({})
+                    setWorshipCardLayout("row")
                     setSlug('')
                     setSlugError('')
                     setSelectedColor('#1B3A6B')
@@ -3228,6 +3236,9 @@ export default function BuilderPage({ onBack }: Props) {
                               <input type="file" accept="image/*" onChange={handlePastorPhotoFileChange} disabled={uploadingPastorPhoto} style={{ display: 'none' }} />
                             </label>
                             {form.pastorPhotoUrl && (
+                              <button type="button" onClick={() => downloadImage(form.pastorPhotoUrl, '담임목사 사진')} style={{ fontSize: 12, color: THEME.navy, background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline', fontWeight: 600 }}>다운로드</button>
+                            )}
+                            {form.pastorPhotoUrl && (
                               <button type="button" onClick={() => update('pastorPhotoUrl', '')} style={{ fontSize: 12, color: THEME.muted, background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}>삭제</button>
                             )}
                           </div>
@@ -3247,6 +3258,22 @@ export default function BuilderPage({ onBack }: Props) {
                     <h3 style={{ fontWeight: 700, color: THEME.navy, marginBottom: 6, fontSize: 16 }}>예배 안내{stamp('worship')}</h3>
                     {listHint(worshipServices.map(w => `${w.title} ${w.time}`), (bulletinDefaults?.worshipServices || []).map(w => `${w.title} ${w.time}`))}
                     <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 20 }}>주일예배, 수요예배, 금요철야처럼 원하는 이름으로 구분을 만들고, 그 안에 1부·2부 같은 세부 예배를 등록하세요. 구분마다 실제 사이트에도 각각의 카드로 나뉘어서 보여져요.</p>
+                    {/* (2026-12-14) 대표 사진 카드 PC 모양 — 가로형(사진 왼쪽) / 세로형(사진 위, 2개씩 나란히). 휴대폰은 항상 사진 위 */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: -8, marginBottom: 20 }}>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: '#374151' }}>사진 카드 모양(PC)</span>
+                      {/* 한 덩어리 토글(2026-12-14 요청): 바깥 회색 칸 하나, 고른 쪽만 검은 버튼(흰 글자).
+                          검은 버튼은 따로 깔린 한 장이 옆으로 스르륵 미끄러짐(두 칸 너비를 같게 해서 50%씩 이동) */}
+                      <div style={{ position: 'relative', display: 'inline-grid', gridTemplateColumns: '1fr 1fr', background: '#F1F3F6', borderRadius: 999, padding: 3 }}>
+                        <span aria-hidden style={{ position: 'absolute', top: 3, bottom: 3, left: 3, width: 'calc(50% - 3px)', borderRadius: 999, background: '#111111', boxShadow: '0 1px 4px rgba(0,0,0,.2)', transform: worshipCardLayout === 'column' ? 'translateX(100%)' : 'translateX(0)', transition: 'transform .35s cubic-bezier(.4,0,.2,1)' }} />
+                        {([['row', '가로형 · 사진 왼쪽'], ['column', '세로형 · 사진 위']] as const).map(([v, label]) => (
+                          <button key={v} type="button" onClick={() => setWorshipCardLayout(v)}
+                            style={{ position: 'relative', zIndex: 1, fontSize: 12.5, fontWeight: 700, borderRadius: 999, padding: '6px 14px', cursor: 'pointer', border: 'none', background: 'transparent', whiteSpace: 'nowrap', transition: 'color .35s', color: worshipCardLayout === v ? 'white' : '#8B95A1' }}>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <span style={{ fontSize: 12, color: THEME.muted }}>휴대폰에서는 항상 사진이 위에 나와요.</span>
+                    </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 20 }}>
                       {worshipGroupNames.map((group) => (
                         <div key={group} style={{ border: `1px solid ${THEME.border}`, borderRadius: 12, padding: 16, background: '#FAFBFC' }}>
@@ -3630,6 +3657,9 @@ export default function BuilderPage({ onBack }: Props) {
                         {uploadingBuilding ? '업로드 중...' : '사진 선택'}
                         <input type="file" accept="image/*" onChange={handleBuildingFileChange} disabled={uploadingBuilding} style={{ display: 'none' }} />
                       </label>
+                      {buildingSrc && (
+                        <button type="button" onClick={() => downloadImage(buildingSrc, '교회 전경 사진')} style={{ fontSize: 12, color: THEME.navy, background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline', fontWeight: 600 }}>다운로드</button>
+                      )}
                       {form.buildingImageUrl && (
                         <button type="button" onClick={() => update('buildingImageUrl', '')} style={{ fontSize: 12, color: THEME.muted, background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}>삭제</button>
                       )}
@@ -4766,7 +4796,10 @@ function PersonEditorCard({ title, photoUrl, uploading, onPickFile, onRemovePhot
             <input type="file" accept="image/*" onChange={onPickFile} disabled={uploading} className="hidden" />
           </label>
           {photoUrl && (
-            <button type="button" onClick={onRemovePhoto} className="mt-1.5 w-full text-center text-xs font-semibold text-slate-400 hover:text-red-500">사진 빼기</button>
+            <div className="mt-1.5 flex items-center justify-center gap-3 text-xs font-semibold">
+              <button type="button" onClick={() => downloadImage(presetSrc(photoUrl), title)} className="text-[#1e3a6e] underline hover:text-blue-600">다운로드</button>
+              <button type="button" onClick={onRemovePhoto} className="text-slate-400 hover:text-red-500">사진 빼기</button>
+            </div>
           )}
         </div>
         <div className="space-y-3 min-w-0">{children}</div>

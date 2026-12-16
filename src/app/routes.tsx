@@ -1,4 +1,5 @@
 import { EditorWebsiteGate } from "./components/EditorWebsiteGate";
+import { RemovedAccountWatcher } from "./components/RemovedAccountWatcher";
 import { useEffect, useState } from "react";
 import { createBrowserRouter, Outlet, ScrollRestoration, useLocation, useNavigate } from "react-router";
 import { auth } from "../firebase";
@@ -49,6 +50,7 @@ const AdminRequests = lazyPage(() => import("./pages/admin/AdminRequests"), "Adm
 const TermsPage = lazyPage(() => import("./pages/PolicyPage"), "TermsPage");
 const PrivacyPage = lazyPage(() => import("./pages/PolicyPage"), "PrivacyPage");
 const AdminShares = lazyPage(() => import("./pages/admin/AdminShares"), "AdminShares"); // /super 편집 공유 현황(2026-11-29)
+const AdminDashUi = lazyPage(() => import("./pages/admin/AdminDashUi"), "AdminDashUi"); // /super 대시보드 구/새 버전 현황(2026-12-11)
 const AdminInstaEvents = lazyPage(() => import("./pages/admin/AdminInstaEvents"), "AdminInstaEvents"); // /super 인스타 이미지 기록·저장본(2026-12-05)
 const AdminWithdrawn = lazyPage(() => import("./pages/admin/AdminWithdrawn"), "AdminWithdrawn"); // /super 회원 탈퇴 현황(2026-12-03)
 const AdminPrivacy = lazyPage(() => import("./pages/admin/AdminPrivacy"), "AdminPrivacy"); // /super 개인정보 점검(2026-12-01)
@@ -66,6 +68,7 @@ const ShortsPage = lazyPage(() => import("./pages/shorts/ShortsPage"), "ShortsPa
 const InstaStudio = lazyPage(() => import("./pages/insta/InstaStudio"), "InstaStudio"); // 인스타 이미지 만들기(2026-12-02)
 // "함께한 이야기"(/story) 공개 카드 화면 · 운영자 관리 화면 — 필요할 때만 불러옴
 const StoryPage = lazyPage(() => import("./pages/story/StoryPage"), "StoryPage");
+const StoryDetail = lazyPage(() => import("./pages/story/StoryDetail"), "StoryDetail"); // 함께한 이야기 상세 글(블로그, 2026-12-14)
 const AdminStories = lazyPage(() => import("./pages/admin/AdminStories"), "AdminStories");
 const AdminChurchSites = lazyPage(() => import("./pages/admin/AdminChurchSites"), "AdminChurchSites");
 const AdminAdSettings = lazyPage(() => import("./pages/admin/AdminAdSettings"), "AdminAdSettings");
@@ -275,6 +278,7 @@ const RootLayout = () => {
   return (
     <div className="flex flex-col min-h-screen font-sans">
       <SEOManager />
+      {!getChurchSubdomain() && <RemovedAccountWatcher />}{/* 운영자 강제 탈퇴 안내(2026-12-15) */}
       <ScrollRestoration getKey={scrollKey} />
       <div className="flex-grow">
         <Outlet />
@@ -431,6 +435,7 @@ export const router = createBrowserRouter([
           { path: "auth-users", Component: AdminAuthUsers }, // 전체 가입자 현황 라우터 연결
           { path: "church-sites", Component: AdminChurchSites }, // 교회 사이트 제작 플랫폼 발행 관리 라우터 연결
           { path: "shares", Component: AdminShares }, // 주보 편집 공유 현황 · 해제
+          { path: "dash-ui", Component: AdminDashUi }, // 대시보드 구/새 버전 현황(2026-12-11)
           { path: "insta", Component: AdminInstaEvents }, // 인스타 이미지 만들기 기록 · 저장본(2026-12-05)
           { path: "withdrawn", Component: AdminWithdrawn }, // 회원 탈퇴 현황(로그인 계정은 있는데 회원 정보 없는 계정)
           { path: "privacy", Component: AdminPrivacy }, // 개인정보 점검(수련회 주민번호 암호화)
@@ -494,6 +499,7 @@ export const router = createBrowserRouter([
   { path: "/retreat/:id", Component: RetreatPage },
   // 메인 화면 상단 "함께한 이야기" — STAYON과 함께한 프로젝트 카드 목록
   { path: "/story", Component: StoryPage },
+  { path: "/story/:id", Component: StoryDetail }, // 상세 글(2026-12-14)
   {
     path: "/admin/editor",
     element: (

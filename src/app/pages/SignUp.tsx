@@ -10,6 +10,7 @@ import { createUserWithEmailAndPassword } from "firebase/auth";
 import { doc, getDoc, setDoc, writeBatch } from "firebase/firestore";
 import { CONGREGATION_SIZES } from "../../utils/congregationSizes";
 import { isWebsiteHost } from "../../utils/websiteHost";
+import { isRemovedEmail, REMOVED_MSG } from "../../utils/removedAccount"; // 탈퇴된 이메일 재가입 차단(2026-12-15)
 import { emailHash, fetchEditorInvite, fetchInvitesFor, normEmail, setActingUid, type EditorInvite, type SharedAccount } from "../../utils/actingAccount";
 
 // 회원가입(2026-11-13 디자인 개편): 로그인 화면과 같은 좌우 분할(왼쪽 AuthShowcase) + 오른쪽 3단계 폼
@@ -147,6 +148,12 @@ function OwnerSignUp({ onEditor }: { onEditor: () => void }) {
       const systemCheckId = `${churchName}_${formData.department}`;
       const systemCheckRef = doc(db, "system_check", systemCheckId);
       const systemCheckSnap = await getDoc(systemCheckRef);
+
+      if (await isRemovedEmail(formData.email)) {
+        setFormError(REMOVED_MSG);
+        setLoading(false);
+        return;
+      }
 
       if (systemCheckSnap.exists()) {
         setFormError("해당 교회의 해당 부서는 이미 등록되어 있어요. 그 부서 주보를 같이 편집하시려면, 주보 담당자에게 [편집 공유 설정]에서 내 이메일을 넣어 달라고 한 뒤 아래 [편집자로 가입하기]로 가입해 주세요. 그 밖에는 1:1 문의로 도와드릴게요.");
@@ -558,6 +565,7 @@ function EditorSignUp({ onBack }: { onBack: () => void }) {
         setErrors((x) => ({ ...x, email: "초대받은 이메일이 아니에요. 초대받은 이메일 주소로 가입해 주세요." }));
         setLoading(false); return;
       }
+      if (await isRemovedEmail(email)) { setFormError(REMOVED_MSG); setLoading(false); return; }
       const list = await fetchInvitesFor(email);
       if (!list.length) {
         setFormError("이 이메일로 받은 주보 편집 초대가 없어요. 주보 담당자에게 [편집 공유 설정]에서 이 이메일을 넣어 달라고 해 주세요.");

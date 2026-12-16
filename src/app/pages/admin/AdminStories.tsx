@@ -5,11 +5,11 @@ import {
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth, db, storage } from "../../../firebase";
-import { Plus, Trash2, Pencil, ImagePlus, BookOpen, ExternalLink, X } from "lucide-react";
+import { Plus, Trash2, Pencil, ImagePlus, BookOpen, ExternalLink, X, ArrowUp, ArrowDown, Heading2, Type, Quote, Image as ImageIcon } from "lucide-react";
 import { isOperatorEmail } from "../../../utils/operator";
 import { DatePickerField } from "../../components/DatePickerField";
 import {
-  DEFAULT_STORY_CATEGORIES, sortStories, storyDate, storyImage, toStory, type Story, type StoryLinkType,
+  DEFAULT_STORY_CATEGORIES, cleanBlocks, sortStories, storyDate, storyImage, toStory, type Story, type StoryBlock, type StoryLinkType,
 } from "../../../utils/stories";
 
 // "함께한 이야기" 운영자 화면 — /super/stories
@@ -30,7 +30,7 @@ type FundOption = { id: string; title: string; churchName: string; startDate: st
 type Draft = Omit<Story, "id">;
 const emptyDraft = (category: string): Draft => ({
   category, title: "", churchName: "", desc: "", date: new Date().toISOString().slice(0, 10),
-  imageUrl: "", linkType: "none", link: "", fundraiserId: "", visible: true,
+  imageUrl: "", linkType: "none", link: "", fundraiserId: "", visible: true, body: [],
 });
 
 // 사진을 줄여서 올림(긴 쪽 maxSize, jpg)
@@ -57,6 +57,87 @@ const Field = ({ label, children, help }: { label: string; children: React.React
     {help && <span className="mt-1 block text-xs" style={{ color: C.muted }}>{help}</span>}
   </label>
 );
+
+// 상세 글(블로그) 편집(2026-12-14) — 소제목 · 글 · 사진 · 강조 문구를 원하는 순서로 쌓음. ↑↓로 순서 바꾸기
+const BLOCK_ADD: { type: StoryBlock["type"]; label: string; icon: typeof Type }[] = [
+  { type: "h", label: "소제목", icon: Heading2 },
+  { type: "p", label: "글", icon: Type },
+  { type: "img", label: "사진", icon: ImageIcon },
+  { type: "quote", label: "강조 문구", icon: Quote },
+];
+const BodyEditor = ({ value, onChange }: { value: StoryBlock[]; onChange: (v: StoryBlock[]) => void }) => {
+  const [uploadingAt, setUploadingAt] = useState<number | null>(null);
+  const setAt = (i: number, b: StoryBlock) => onChange(value.map((x, k) => (k === i ? b : x)));
+  const move = (i: number, d: -1 | 1) => {
+    const j = i + d;
+    if (j < 0 || j >= value.length) return;
+    const next = [...value];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+  const add = (type: StoryBlock["type"]) => onChange([...value, type === "img" ? { type, url: "", caption: "" } : { type, text: "" }]);
+  const upload = async (i: number, file?: File) => {
+    if (!file) return;
+    setUploadingAt(i);
+    try {
+      const blob = await resizeToBlob(file, 1600);
+      const r = storageRef(storage, `stories/body/${Date.now()}.jpg`);
+      await uploadBytes(r, blob, { contentType: "image/jpeg" });
+      const url = await getDownloadURL(r);
+      const cur = value[i];
+      setAt(i, { type: "img", url, caption: cur?.type === "img" ? cur.caption : "" });
+    } catch (e) {
+      console.error("본문 사진 올리기 오류:", e);
+      alert("사진을 올리지 못했어요.");
+    } finally {
+      setUploadingAt(null);
+    }
+  };
+  return (
+    <div className="space-y-2.5">
+      {value.length === 0 && (
+        <p className="rounded-xl border border-dashed px-4 py-5 text-center text-sm" style={{ borderColor: C.line, color: C.muted }}>
+          아래 버튼으로 소제목·글·사진을 하나씩 쌓아 블로그처럼 써 보세요.<br />본문이 있으면 카드를 눌렀을 때 이 글이 먼저 열리고, 글 맨 아래에 이동 버튼이 붙어요.
+        </p>
+      )}
+      {value.map((b, i) => (
+        <div key={i} className="rounded-xl border p-3" style={{ borderColor: C.line }}>
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-bold" style={{ color: C.muted }}>{BLOCK_ADD.find((x) => x.type === b.type)?.label}</span>
+            <span className="flex items-center gap-1">
+              <button type="button" aria-label="위로" disabled={i === 0} onClick={() => move(i, -1)} className="rounded-md p-1 disabled:opacity-30" style={{ color: C.sub }}><ArrowUp className="h-4 w-4" /></button>
+              <button type="button" aria-label="아래로" disabled={i === value.length - 1} onClick={() => move(i, 1)} className="rounded-md p-1 disabled:opacity-30" style={{ color: C.sub }}><ArrowDown className="h-4 w-4" /></button>
+              <button type="button" aria-label="빼기" onClick={() => onChange(value.filter((_, k) => k !== i))} className="rounded-md p-1" style={{ color: C.red }}><Trash2 className="h-4 w-4" /></button>
+            </span>
+          </div>
+          {b.type === "img" ? (
+            <div className="space-y-2">
+              {b.url && <img src={b.url} alt="" className="max-h-64 w-full rounded-lg object-contain" style={{ background: C.bg }} />}
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-bold" style={{ background: C.bg, color: C.sub }}>
+                <ImagePlus className="h-4 w-4" /> {uploadingAt === i ? "올리는 중…" : b.url ? "사진 바꾸기" : "사진 올리기"}
+                <input type="file" accept="image/*" className="hidden" disabled={uploadingAt !== null} onChange={(e) => { void upload(i, e.target.files?.[0]); e.target.value = ""; }} />
+              </label>
+              <input value={b.caption} onChange={(e) => setAt(i, { ...b, caption: e.target.value })} placeholder="사진 설명(선택)" className={inputCls} style={inputStyle} />
+            </div>
+          ) : b.type === "h" ? (
+            <input value={b.text} onChange={(e) => setAt(i, { ...b, text: e.target.value })} placeholder="ex. 러브링 프로젝트란?" className={`${inputCls} font-bold`} style={inputStyle} />
+          ) : (
+            <textarea value={b.text} onChange={(e) => setAt(i, { ...b, text: e.target.value })} rows={b.type === "quote" ? 2 : 5}
+              placeholder={b.type === "quote" ? "ex. 하나님의 사랑을 잇고, 한 아이의 내일을 잇다." : "내용을 적어 주세요. 줄바꿈은 그대로 보여요."}
+              className={inputCls} style={{ ...inputStyle, resize: "vertical", lineHeight: 1.7 }} />
+          )}
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-1.5 pt-1">
+        {BLOCK_ADD.map(({ type, label, icon: Icon }) => (
+          <button key={type} type="button" onClick={() => add(type)} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold" style={{ borderColor: C.line, color: C.sub }}>
+            <Plus className="h-3.5 w-3.5" /><Icon className="h-3.5 w-3.5" /> {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 // 카드 추가·수정 폼 (오른쪽에 실제 카드 미리보기)
 const StoryForm = ({ initial, categories, funds, onSubmit, onClose }: {
@@ -107,7 +188,7 @@ const StoryForm = ({ initial, categories, funds, onSubmit, onClose }: {
     if (d.linkType === "give" && !d.fundraiserId) { alert("연결할 모금 프로젝트를 골라 주세요."); return; }
     if ((d.linkType === "youtube" || d.linkType === "url") && !/^https?:\/\//.test(d.link.trim())) { alert("링크 주소를 https:// 로 시작하게 적어 주세요."); return; }
     setSaving(true);
-    try { await onSubmit({ ...d, title: d.title.trim(), churchName: d.churchName.trim(), link: d.link.trim() }); }
+    try { await onSubmit({ ...d, title: d.title.trim(), churchName: d.churchName.trim(), link: d.link.trim(), body: cleanBlocks(d.body) }); }
     finally { setSaving(false); }
   };
 
@@ -166,7 +247,7 @@ const StoryForm = ({ initial, categories, funds, onSubmit, onClose }: {
               <DatePickerField value={d.date} onChange={(v) => set({ date: v })} />
             </Field>
           </div>
-          <Field label="대표 사진" help="가로 사진(3:2)이 가장 예쁘게 보여요.">
+          <Field label="대표 사진" help="가로 사진(16:9)이 가장 예쁘게 보여요. 상세 글 맨 위에도 크게 나와요.">
             <div className="flex items-center gap-2">
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold" style={{ background: C.bg, color: C.sub }}>
                 <ImagePlus className="h-4 w-4" /> {uploading ? "올리는 중…" : d.imageUrl ? "사진 바꾸기" : "사진 올리기"}
@@ -175,17 +256,19 @@ const StoryForm = ({ initial, categories, funds, onSubmit, onClose }: {
               {d.imageUrl && <button type="button" onClick={() => set({ imageUrl: "" })} className="text-xs font-bold" style={{ color: C.red }}>사진 빼기</button>}
             </div>
           </Field>
+          <Field label="상세 글 (블로그)" help="비워 두면 카드를 눌렀을 때 예전처럼 위에서 고른 곳으로 바로 이동해요.">
+            <BodyEditor value={d.body} onChange={(body) => set({ body })} />
+          </Field>
         </div>
 
         {/* 미리보기 — /story 카드와 같은 모양 */}
         <div>
           <p className="mb-2 text-[13px] font-bold" style={{ color: C.sub }}>미리보기</p>
-          <div className="relative aspect-[3/2] overflow-hidden rounded-xl" style={{ background: C.bg }}>
+          <div className="relative aspect-[16/9] overflow-hidden rounded-xl" style={{ background: C.bg }}>
             {preview && <img src={preview} alt="" className="h-full w-full object-cover" />}
-            <div className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/45 to-transparent" />
-            <span className="absolute left-3.5 top-3 text-[13px] font-bold text-white">{d.category}</span>
           </div>
-          <p className="mt-3 text-[16px] font-bold leading-snug" style={{ color: C.ink }}>{d.title || "제목"}</p>
+          <p className="mt-3 text-[13px] font-bold" style={{ color: C.muted }}>{d.category}</p>
+          <p className="mt-1 text-[16px] font-bold leading-snug" style={{ color: C.ink }}>{d.title || "제목"}</p>
           <p className="mt-1 text-sm" style={{ color: C.sub }}>{d.churchName || "교회 이름"}</p>
           <p className="mt-0.5 text-sm" style={{ color: C.muted }}>{storyDate(d.date)}</p>
         </div>
@@ -381,13 +464,14 @@ export const AdminStories = () => {
                 onSubmit={(d) => save(s.id, d)} onClose={() => setEditing(null)} />
             ) : (
               <div key={s.id} className="flex flex-col gap-4 rounded-2xl p-4 sm:flex-row sm:items-center" style={{ background: C.card, opacity: s.visible ? 1 : 0.55 }}>
-                <div className="aspect-[3/2] w-full shrink-0 overflow-hidden rounded-xl sm:w-36" style={{ background: C.bg }}>
+                <div className="aspect-[16/9] w-full shrink-0 overflow-hidden rounded-xl sm:w-40" style={{ background: C.bg }}>
                   {storyImage(s) && <img src={storyImage(s)} alt="" className="h-full w-full object-cover" />}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="rounded-md px-2 py-0.5 text-xs font-bold" style={{ background: C.bg, color: C.sub }}>{s.category || "분류 없음"}</span>
                     {!s.visible && <span className="rounded-md px-2 py-0.5 text-xs font-bold" style={{ background: C.bg, color: C.muted }}>숨김</span>}
+                    {cleanBlocks(s.body).length > 0 && <a href={`/story/${s.id}`} target="_blank" rel="noopener" className="rounded-md px-2 py-0.5 text-xs font-bold" style={{ background: C.blueBg, color: C.blue }}>상세 글 보기 ↗</a>}
                     <span className="text-xs" style={{ color: C.muted }}>{LINK_TYPES.find((t) => t.v === s.linkType)?.label}</span>
                   </div>
                   <p className="mt-1.5 truncate text-[15px] font-bold" style={{ color: C.ink }}>{s.title}</p>

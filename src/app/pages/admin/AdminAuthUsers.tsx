@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { collection, getDocs, query, orderBy, doc, setDoc, where, Timestamp } from "firebase/firestore";
 import { getExpiryInfo } from "../../../utils/subscriptionTier";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -190,6 +190,47 @@ export const AdminAuthUsers = () => {
   };
   const ADMIN_EMAILS = ["akhj123akhjk@gmail.com", "stayon.platform@gmail.com"];
 
+  // 편집자 계정 → 초대한 교회(2026-12-15). 교회 계정 users/{uid}.sharedEditors(이메일)에 들어 있으면 그 교회.
+  // 여러 교회가 초대했으면 처음 찾은 교회. 교회명 칸엔 "교회명 (편)", 이용 기간은 그 교회 기간을 보여 줌
+  const ownerOf = useMemo(() => {
+    const m = new Map<string, any>();
+    const owners = users.filter((u) => u.accountType !== "editor");
+    for (const ed of users) {
+      if (ed.accountType !== "editor") continue;
+      const mail = String(ed.email || "").trim().toLowerCase();
+      if (!mail) continue;
+      const o = owners.find((x) => ((x.sharedEditors as string[] | undefined) || []).some((e) => String(e).trim().toLowerCase() === mail));
+      if (o) m.set(ed.id, o);
+    }
+    return m;
+  }, [users]);
+  const churchLabel = (user: any) => {
+    const o = ownerOf.get(user.id);
+    return o?.churchName ? `${o.churchName} (편)` : user.churchName;
+  };
+  // 교회명 칸(2026-12-15): 편집자 계정은 보라색 [편집자] 뱃지 + 보라색 글자로 구분
+  const churchCell = (user: any, empty: string) => {
+    const label = churchLabel(user) || empty;
+    if (user.accountType !== "editor") return label;
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <span className="rounded-full bg-violet-50 px-1.5 py-0.5 text-[10px] font-black text-violet-600 ring-1 ring-violet-200">편집자</span>
+        <span className="text-violet-700">{label}</span>
+      </span>
+    );
+  };
+  const expiryOf = (user: any) => {
+    const o = ownerOf.get(user.id);
+    if (!o) return <ExpiryAdjust user={user} onSaved={(d) => handleExpirySaved(user.id, d)} />;
+    const { date, isTrial } = getExpiryInfo(o);
+    return (
+      <span className="text-xs font-bold tabular-nums text-gray-700 whitespace-nowrap" title="편집자 계정 — 초대한 교회의 이용 기간을 따라요(바꾸려면 그 교회 줄에서)">
+        {date ? `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.` : "미설정"}{isTrial ? " (체험)" : ""}
+        <span className="ml-1 text-[11px] font-medium text-violet-500">초대한 교회 기준</span>
+      </span>
+    );
+  };
+
   // 교회 관리자 화면(AdminEditor.tsx "검색엔진 노출" 토글)과 같은 필드(users/{uid}.bulletinSearchable)를
   // 운영자가 여기서 직접 켜고 끌 수 있게 함. 기본값은 꺼짐(opt-in) — 주보엔 심방·애경사 같은
   // 외부 공개를 원치 않는 내용이 들어갈 수 있어서, 운영자가 임의로 켤 땐 신중해야 함.
@@ -267,7 +308,7 @@ export const AdminAuthUsers = () => {
                       <span className="font-bold text-gray-900 text-sm truncate">{user.email || user.id}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs text-gray-600 font-medium">{user.churchName || "교회명 미등록"}</span>
+                      <span className="text-xs text-gray-600 font-medium">{churchCell(user, "교회명 미등록")}</span>
                       <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded-md text-[10px] font-bold uppercase">
                         {user.provider || "Email / Password"}
                       </span>
@@ -280,7 +321,7 @@ export const AdminAuthUsers = () => {
                       <span className="text-[11px] font-bold text-gray-500 flex items-center gap-1.5 shrink-0">
                         <Calendar className="w-3 h-3 text-gray-400" /> 이용 기간
                       </span>
-                      <ExpiryAdjust user={user} onSaved={(d) => handleExpirySaved(user.id, d)} />
+                      {expiryOf(user)}
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold text-gray-500 flex items-center gap-1.5">
@@ -332,7 +373,7 @@ export const AdminAuthUsers = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3 font-semibold text-gray-800">
-                          {user.churchName || "-"}
+                          {churchCell(user, "-")}
                         </td>
                         <td className="px-4 py-3 text-xs text-gray-500">
                           {user.provider || "이메일"}
@@ -341,7 +382,7 @@ export const AdminAuthUsers = () => {
                           {user.createdAt ? new Date(user.createdAt.toDate ? user.createdAt.toDate() : user.createdAt).toLocaleDateString() : "기록 없음"}
                         </td>
                         <td className="px-4 py-3">
-                          <ExpiryAdjust user={user} onSaved={(d) => handleExpirySaved(user.id, d)} />
+                          {expiryOf(user)}
                         </td>
                         <td className="px-4 py-3 text-gray-400 font-mono text-xs max-w-[180px] truncate" title={user.uid || user.id}>
                           {user.uid || user.id}

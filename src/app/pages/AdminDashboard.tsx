@@ -19,7 +19,7 @@ import { getChurchSitesByOwner } from "../../utils/churchSite"; // 편집자: �
 import { SidebarItem } from "../components/EditorSidebar"; // 교회 이름에 마우스 올리면 로그아웃 메뉴
 import {
   Plus, FileText, History as HistoryIcon, LogOut, Calendar, Eye, Pencil, Smartphone, Download, Send,
-  CheckCircle2, BookOpen, Globe, Copy, Zap, ChevronRight, ShieldCheck, Lock, Megaphone,
+  CheckCircle2, Check, BookOpen, Globe, Copy, Zap, ChevronRight, ShieldCheck, Lock, Megaphone,
   X, Sparkles, Youtube, ExternalLink, ChevronLeft, Briefcase, ChevronDown, MapPin, Music2,
   Clapperboard, Users, ImagePlus, HeartHandshake, Settings, MoreHorizontal,
 } from "lucide-react";
@@ -30,6 +30,7 @@ import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
 } from "../components/ui/dropdown-menu";
 import { QRCodeSVG } from "qrcode.react";
+import { QrPosterDialog } from "../components/QrPosterDialog"; // QR 포스터 저장(2026-12-11)
 import { toast } from "sonner";
 import { useJobBoardEnabled } from "../../hooks/useJobBoardEnabled";
 import { useFeatureUpdateNotice } from "../../hooks/useFeatureUpdateNotice";
@@ -544,6 +545,12 @@ export function AdminDashboard() {
     toast.success("복사되었습니다!");
   };
 
+  // QR 포스터 저장(2026-12-11)
+  const [posterOpen, setPosterOpen] = useState(false);
+  // 새 버전만: [QR 저장]을 누르면 "QR 이미지 / A4 포스터" 고르기
+  const [qrPickOpen, setQrPickOpen] = useState(false);
+  const openPoster = () => { if (!isExpired) setPosterOpen(true); };
+
   const downloadQRCode = () => {
     const svg = document.getElementById("bulletin-qr");
     if (!svg) return;
@@ -778,6 +785,29 @@ export function AdminDashboard() {
           </div>
         </div>
       )}
+      {qrPickOpen && (
+        <div className="fixed inset-0 z-[115] flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4" role="dialog" aria-modal="true" onClick={() => setQrPickOpen(false)}>
+          <div className="w-full sm:max-w-md rounded-t-[26px] sm:rounded-[26px] bg-white p-5 shadow-2xl" style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)" }} onClick={(e) => e.stopPropagation()}>
+            <p className="text-[17px] font-black text-slate-900">어떻게 저장할까요?</p>
+            <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">둘 다 같은 부서 고정 QR이에요</p>
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <button type="button" onClick={() => { setQrPickOpen(false); downloadQRCode(); }} className="flex flex-col items-center rounded-2xl border border-slate-200 p-4 text-center transition-colors hover:border-blue-400 hover:bg-blue-50/40">
+                <span className="flex h-16 w-16 items-center justify-center rounded-xl border border-slate-100 bg-white p-1.5"><QRCodeSVG value={fixedViewUrl} size={52} /></span>
+                <span className="mt-2.5 text-[14.5px] font-bold text-slate-900">QR 이미지</span>
+                <span className="mt-0.5 text-[11.5px] font-medium text-slate-400 break-keep">QR만 저장 · 주보·PPT에 넣기</span>
+              </button>
+              <button type="button" onClick={() => { setQrPickOpen(false); openPoster(); }} className="flex flex-col items-center rounded-2xl border border-slate-200 p-4 text-center transition-colors hover:border-orange-400 hover:bg-orange-50/40">
+                <span className="flex h-16 w-12 items-center justify-center overflow-hidden rounded-md border border-slate-100 bg-[#FAF7F1]"><img src="/qr-poster/online_bulletin_QR_A4.png" alt="" className="h-full w-full object-cover" /></span>
+                <span className="mt-2.5 text-[14.5px] font-bold text-slate-900">A4 포스터</span>
+                <span className="mt-0.5 text-[11.5px] font-medium text-slate-400 break-keep">교회 이름·예배 시간 넣어 인쇄용</span>
+              </button>
+            </div>
+            <button type="button" onClick={() => setQrPickOpen(false)} className="mt-3 w-full rounded-xl py-2.5 text-[13.5px] font-bold text-slate-500 hover:bg-slate-50">닫기</button>
+          </div>
+        </div>
+      )}
+      <QrPosterDialog open={posterOpen} onClose={() => setPosterOpen(false)} url={fixedViewUrl} saveUid={actingUid()}
+        initial={{ name: String(userData?.qrPoster?.name ?? [userData?.churchName, userData?.department].filter(Boolean).join(" ")), time: String(userData?.qrPoster?.time || ""), place: String(userData?.qrPoster?.place || "") }} />
       <ShareEditorsDialog open={shareOpen} onOpenChange={setShareOpen} churchName={String(userData?.churchName || "")} department={String(userData?.department || "")} />
       {actingShared && (
         <div className="container mx-auto max-w-5xl px-4 pt-3">
@@ -1185,7 +1215,7 @@ export function AdminDashboard() {
               <p className="text-[14px] font-bold text-slate-800">부서 고정 QR</p>
               <p className="mt-0.5 text-[12px] font-medium text-slate-400 break-keep">매주 새 주보가 이 QR로 열려요</p>
               <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-                <button type="button" onClick={() => downloadQRCode()} className="inline-flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-blue-600 text-[12.5px] font-bold text-white"><Download className="w-3.5 h-3.5" />QR 저장</button>
+                <button type="button" onClick={() => setQrPickOpen(true)} className="inline-flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-blue-600 text-[12.5px] font-bold text-white"><Download className="w-3.5 h-3.5" />QR 저장</button>
                 <button type="button" onClick={() => copyToClipboard()} className="inline-flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 text-[12.5px] font-bold text-slate-700"><Copy className="w-3.5 h-3.5" />링크 복사</button>
               </div>
             </div>
@@ -1195,7 +1225,7 @@ export function AdminDashboard() {
             <div className="mt-3 rounded-2xl border border-slate-100 p-2.5"><QRCodeSVG value={fixedViewUrl} size={120} /></div>
             <p className="mt-2.5 text-[12.5px] font-medium text-slate-400 break-keep">매주 새 주보가 이 QR로 열려요</p>
             <div className="mt-3 grid w-full grid-cols-2 gap-1.5">
-              <button type="button" onClick={() => downloadQRCode()} className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-blue-600 text-[13px] font-bold text-white hover:bg-blue-700"><Download className="w-3.5 h-3.5" />QR 저장</button>
+              <button type="button" onClick={() => setQrPickOpen(true)} className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-blue-600 text-[13px] font-bold text-white hover:bg-blue-700"><Download className="w-3.5 h-3.5" />QR 저장</button>
               <button type="button" onClick={() => copyToClipboard()} className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-slate-100 text-[13px] font-bold text-slate-700 hover:bg-slate-200"><Copy className="w-3.5 h-3.5" />링크 복사</button>
             </div>
           </div>
@@ -1289,6 +1319,7 @@ export function AdminDashboard() {
                 <div className="mt-2 flex gap-1.5">
                   <button type="button" disabled={isExpired} onClick={() => downloadQRCode()} className="flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[12px] font-bold text-white disabled:opacity-50"><Download className="w-3.5 h-3.5" />QR 저장</button>
                   <button type="button" disabled={isExpired} onClick={() => copyToClipboard()} className="flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-[12px] font-bold text-slate-700 disabled:opacity-50"><Copy className="w-3.5 h-3.5" />링크 복사</button>
+                  <button type="button" disabled={isExpired} onClick={openPoster} className="flex items-center gap-1 rounded-lg bg-orange-50 px-2.5 py-1.5 text-[12px] font-bold text-orange-600 disabled:opacity-50"><FileText className="w-3.5 h-3.5" />포스터</button>
                 </div>
               </div>
             </div>
@@ -1380,6 +1411,9 @@ export function AdminDashboard() {
                   <Button onClick={() => !isExpired && copyToClipboard()} disabled={isExpired} variant="outline" className="px-5 py-3 sm:px-8 sm:py-6 rounded-2xl font-bold border-gray-200 text-gray-600 hover:bg-gray-50 shadow-sm transition-all text-sm sm:text-base">
                     <Copy className="w-4 h-4 mr-2" /> 링크 복사
                   </Button>
+                  <Button onClick={openPoster} disabled={isExpired} variant="outline" className="px-5 py-3 sm:px-8 sm:py-6 rounded-2xl font-bold border-orange-200 bg-orange-50 text-orange-600 hover:bg-orange-100 shadow-sm transition-all text-sm sm:text-base">
+                    <FileText className="w-4 h-4 mr-2" /> QR 포스터 디자인 저장
+                  </Button>
                 </div>
               </div>
             </div>
@@ -1457,7 +1491,7 @@ export function AdminDashboard() {
                             <div className="flex min-w-0 items-center gap-2">
                               <p className="truncate text-[16px] font-bold text-slate-900">{bullet.title || "제목 없음"}</p>
                               {isFresh ? <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-bold text-emerald-600">방금 복사됨</span>
-                                : isCurrentlyActive ? <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-bold text-blue-600">게시 중</span>
+                                : isCurrentlyActive ? <span className="sm:hidden shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-bold text-blue-600">게시 중</span> /* (2026-12-13) PC는 오른쪽 [게시] 자리에 "게시 중" 표시, 휴대폰만 뱃지 */
                                 : isDraft ? <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-500">임시 저장</span> : null}
                             </div>
                             {bullet.scripture && <p className="mt-1 truncate text-[12.5px] font-medium text-slate-400">{bullet.scripture}</p>}
@@ -1475,9 +1509,18 @@ export function AdminDashboard() {
                           </DropdownMenuContent>
                         </DropdownMenu>
                         <div className="hidden sm:flex shrink-0 items-center gap-1.5">
-                          {!isCurrentlyActive && (
+                          {!isCurrentlyActive ? (
+                            // (2026-12-13) 게시 / 게시 중 한 쌍: 같은 알약 모양·폭, 파랑 / 초록 그라데이션
                             <button type="button" disabled={isExpired} onClick={() => handlePublish(bullet)}
-                              className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-lg bg-blue-600 px-3 text-[13px] font-bold text-white hover:bg-blue-700 disabled:opacity-50"><Send className="h-3.5 w-3.5" />게시</button>
+                              style={{ background: "linear-gradient(135deg,#4F8BFF,#2563EB)", boxShadow: "0 4px 12px rgba(37,99,235,.28), inset 0 1px 0 rgba(255,255,255,.25)" }}
+                              className="inline-flex h-9 min-w-[88px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] font-extrabold text-white transition hover:-translate-y-px hover:brightness-105 disabled:opacity-50"><Send className="h-3.5 w-3.5" />게시</button>
+                          ) : (
+                            // (2026-12-13) 게시 중: [게시] 버튼과 같은 자리·크기의 초록 상태 표시(누르는 버튼 아님)
+                            <span title="지금 성도 화면에 보이는 주보예요"
+                              style={{ background: "linear-gradient(135deg,#34D399,#10B981)", boxShadow: "0 4px 12px rgba(16,185,129,.28), inset 0 1px 0 rgba(255,255,255,.25)" }}
+                              className="inline-flex h-9 min-w-[88px] cursor-default items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-extrabold text-white">
+                              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white/25"><Check className="h-2.5 w-2.5" strokeWidth={4} /></span>게시 중
+                            </span>
                           )}
                           <button type="button" onClick={() => window.open(`${window.location.origin}/view/${bullet.id}`, "_blank")} title="성도 화면처럼 미리 보기"
                             className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold text-slate-600 hover:bg-slate-100"><Eye className="h-3.5 w-3.5" />미리보기</button>

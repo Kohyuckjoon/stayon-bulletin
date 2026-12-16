@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 export type AnnualPlanKey = "basic" | "standard" | "pro" | "lite" | "max";
 export const ANNUAL_PLANS: { key: AnnualPlanKey; label: string; monthly: number; scope: string }[] = [
   { key: "basic", label: "베이직", monthly: 990, scope: "온라인 주보" },
-  { key: "standard", label: "스탠다드", monthly: 2900, scope: "온라인 주보" },
+  { key: "standard", label: "스탠다드", monthly: 3900, scope: "온라인 주보" },
   { key: "pro", label: "프로 · 셀프형", monthly: 9900, scope: "주보 + 교회 홈페이지(직접 관리)" },
   { key: "lite", label: "관리형 라이트", monthly: 14900, scope: "주보 + 홈페이지 · 월 2회 대신 업데이트" },
   { key: "max", label: "관리형 맥스", monthly: 19900, scope: "주보 + 홈페이지 · 매주 대신 업데이트" },

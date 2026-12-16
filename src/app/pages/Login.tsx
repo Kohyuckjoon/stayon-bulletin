@@ -11,6 +11,7 @@ import { AuthShowcase } from "../components/AuthShowcase";
 import { auth } from "../../firebase";
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
 import { clearLoginReturnTo, consumeLoginReturnTo } from "../../utils/loginReturn";
+import { isRemovedEmail, REMOVED_MSG } from "../../utils/removedAccount";
 
 export function Login() {
   const navigate = useNavigate();
@@ -54,7 +55,8 @@ export function Login() {
       leaveTo(returnTo ?? "/");
     } catch (error: any) {
       if (error.code === "auth/invalid-credential" || error.code === "auth/user-not-found" || error.code === "auth/wrong-password") {
-        setLoginError("이메일 또는 비밀번호가 일치하지 않아요.");
+        // (2026-12-15) 운영자에 의해 탈퇴된 이메일이면 그 안내를 보여 줌
+        setLoginError((await isRemovedEmail(formData.email)) ? REMOVED_MSG : "이메일 또는 비밀번호가 일치하지 않아요.");
       } else if (error.code === "auth/invalid-email") {
         setLoginError("이메일 형식이 올바르지 않아요.");
       } else if (error.code === "auth/too-many-requests") {

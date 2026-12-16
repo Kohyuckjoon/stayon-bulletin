@@ -844,13 +844,13 @@ export const chargeFirstRecurring = functions.https.onRequest(
 // 기존 결제 함수(chargeBillingKeyPayment·applyRecurringSuccess·
 // processOneRecurringUser)는 고치지 않고 불러 씀.
 // POST {plan: "standard"|"pro"|"lite"|"max"}, 헤더 Authorization: Bearer <ID 토큰>
-// 순서대로 한 단계씩 올라감: 베이직 990 → 스탠다드 2,900 → 셀프형 9,900 → 라이트 14,900 → 맥스 19,900
+// 순서대로 한 단계씩 올라감: 베이직 990 → 스탠다드 3,900 → 셀프형 9,900 → 라이트 14,900 → 맥스 19,900
 // scope: 결제 이름에 붙는 범위(스탠다드는 주보만, 나머지는 주보·홈페이지)
 const UPGRADE_PLANS: Record<string, {
   amount: number; refund: number; label: string; featurePlan: string;
   scope?: string;
 }> = {
-  standard: {amount: 2900, refund: 0, label: "스탠다드", featurePlan: "standard",
+  standard: {amount: 3900, refund: 0, label: "스탠다드", featurePlan: "standard",
     scope: "주보"},
   pro: {amount: 9900, refund: 16800, label: "프로 · 셀프형", featurePlan: "pro"},
   lite: {amount: 14900, refund: 20000, label: "관리형 라이트",
@@ -1245,6 +1245,22 @@ const WORSHIP_HTML_PATH = fs.existsSync(distFile("worship.html")) ?
   distFile("worship.html") :
   SHELL_HTML_PATH;
 
+// (2026-12-12) 성도 주보(/view)·주보 전용 주소(-jubo)에 넣는 검색용 본문:
+// 사람에게는 앱이 뜨기 전 잠깐 낯선 글자 화면으로 보여서, 눈에는 안 보이게
+// 숨기고(내용은 HTML에 그대로) 로딩 표시만 보여 준다. 앱이 뜨면 main.tsx가
+// data-ssr 묶음째 지운다. 검색봇은 이와 별개로 완성 페이지를 받음.
+const SSR_HIDE_OPEN =
+  "<div style=\"position:absolute;width:1px;height:1px;overflow:hidden;" +
+  "clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap\">";
+const SSR_SPINNER =
+  "<div aria-label=\"불러오는 중\" style=\"position:fixed;inset:0;" +
+  "display:flex;align-items:center;justify-content:center;" +
+  "background:#fff;z-index:1\"><style>@keyframes ssrSpin{to{" +
+  "transform:rotate(360deg)}}</style><div style=\"width:32px;" +
+  "height:32px;border-radius:50%;border:3px solid #e5e7eb;" +
+  "border-top-color:#2563eb;animation:ssrSpin .8s linear infinite\">" +
+  "</div></div>";
+
 // (2026-12-08) 섬기시는 분 공유 기본 이미지(public/team-covers, 1200×630)
 const TEAM_DEFAULT_COVER =
   "https://bulletin.stayon-platform.com/team-covers/servants-1.png";
@@ -1499,9 +1515,11 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
         const ld = seoPage.html.match(
           /<script type="application\/ld\+json">[\s\S]*?<\/script>/);
         if (body) {
+          // (2026-12-12) 검색용 본문은 눈에 안 보이게 두고 로딩 표시만
           html = html.replace("<div id=\"root\"></div>",
-            `<div id="root"><div data-ssr="1">${style ? style[0] : ""}` +
-            `${body[1]}</div></div>`);
+            `<div id="root"><div data-ssr="1">${SSR_HIDE_OPEN}` +
+            `${style ? style[0] : ""}${body[1]}</div>${SSR_SPINNER}` +
+            "</div></div>");
         }
         if (ld) html = html.replace("</head>", `${ld[0]}\n</head>`);
       }
@@ -1739,6 +1757,28 @@ export const giveOG = functions.https.onRequest(async (req, res) => {
 
   // 사람(일반 브라우저·카카오 인앱 브라우저 포함): SPA 껍데기 그대로 → 화면 정상 동작
   if (!BOT_AGENT_REGEX.test(userAgent)) {
+    // (2026-12-13) 조회수: 성도 화면(/give/{id})만 셈(9:16 화면 제외).
+    // 관리자 [주소 복사]로 나간 링크는 ?from=link, 그 외(QR·이미 인쇄한
+    // QR 포함)는 QR로 셈. 새로고침도 1회로 셈. 지운 모금 주소(legacy)는
+    // 화면이 새 주소로 다시 들어오므로 거기서 셈
+    if (projectId && segs.length === 2) {
+      try {
+        const fRef = db.collection("fundraisers").doc(projectId);
+        if ((await fRef.get()).exists) {
+          const src = req.query.from === "link" ? "link" : "qr";
+          const day = new Date().toLocaleDateString("sv-SE",
+            {timeZone: "Asia/Seoul"}); // YYYY-MM-DD
+          const inc = admin.firestore.FieldValue.increment(1);
+          await fRef.collection("meta").doc("views").set({
+            [src]: inc,
+            days: {[day]: {[src]: inc}},
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }, {merge: true});
+        }
+      } catch (e) {
+        console.error("[giveOG] 조회수 기록 실패:", e);
+      }
+    }
     if (fs.existsSync(SHELL_HTML_PATH)) {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.status(200).send(fs.readFileSync(SHELL_HTML_PATH, "utf8"));
@@ -1755,7 +1795,13 @@ export const giveOG = functions.https.onRequest(async (req, res) => {
   let cover = "";
   try {
     if (projectId) {
-      const snap = await db.collection("fundraisers").doc(projectId).get();
+      let snap = await db.collection("fundraisers").doc(projectId).get();
+      if (!snap.exists) {
+        // (2026-12-09) 지운 모금의 QR → "이전 QR 연결"한 모금으로 미리보기
+        const q = await db.collection("fundraisers")
+          .where("legacyIds", "array-contains", projectId).limit(1).get();
+        if (!q.empty) snap = q.docs[0];
+      }
       const d = (snap.data() || {}) as Record<string, unknown>;
       if (typeof d.title === "string" && d.title) title = d.title;
       if (typeof d.churchName === "string") churchName = d.churchName;
@@ -2779,9 +2825,10 @@ export const bulletinSite = functions.https.onRequest(async (req, res) => {
       const ld = page.html.match(
         /<script type="application\/ld\+json">[\s\S]*?<\/script>/);
       if (body) {
+        // (2026-12-12) 검색용 본문은 눈에 안 보이게 두고 로딩 표시만(SSR_HIDE 참고)
         html = html.replace("<div id=\"root\"></div>",
-          `<div id="root"><div data-ssr="1">${style ? style[0] : ""}` +
-          `${body[1]}</div></div>`);
+          `<div id="root"><div data-ssr="1">${SSR_HIDE_OPEN}` +
+          `${style ? style[0] : ""}${body[1]}</div>${SSR_SPINNER}</div></div>`);
       }
       if (ld) html = html.replace("</head>", `${ld[0]}\n</head>`);
     }
@@ -2818,6 +2865,8 @@ export {onPaperJuboUpload} from "./paperJuboNotify";
 export {suggestShortsHooks} from "./shortsHooks";
 // 수련회 신청자 → 구글 시트 자동 추가(2026-11-30)
 export {onRetreatApplication, retreatSheetCheck} from "./retreatSheet";
+// 주보 이미지 저장용 사진 대신 받아오기(2026-12-11)
+export {imageProxy} from "./imageProxy";
 // 수련회 신청서 주민번호 보호(2026-12-01)
 // 암호화 보관 · 보기 기록 · 30일 뒤 삭제 · 기존 데이터 정리
 export {
@@ -2829,6 +2878,8 @@ export {shareEmailStatus} from "./shareStatus";
 export {onEditorJoin} from "./editorJoinNotify";
 // /super 회원 탈퇴 현황: 로그인 계정은 있는데 회원 정보가 없는 계정(운영자만, 읽기 전용)(2026-12-03)
 export {withdrawnMembers} from "./withdrawnMembers";
+// 운영자 강제 탈퇴 · 탈퇴 이메일 확인 · 재가입 차단(2026-12-15)
+export {removeMember, checkRemoved, onRemovedRejoin} from "./removeMember";
 // 요금제 등급 공개 사본: users.status → planTiers/{uid}(성도 화면 기능 잠금용)(2026-12-04)
 export {mirrorPlanTier} from "./planTiers";
 // 인스타 이미지 만들기 버튼 알림(2026-12-05): instaEvents 생기면 운영자 메일(10분에 한 번)

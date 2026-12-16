@@ -7,6 +7,7 @@ import { auth } from "../../../firebase";
 // /super > 회원 탈퇴 현황(2026-12-03)
 // [회원 탈퇴]는 회원 정보(users)만 지우고 로그인 계정은 Firebase에 남김.
 // 서버 기능 withdrawnMembers가 "로그인 계정은 있는데 회원 정보가 없는 계정"을 찾아 줌(운영자만, 읽기 전용)
+type Removed = { uid: string; churchName: string; department: string; removedAt: string };
 type Row = { uid: string; email: string; createdAt: string; lastSignIn: string; disabled: boolean; providers: string[]; sharedBy: string[] };
 
 const fmt = (s: string) => {
@@ -18,6 +19,7 @@ const fmt = (s: string) => {
 
 export const AdminWithdrawn = () => {
   const [rows, setRows] = useState<Row[]>([]);
+  const [removed, setRemoved] = useState<Removed[]>([]); // 운영자 강제 탈퇴 명단(2026-12-15)
   const [counts, setCounts] = useState<{ total: number; members: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false); // 서버 기능을 못 불렀을 때 "없어요" 대신 오류로 표시
@@ -28,8 +30,9 @@ export const AdminWithdrawn = () => {
     setError(false);
     try {
       const fn = httpsCallable(getFunctions(auth.app, "asia-northeast3"), "withdrawnMembers");
-      const res = (await fn({})).data as { total: number; members: number; rows: Row[] };
+      const res = (await fn({})).data as { total: number; members: number; rows: Row[]; removed?: Removed[] };
       setRows(res.rows || []);
+      setRemoved(res.removed || []);
       setCounts({ total: res.total, members: res.members });
     } catch (e) {
       console.error(e);
@@ -65,6 +68,39 @@ export const AdminWithdrawn = () => {
         </div>
       </div>
 
+      {/* 운영자 강제 탈퇴(2026-12-15): 로그인 계정까지 지워져 아래 표엔 안 나옴 → 따로 보여 줌. 같은 이메일로 다시 가입 못 함 */}
+      <div className="mb-5">
+        <h2 className="mb-1.5 text-sm font-extrabold text-slate-800">운영자 강제 탈퇴 <span className="text-rose-500">{removed.length}</span>건</h2>
+        <p className="mb-2 text-[12px] text-slate-500">회원 목록의 [회원 탈퇴]로 지운 계정이에요. 로그인 계정까지 지워졌고, 같은 이메일로는 다시 가입할 수 없어요. (이메일은 보관하지 않아요)</p>
+        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">
+          <table className="w-full min-w-[620px] text-sm">
+            <thead className="border-b border-gray-200 bg-gray-50 text-left text-[11px] font-bold text-gray-500">
+              <tr>
+                <th className="px-3 py-2 w-40">탈퇴 처리</th>
+                <th className="px-3 py-2">교회명</th>
+                <th className="px-3 py-2">부서</th>
+                <th className="px-3 py-2 w-40">uid</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr><td colSpan={4} className="py-8 text-center text-slate-400">불러오는 중…</td></tr>
+              ) : removed.length === 0 ? (
+                <tr><td colSpan={4} className="py-8 text-center text-slate-400">강제 탈퇴한 계정이 없어요.</td></tr>
+              ) : removed.map((r) => (
+                <tr key={r.uid + r.removedAt}>
+                  <td className="px-3 py-2 tabular-nums text-slate-500">{fmt(r.removedAt)}</td>
+                  <td className="px-3 py-2 font-semibold text-slate-800">{r.churchName || <span className="text-slate-400">—</span>}</td>
+                  <td className="px-3 py-2 text-slate-600">{r.department || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-slate-400">{r.uid}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <h2 className="mb-1.5 text-sm font-extrabold text-slate-800">회원 정보 없는 로그인 계정</h2>
       <p className="mb-2 text-[12px] text-slate-500">
         [회원 탈퇴]는 회원 정보만 지우고 로그인 계정은 남겨요. 여기에는 탈퇴 처리된 계정과, 가입하다 중간에 멈춘 계정(회원 정보 저장 전)이 같이 나와요.
       </p>

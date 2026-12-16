@@ -5,7 +5,7 @@
 // import { AdminSidebar } from "../components/layout/Sidebar";
 
 // import { onAuthStateChanged } from "firebase/auth";
-import { setActingUid } from "../../utils/actingAccount"; // 운영자 대신 주보 편집(2026-11-30)
+// (2026-12-13) 운영자 대신 편집은 /admin?actAs= 로 새 탭에서만(utils/actingAccount.ts) — setActingUid 안 씀
 
 // export const AdminJuboManagement = () => {
 //   const [users, setUsers] = useState<any[]>([]);
@@ -112,6 +112,7 @@ import { auth, db } from "../../firebase";
 import { CONGREGATION_SIZES } from "../../utils/congregationSizes";
 import { PLAN_TIERS, getExpiryInfo, toDateSafe } from "../../utils/subscriptionTier";
 import { ChevronDown, Pencil, Check, X } from "lucide-react";
+import { removeMember } from "../../utils/removedAccount"; // 운영자 강제 탈퇴(2026-12-15)
 
 import { onAuthStateChanged } from "firebase/auth";
 
@@ -247,8 +248,9 @@ export const AdminJuboManagement = () => {
     }
 
     try {
-      // Firestore 'users' 컬렉션에서 해당 문서 삭제
-      await deleteDoc(doc(db, "users", userId));
+      // (2026-12-15) 서버에서 회원 정보 + 로그인 계정까지 지우고, 같은 이메일로 다시 가입하지 못하게 기록
+      // (예전엔 회원 정보 문서만 지워 로그인 계정이 남았음)
+      await removeMember(userId);
 
       // 화면 상의 유저 목록 상태(state)에서도 즉시 필터링하여 반영
       setUsers((prevUsers) => prevUsers.filter((user) => user.id !== userId));
@@ -294,8 +296,8 @@ export const AdminJuboManagement = () => {
   const openAsChurch = (user: any, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!window.confirm(`${user.churchName || "이 교회"} 주보 플랫폼을 그 교회 계정으로 열까요?\n\n저장·발행하면 실제 그 교회 주보에 반영돼요. 끝나면 대시보드 위의 [내 계정으로 돌아가기]를 눌러 주세요.`)) return;
-    setActingUid(user.id);
-    window.open("/admin", "_blank");
+    // (2026-12-13) 새 탭에서만 그 교회로(주소의 actAs → 그 탭에만 기억). 이 브라우저에 계속 남지 않음
+    window.open(`/admin?actAs=${encodeURIComponent(user.id)}`, "_blank");
   };
 
   const handleExtendExpiry = async (user: any, e: React.MouseEvent) => {

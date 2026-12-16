@@ -59,6 +59,7 @@ export interface SiteContent {
   youtubeLink: string;
   sermonPlaylist: string; // 지난 예배 재생목록 주소(편집 화면 입력, 없으면 빈 값)
   worshipPhotos: Record<string, string>; // 예배 구분별 대표 사진
+  worshipLayout: "row" | "column"; // (2026-12-14) 예배 사진 카드 PC 모양
   praiseEnabled: boolean;
   // 교회 일정(편집 화면 > 매주 업데이트). 꺼져 있으면(scheduleEnabled false) 메뉴·화면 모두 숨김
   scheduleEnabled: boolean;
@@ -520,6 +521,7 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
     nextSermon: site.nextSermonEnabled === true && s(site.nextSermon?.title)
       ? { title: s(site.nextSermon?.title), scripture: s(site.nextSermon?.scripture), preacher: s(site.nextSermon?.preacher), date: s(site.nextSermon?.date) }
       : null,
+    worshipLayout: site.worshipCardLayout === "column" ? "column" : "row", // (2026-12-14)
     worshipPhotos: Object.fromEntries(Object.entries((site.worshipGroupPhotos || {}) as Record<string, unknown>).filter(([, v]) => isImage(v)).map(([k, v]) => [k, presetSrc(s(v))])), // 기본 디자인은 같은 사이트 파일이라 앞 주소를 떼서 어느 주소(로컬·교회 주소)에서도 보이게
     sermonPlaylist: /[?&]list=[\w-]+/.test(s(site.sermonPlaylistUrl)) ? s(site.sermonPlaylistUrl) : "",
     // 이미 주소 전체로 저장된 영상(라이브 주소 등)도 여기서 ID만 뽑아 씀(2026-11-30)

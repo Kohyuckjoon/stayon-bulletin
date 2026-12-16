@@ -3,12 +3,12 @@ import { toast } from "sonner";
 import { auth } from "../../firebase";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 
-// 정기결제 요금제 올리기(2026-11-25) — 한 단계씩: 베이직 990 → 스탠다드 2,900 → 셀프형 9,900 → 라이트 14,900 → 맥스 19,900.
+// 정기결제 요금제 올리기(2026-11-25) — 한 단계씩: 베이직 990 → 스탠다드 3,900 → 셀프형 9,900 → 라이트 14,900 → 맥스 19,900.
 // 바꾸는 즉시 새 금액 전액 결제(차액 계산·환불 없음), 다음 결제일 = 오늘 + 1개월. 실제 결제·변경은 서버 upgradeRecurringPlan.
 // 화면 금액은 안내용이고, 실제 결제 금액은 서버 가격표가 정함
 export type UpgradeKey = "standard" | "pro" | "lite" | "max";
 export const UPGRADE_LADDER: { key: UpgradeKey; label: string; amount: number; scope: string }[] = [
-  { key: "standard", label: "스탠다드", amount: 2900, scope: "온라인 주보" },
+  { key: "standard", label: "스탠다드", amount: 3900, scope: "온라인 주보" },
   { key: "pro", label: "프로 · 셀프형", amount: 9900, scope: "주보 + 교회 홈페이지(직접 관리)" },
   { key: "lite", label: "관리형 라이트", amount: 14900, scope: "주보 + 홈페이지 · 스테이온이 월 2회 업데이트" },
   { key: "max", label: "관리형 맥스", amount: 19900, scope: "주보 + 홈페이지 · 스테이온이 매주 업데이트" },

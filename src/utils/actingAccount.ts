@@ -6,14 +6,34 @@
 import { collection, doc, getDoc, getDocs, query, where, setDoc, arrayUnion, arrayRemove, serverTimestamp } from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { auth, db } from "../firebase";
+import { isOperatorEmail } from "./operator";
 
 const key = (me: string) => `stayon_act_as_${me}`;
+
+// (2026-12-13) 운영자 대신 편집은 "그 탭에서만": /super [주보 편집]이 /admin?actAs={교회 uid} 로 새 탭을 열면
+// 그 탭(sessionStorage)에만 기억 → 탭을 닫거나 새로 로그인해 /admin을 열면 운영자 자기 계정.
+// (예전엔 localStorage라 브라우저에 계속 남아, 다음에 /admin을 열어도 그 교회가 나왔음)
+const OP_KEY = "stayon_op_act_as";
+try {
+  const p = new URLSearchParams(window.location.search);
+  const a = p.get("actAs");
+  if (a) {
+    sessionStorage.setItem(OP_KEY, a);
+    p.delete("actAs");
+    const q = p.toString();
+    window.history.replaceState(window.history.state, "", window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+  }
+} catch { /* 무시 */ }
 
 /** 지금 주보를 편집하는 대상 계정 uid(공유받아 전환했으면 그 계정, 아니면 내 계정) */
 export function actingUid(): string {
   const me = auth.currentUser?.uid || "";
   if (!me) return "";
-  try { return localStorage.getItem(key(me)) || me; } catch { return me; }
+  try {
+    // 운영자: 이 탭에서 고른 교회만(브라우저에 남은 예전 기록은 무시)
+    if (isOperatorEmail(auth.currentUser?.email)) return sessionStorage.getItem(OP_KEY) || me;
+    return localStorage.getItem(key(me)) || me;
+  } catch { return me; }
 }
 
 /** 공유받은 계정으로 전환(null이면 내 계정으로 돌아감) */
@@ -21,6 +41,12 @@ export function setActingUid(owner: string | null) {
   const me = auth.currentUser?.uid;
   if (!me) return;
   try {
+    if (isOperatorEmail(auth.currentUser?.email)) { // (2026-12-13) 운영자는 이 탭에서만
+      localStorage.removeItem(key(me)); // 예전에 남은 기록도 정리
+      if (!owner || owner === me) sessionStorage.removeItem(OP_KEY);
+      else sessionStorage.setItem(OP_KEY, owner);
+      return;
+    }
     if (!owner || owner === me) localStorage.removeItem(key(me));
     else localStorage.setItem(key(me), owner);
   } catch { /* 저장 못 하면 내 계정 그대로 */ }

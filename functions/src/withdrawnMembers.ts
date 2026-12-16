@@ -54,5 +54,13 @@ export const withdrawnMembers = onCall({region: REGION}, async (req) => {
   } while (pageToken);
 
   rows.sort((a, b) => Date.parse(String(b.createdAt)) - Date.parse(String(a.createdAt)));
-  return {total, members: userIds.size, rows};
+
+  // 운영자 강제 탈퇴 명단(2026-12-15) — 로그인 계정까지 지워져 위 목록엔 안 나오므로 따로 돌려줌(이메일은 해시라 없음)
+  const removed = (await db.collection("removedMembers").get()).docs.map((d) => {
+    const x = d.data();
+    const at = x.removedAt?.toDate ? x.removedAt.toDate().toISOString() : "";
+    return {uid: String(x.uid || ""), churchName: String(x.churchName || ""), department: String(x.department || ""), removedAt: at};
+  }).sort((a, b) => Date.parse(b.removedAt || "0") - Date.parse(a.removedAt || "0"));
+
+  return {total, members: userIds.size, rows, removed};
 });

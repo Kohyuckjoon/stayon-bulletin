@@ -687,6 +687,8 @@ export function AdminEditor() {
     accountNumber: "",
     accountHolder: "",
     youtubeId: "",
+    praiseTeamLink: "", // 찬양팀 연습용 링크(2026-12-16) — 성도 화면 [🎸 찬양팀 연습용] 버튼. 비우면 버튼 없음
+    praiseTeamEnabled: false, // 찬양팀 연습용 링크 ON/OFF(2026-12-16). 꺼져 있으면 버튼 안 보임
     praiseConti: "", // 찬양 콘티 세로 이미지(2026-12-03). 매주 새로 올림(지난 주보에서 이어받지 않음)
     praiseContiUntil: 0, // 콘티를 보여 줄 마지막 시각(밀리초, 2026-12-08). 인스타에서 적용하면 콘티 날짜 다음 날 0시 → 지나면 Welcome 이미지
     backgroundImage: "/stayon_image.png",
@@ -2222,6 +2224,8 @@ export function AdminEditor() {
               accountNumber: data.accountNumber || "",
               accountHolder: data.accountHolder || "",
               youtubeId: data.youtubeId || "",
+              praiseTeamLink: typeof data.praiseTeamLink === "string" ? data.praiseTeamLink : "",
+              praiseTeamEnabled: data.praiseTeamEnabled === true,
               praiseConti: typeof data.praiseConti === "string" ? data.praiseConti : "",
               praiseContiUntil: Number(data.praiseContiUntil) || 0,
               backgroundImage: data.backgroundImage || "/stayon_image.png",
@@ -2625,6 +2629,8 @@ export function AdminEditor() {
         accountNumber: String(bulletinData.accountNumber || ""),
         accountHolder: String(bulletinData.accountHolder || ""),
         youtubeId: String(bulletinData.youtubeId || ""),
+        praiseTeamLink: String(bulletinData.praiseTeamLink || "").trim(), // 찬양팀 연습용(2026-12-16)
+        praiseTeamEnabled: bulletinData.praiseTeamEnabled === true,
         praiseConti: String(bulletinData.praiseConti || ""),
         praiseContiUntil: Number(bulletinData.praiseContiUntil) || null,
         // 예배별 찬양 콘티 탭(2026-12-08)
@@ -3561,6 +3567,34 @@ export function AdminEditor() {
                 onChange={(e) => setBulletinData({ ...bulletinData, youtubeId: e.target.value })}
                 className="rounded-2xl h-12 border-red-100 focus-visible:ring-red-200 text-sm"
               />
+            </div>
+
+            {/* 찬양팀 연습용 링크(2026-12-16) — ON이면 성도 화면 [바로 듣기] 아래 [🎸 찬양팀 연습용] 버튼 */}
+            <div className="relative z-10 rounded-2xl border border-red-100 bg-red-50/30 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-700">🎸 찬양팀 연습용 링크 <span className="text-[11px] font-medium text-gray-400">(선택)</span></p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-gray-400">켜면 성도 화면 <b className="text-gray-500">바로 듣기</b> 아래에 <b className="text-gray-500">찬양팀 연습용</b> 버튼이 생겨요.</p>
+                </div>
+                {/* 머티리얼 스위치(2026-12-16): 끔 = 테두리 트랙 + 작은 회색 손잡이, 켬 = 채운 트랙 + 큰 흰 손잡이(체크) */}
+                <button type="button" role="switch" aria-checked={bulletinData.praiseTeamEnabled} aria-label="찬양팀 연습용 링크 사용"
+                  onClick={() => setBulletinData((p) => ({ ...p, praiseTeamEnabled: !p.praiseTeamEnabled }))}
+                  className={`group relative h-8 w-[52px] shrink-0 rounded-full border-2 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-200 ${bulletinData.praiseTeamEnabled ? "border-red-500 bg-red-500" : "border-gray-400 bg-gray-100"}`}>
+                  <span className={`absolute top-1/2 -translate-y-1/2 flex items-center justify-center rounded-full shadow-sm transition-all duration-200 ease-out ${bulletinData.praiseTeamEnabled ? "left-[22px] h-6 w-6 bg-white" : "left-[6px] h-4 w-4 bg-gray-500 group-active:h-7 group-active:w-7 group-active:left-[1px]"}`}>
+                    {bulletinData.praiseTeamEnabled && (
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 text-red-500" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5L20 7" /></svg>
+                    )}
+                  </span>
+                </button>
+              </div>
+              {bulletinData.praiseTeamEnabled && (
+                <Input
+                  placeholder="찬양팀이 연습할 때 볼 링크 (유튜브 · 악보 등)"
+                  value={bulletinData.praiseTeamLink}
+                  onChange={(e) => setBulletinData({ ...bulletinData, praiseTeamLink: e.target.value })}
+                  className="mt-3 rounded-xl h-11 bg-white border-red-100 focus-visible:ring-red-200 text-sm"
+                />
+              )}
             </div>
 
             {/* 찬양 콘티(2026-12-03) — 성도 화면 "이번 주 찬양" 맨 위 세로 이미지 */}

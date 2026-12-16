@@ -29,6 +29,7 @@ export interface ChurchSite {
   worshipServices?: { title: string; time: string; place?: string; note?: string; group?: string }[]; // group: "주일예배"/"주중예배" 등 같은 이름끼리 카드로 묶어서 표시
   worshipGroupPhotos?: Record<string, string>; // 예배 안내 카드 왼쪽 대표 사진(예배 구분 이름 → 사진 주소)
   mainWorshipGroup?: string; // worshipServices의 group 값 중 "본 예배" 뱃지를 표시할 구분 이름
+  worshipCardLayout?: "row" | "column"; // (2026-12-14) 예배 사진 카드 PC 모양: row=사진 왼쪽(기본) · column=사진 위, 2개씩 나란히. 휴대폰은 항상 사진 위
   visionItems?: { title: string; desc: string }[];
   // 교회 소식(편집 화면 > 매주 업데이트). date = 등록일(YYYY-MM-DD, 자동). id = 상세 주소(/news/id)용
   newsItems?: { id?: string; title: string; date: string; content: string; items?: { title: string; content: string }[]; notice?: string }[]; // notice: 번호 없이 맨 위에 보이는 전체 안내

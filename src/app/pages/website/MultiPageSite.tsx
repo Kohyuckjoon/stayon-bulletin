@@ -252,6 +252,10 @@ export function MultiPageSite({ site, pathname, preview, previewTo, previewNonce
 
   const current = preview ? previewPath : pathname;
   const { key, id } = parsePath(current);
+  // (2026-12-09) 화면 떠오르기 시험 적용 — mogchurch만(첫 화면 + 메뉴 화면)
+  // (2026-12-15) 모든 교회에 적용(빌더 미리보기만 제외)
+  const siteAnim = !preview;
+  const subRevealRef = useReveal<HTMLElement>(siteAnim && key !== "home", REVEAL_SUB, `${current}|${!!content}`);
 
   const go = (path: string) => (e: React.MouseEvent) => {
     e.preventDefault();
@@ -404,9 +408,10 @@ export function MultiPageSite({ site, pathname, preview, previewTo, previewNonce
       {/* 페이지를 옮길 때마다 가운데 내용만 부드럽게 나타남(디졸브). 상단 메뉴·하단은 그대로 */}
       <div key={current} className="flex-1 animate-in fade-in slide-in-from-bottom-1 duration-300 ease-out">
       {key === "home" ? (
-        <HomePage c={c} color={color} A={A} groups={groups} />
+        <HomePage c={c} color={color} A={A} groups={groups} anim={siteAnim} />
       ) : (
-        <>
+        <div className={siteAnim ? "rv-root" : undefined}>
+          {siteAnim && <style>{REVEAL_CSS}</style>}
           {/* 페이지 제목 띠 — 편집 화면 "화면 위쪽 배너" 설정(utils/pageBanners.ts)
               사진: 교회가 올린 사진 → 없으면 기본 사진(public/page-banners) → 그것도 없으면(칼럼·중보기도) 교회 색 투톤
               색상: 고른 두 색 그라데이션 / 끄기: 예전 옅은 띠 */}
@@ -415,7 +420,7 @@ export function MultiPageSite({ site, pathname, preview, previewTo, previewNonce
             if (c.bannerMode === "off") {
               return (
                 <section className="w-full" style={{ background: `${color}0d` }}>
-                  <div className="max-w-6xl mx-auto px-4 sm:px-8 py-10 sm:py-14">
+                  <div className={`max-w-6xl mx-auto px-4 sm:px-8 py-10 sm:py-14 ${siteAnim ? "rv-hero-txt" : ""}`}>
                     <p className="text-xs font-black tracking-[0.2em]" style={{ color }}>{group?.en}</p>
                     <h1 className="mt-2 text-3xl sm:text-4xl font-black text-gray-900">{pageLabel}</h1>
                     <p className="mt-3 text-xs text-gray-400"><A to="/" className="hover:underline">홈</A> › {pageLabel}</p>
@@ -433,7 +438,7 @@ export function MultiPageSite({ site, pathname, preview, previewTo, previewNonce
                     <div className="absolute inset-0 bg-black/25" />
                   </>
                 )}
-                <div className="relative max-w-6xl mx-auto px-4 sm:px-8 flex flex-col items-center justify-center text-center h-[170px] sm:h-[230px] lg:h-[280px]">
+                <div className={`relative max-w-6xl mx-auto px-4 sm:px-8 flex flex-col items-center justify-center text-center h-[170px] sm:h-[230px] lg:h-[280px] ${siteAnim ? "rv-hero-txt" : ""}`}>
                   <p className={`text-[11px] sm:text-xs font-bold tracking-[0.3em] ${dark ? "text-gray-700" : "text-white/85"}`}>{group?.en}</p>
                   <h1 className={`mt-2 sm:mt-3 text-2xl sm:text-4xl lg:text-[42px] font-black break-keep ${dark ? "text-gray-900" : "text-white drop-shadow-sm"}`}>{pageLabel}</h1>
                   <p className={`mt-2 sm:mt-3 text-[11px] sm:text-xs ${dark ? "text-gray-600" : "text-white/70"}`}><A to="/" className="hover:underline">홈</A> › {pageLabel}</p>
@@ -442,7 +447,7 @@ export function MultiPageSite({ site, pathname, preview, previewTo, previewNonce
               </section>
             );
           })()}
-          <main className="max-w-6xl mx-auto px-4 sm:px-8 py-8 sm:py-12">
+          <main ref={subRevealRef} className="max-w-6xl mx-auto px-4 sm:px-8 py-8 sm:py-12">
             {/* 탭은 화면이 2개 이상인 메뉴에만. 앨범·게시판은 1개여도 탭 하나를 보여 줌(2026-11-24) — 주보 화면처럼
                 검색창 위가 비어 보이지 않게 */}
             {/* 2026-11-30: 메뉴가 꺼진 그룹(예: 앨범 끔)이면 groups에 없어서 .pages에서 화면 전체가 멈췄음 → 그룹이 있을 때만 탭 */}
@@ -453,7 +458,7 @@ export function MultiPageSite({ site, pathname, preview, previewTo, previewNonce
               ? <PageBody pageKey={key} id={id} c={c} site={site} color={color} A={A} />
               : <p className="py-16 text-center text-gray-400">준비 중인 페이지입니다.</p>}
           </main>
-        </>
+        </div>
       )}
       </div>
 
@@ -1018,21 +1023,97 @@ function HomeAlbumSection({ c, color, A }: { c: SiteContent; color: string; A: L
   );
 }
 
-function HomePage({ c, color, A, groups }: { c: SiteContent; color: string; A: LinkComp; groups: GroupDef[] }) {
+// (2026-12-09) 첫 화면 "스크롤하면 떠오르기" — 시험 적용(anim=true인 교회만, 지금은 mogchurch).
+// 칸(section)과 그 안의 카드·목록 줄·사진을 찾아 화면에 들어올 때 아래에서 살짝 올라오며 나타나게 함.
+// 같은 묶음 안에서는 0.08초씩 차례로. 다 나타나면 클래스를 지워 원래 hover 효과가 그대로 동작.
+// "동작 줄이기"를 켠 기기·IntersectionObserver가 없는 브라우저는 움직임 없이 바로 보임.
+const REVEAL_CSS = `
+.rv-root .rv{opacity:0;transform:translate3d(0,22px,0);transition:opacity .7s ease,transform .8s cubic-bezier(.2,.7,.2,1);transition-delay:var(--rvd,0s);will-change:opacity,transform}
+.rv-root .rv.rv-in{opacity:1;transform:none}
+.rv-root .rv-hero-img{animation:rvZoom 2.4s cubic-bezier(.2,.7,.2,1) both}
+.rv-root .rv-hero-txt>*{animation:rvUp .9s cubic-bezier(.2,.7,.2,1) both}
+.rv-root .rv-hero-txt>*:nth-child(1){animation-delay:.25s}
+.rv-root .rv-hero-txt>*:nth-child(2){animation-delay:.4s}
+.rv-root .rv-hero-txt>*:nth-child(3){animation-delay:.55s}
+@keyframes rvZoom{from{transform:scale(1.08)}to{transform:scale(1)}}
+@keyframes rvUp{from{opacity:0;transform:translate3d(0,18px,0)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){.rv-root .rv{opacity:1;transform:none;transition:none}.rv-root .rv-hero-img,.rv-root .rv-hero-txt>*{animation:none}}
+`;
+const REVEAL_HOME = ":scope > section:not(:first-child), :scope > div > section, :scope > section h2, :scope section .grid > *, :scope section ul > li, :scope section h2";
+// 메뉴 화면(교회소개·예배·말씀 등) 본문: 제목·카드·목록 줄·표 줄·사진·영상 칸
+const REVEAL_SUB = ":scope h2, :scope h3, :scope .grid > *, :scope ul > li, :scope ol > li, :scope tbody > tr, :scope article, :scope section, :scope img, :scope iframe, :scope blockquote";
+function useReveal<T extends HTMLElement = HTMLDivElement>(on: boolean, selector = REVEAL_HOME, rerun = "") {
+  const ref = useRef<T | null>(null);
+  useEffect(() => {
+    const root = ref.current;
+    if (!on || !root || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const targets = new Set<HTMLElement>();
+    const mark = () => {
+      // 히어로 다음 칸들 · 그 안의 묶음(grid·목록)의 자식 · 제목
+      root.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+        if (el.dataset.rv || el.closest(".rv-hero-txt")) return;
+        // 이미 움직이는 묶음(카드 등) 안의 것은 한 번 더 움직이지 않게. 큰 칸(section) 안은 차례로 움직여도 됨
+        const up = el.parentElement?.closest<HTMLElement>("[data-rv]");
+        if (up && root.contains(up) && up.tagName !== "SECTION") return;
+        // 고정·떠 있는 요소(팝업 등)는 건드리지 않음
+        if (el.closest(".fixed, [role=dialog]")) return;
+        // 지금 화면에 안 그려진 것(휴대폰/PC 전용으로 숨긴 칸)과 가로로 넘기는 줄 안의 것은 제외 — 끝까지 안 나타날 수 있음
+        if (!el.getClientRects().length) return;
+        // (2026-12-15) 처음 열었을 때 이미 화면에 보이는 것은 숨기지 않음 — 예전엔 화면 아래쪽에 걸친 카드 글자가
+        // 보였다가 사라지고, 휠을 내려야 다시 나타났음
+        if (!marked) { const r = el.getBoundingClientRect(); if (r.top < window.innerHeight && r.bottom > 0) { el.dataset.rv = "skip"; return; } }
+        for (let a = el.parentElement; a && a !== root; a = a.parentElement) {
+          const ox = getComputedStyle(a).overflowX;
+          if ((ox === "auto" || ox === "scroll") && a.scrollWidth > a.clientWidth + 1) return;
+        }
+        el.dataset.rv = "1";
+        const sib = el.parentElement ? Array.from(el.parentElement.children).indexOf(el) : 0;
+        el.style.setProperty("--rvd", `${Math.min(sib, 6) * 0.08}s`);
+        el.classList.add("rv");
+        targets.add(el);
+        io.observe(el);
+      });
+    };
+    const io = new IntersectionObserver((ents) => {
+      ents.forEach((e) => {
+        if (!e.isIntersecting) return;
+        const el = e.target as HTMLElement;
+        io.unobserve(el);
+        el.classList.add("rv-in");
+        const done = () => { el.classList.remove("rv", "rv-in"); el.style.removeProperty("--rvd"); el.removeEventListener("transitionend", done); };
+        el.addEventListener("transitionend", done);
+        setTimeout(done, 1600);
+      });
+    }, { rootMargin: "0px", threshold: 0 }); // (2026-12-15) 화면에 조금이라도 들어오면 바로 나타나게(예전 -8%·8%는 아래쪽에 걸친 것이 숨은 채 남았음)
+    let marked = false;
+    mark();
+    marked = true;
+    // 소식·앨범처럼 늦게 채워지는 칸도 잡기
+    const mo = new MutationObserver(() => mark());
+    mo.observe(root, { childList: true, subtree: true });
+    return () => { io.disconnect(); mo.disconnect(); targets.forEach((el) => { el.classList.remove("rv", "rv-in"); }); };
+  }, [on, selector, rerun]);
+  return ref;
+}
+
+function HomePage({ c, color, A, groups, anim = false }: { c: SiteContent; color: string; A: LinkComp; groups: GroupDef[]; anim?: boolean }) {
   const has = (k: PageKey) => groups.some((g) => g.pages.some((p) => p.key === k));
   const latest = c.bulletins.find((b) => b.id === c.latestBulletinId);
+  const revealRef = useReveal(anim);
   return (
-    <>
+    <div ref={revealRef} className={anim ? "rv-root" : undefined}>
+      {anim && <style>{REVEAL_CSS}</style>}
       {/* 메인 사진 높이 — 휴대폰: 화면 세로의 70%(최대 560px)
           PC: 화면 "너비" 기준으로 메인 사진 권장 비율(1920×812)에 맞춤(최소 420px·최대 820px).
           예전엔 PC도 창 세로의 78%라 창이 낮으면(탭·북마크 줄 등) 사진 위아래가 잘려 건물 꼭대기가 안 보였음(2026-11-12) */}
       {/* 메인 사진이 있으면 받는 동안 어두운 바탕(사진이 서서히 나타남). 사진이 없을 때만 테마색 바탕(2026-12-01) */}
       <section className="group relative w-full h-[min(70vh,560px)] sm:h-[clamp(420px,42.3vw,820px)] flex items-end overflow-hidden" style={{ background: c.heroImages.length || c.heroMobileImages.length ? "#141615" : color }}>
-        <HeroImages images={c.heroImages} mobileImages={c.heroMobileImages} mode={c.heroTransition} alt={c.churchName} pos={c.heroImagePos} />
+        <div className={`absolute inset-0 ${anim ? "rv-hero-img" : ""}`}><HeroImages images={c.heroImages} mobileImages={c.heroMobileImages} mode={c.heroTransition} alt={c.churchName} pos={c.heroImagePos} /></div>
         {/* 어두운 그라데이션·글자는 손가락 밀기·클릭을 막지 않게(pointer-events-none) */}
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent" />
         {/* 글자 색: 홈페이지 편집 화면 > 메인 사진 > "사진 위 글자 색"(기본 흰색) */}
-        <div className="pointer-events-none relative max-w-6xl mx-auto w-full px-4 sm:px-8 pb-10 sm:pb-16" style={{ color: c.heroTextColor }}>
+        <div className={`pointer-events-none relative max-w-6xl mx-auto w-full px-4 sm:px-8 pb-10 sm:pb-16 ${anim ? "rv-hero-txt" : ""}`} style={{ color: c.heroTextColor }}>
           <p className="text-xs sm:text-sm font-bold tracking-[0.25em] opacity-80">WELCOME</p>
           <h1 className="mt-2 text-3xl sm:text-5xl font-black">{c.churchName}</h1>
           {c.motto && <p className="mt-3 text-sm sm:text-lg opacity-90">{c.motto.text}{c.motto.reference ? ` (${c.motto.reference})` : ""}</p>}
@@ -1106,7 +1187,7 @@ function HomePage({ c, color, A, groups }: { c: SiteContent; color: string; A: L
         )}
       </main>
       )}
-    </>
+    </div>
   );
 }
 
@@ -1563,14 +1644,17 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
       // 예배 구분마다 카드 하나: 왼쪽 대표 사진(편집 화면 > 예배 > 구분별 대표 사진) | 오른쪽 영문 라벨 · 구분 이름 · 예배별 이름/시간 · 장소
       // 휴대폰에서는 사진이 위, 내용이 아래. 장소가 모두 같으면 맨 아래 "모든 예배 ○○" 한 줄로, 다르면 예배마다 이름 아래에
       const enOf = (t: string) => (t.includes("주일") ? "SUNDAY" : t.includes("새벽") ? "DAWN" : (t.includes("주중") || t.includes("수요") || t.includes("금요")) ? "WEEKDAY" : "WORSHIP");
+      // (2026-12-14) 세로형(빌더 > 예배 > 사진 카드 모양): PC에서 사진 위 · 내용 아래 카드를 2개씩 나란히. 사진 없는 작은 카드 묶음은 한 줄 전체
+      const vertical = c.worshipLayout === "column";
       return (
-        <div className="space-y-8 sm:space-y-10">
+        <div className={vertical ? "grid gap-8 sm:gap-10 md:grid-cols-2 md:gap-6" : "space-y-8 sm:space-y-10"}>
           {groupsW.map((g) => {
             const photo = c.worshipPhotos[g.title];
             const places = [...new Set(g.items.map((w) => w.place).filter(Boolean))];
             const samePlace = places.length === 1 && g.items.every((w) => w.place === places[0]);
             // 주일예배가 아닌 구분(주중예배·새벽기도 등): 예배마다 작은 카드로 나란히(새벽기도 · 수요예배 · 금요예배 …)
-            if (!g.title.includes("주일")) {
+            // (2026-12-14) 주중예배라도 대표 사진을 올렸으면 주일예배처럼 사진 | 시간 카드로(아래). 사진이 없을 때만 작은 카드
+            if (!g.title.includes("주일") && !photo) {
               const tagOf = (t: string) => (t.includes("새벽") ? "DAWN" : t.includes("수요") ? "WEDNESDAY" : t.includes("금요") ? "FRIDAY" : t.includes("토요") ? "SATURDAY" : "WEEKDAY");
               // PC 한 줄 개수(2026-11-30): 한 줄 최대 4개, 줄마다 개수가 고르게 — 4개까지 한 줄, 5개 3+2, 6개 3+3, 7개 4+3, 8개 4+4, 9개 3+3+3
               const n = g.items.length;
@@ -1578,7 +1662,7 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
               const cols = Math.max(2, Math.ceil(n / rowsN));
               const lgCols = cols >= 4 ? "lg:grid-cols-4" : cols === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2";
               return (
-                <section key={g.title}>
+                <section key={g.title} className={vertical ? "md:col-span-2" : undefined}>
                   <p className="text-xs font-black tracking-[0.2em] text-gray-700">{enOf(g.title)}</p>
                   <h2 className="mt-2 text-2xl sm:text-[28px] font-black text-gray-900">{g.title}</h2>
                   <div className={`mt-5 grid gap-3 sm:gap-4 sm:grid-cols-2 ${lgCols}`}>
@@ -1606,8 +1690,8 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
               );
             }
             return (
-              <section key={g.title} className="grid overflow-hidden rounded-2xl sm:rounded-[24px] border border-gray-200 bg-white md:grid-cols-2">
-                <div className="relative aspect-[16/10] md:aspect-auto md:min-h-[320px] bg-gray-100">
+              <section key={g.title} className={`grid overflow-hidden rounded-2xl sm:rounded-[24px] border border-gray-200 bg-white ${vertical ? "content-start" : "md:grid-cols-2"}`}>
+                <div className={`relative aspect-[16/10] bg-gray-100 ${vertical ? "" : "md:aspect-auto md:min-h-[410px]"}`}>
                   {photo ? (
                     <img src={photo} alt={`${g.title} 대표 사진`} loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
                   ) : (
@@ -1618,19 +1702,20 @@ function PageBody({ pageKey, id, c, site, color, A }: { pageKey: PageKey; id: st
                   )}
                 </div>
                 {/* 모바일(2026-11-27): 여백을 줄이고 줄 간격을 좁혀 한눈에 읽히게. 이름은 진하게, 시간은 크게·검게 */}
-                <div className="px-4 py-5 sm:px-12 sm:py-12">
+                <div className={`flex flex-col px-4 py-5 ${vertical ? "sm:px-8 sm:py-8" : "justify-center sm:px-12 sm:py-10"}`}>{/* (2026-12-14) PC 카드 높이 최소 410px로 통일(예배 3줄 카드 높이) — 2줄 카드도 같은 높이, 내용은 세로 가운데. 4줄 이상이면 그만큼 늘어남 */}
                   <p className="hidden sm:block text-xs font-black tracking-[0.2em] text-gray-700">{enOf(g.title)}</p>
                   <h2 className="sm:mt-2 text-xl sm:text-[28px] font-black text-gray-900">{g.title}</h2>
                   <div className="mt-3 sm:mt-6 border-t-2 sm:border-t border-gray-900 sm:border-gray-800">
                     {g.items.map((w, i) => (
-                      <div key={i} className="flex items-center sm:items-start justify-between gap-3 sm:gap-4 border-b border-gray-100 sm:border-gray-200 py-3 sm:py-5 last:border-b-0 sm:last:border-b">
+                      <div key={i} className="flex items-center sm:items-start justify-between gap-3 sm:gap-4 border-b border-gray-100 sm:border-gray-200 py-3 sm:py-4 last:border-b-0 sm:last:border-b">
                         <div className="min-w-0">
                           {/* 주일 예배 목록의 예배 이름·시간 글자색 #595959 (2026-11-12 요청) — 모바일은 더 진하게 */}
                           <p className="text-[15px] sm:text-base font-bold text-gray-900 sm:text-[#595959] break-keep">{w.title}</p>
                           {!samePlace && w.place && <p className="mt-0.5 sm:mt-1 text-[13px] sm:text-sm text-gray-500 break-keep">{w.place}</p>}
                           {w.note && <p className="mt-0.5 sm:mt-1 text-xs sm:text-sm text-gray-500 break-keep">{w.note}</p>}
                         </div>
-                        <p className="shrink-0 text-right text-[17px] sm:text-2xl font-extrabold sm:font-black tabular-nums text-gray-900 sm:text-[#595959] break-keep whitespace-pre-line">{w.time}</p>
+                        {/* (2026-12-14) "매주 (수) 저녁 08:00"처럼 긴 시간은 한 단계 더 작게. 주일예배 시간도 2xl·black → xl·bold로 줄임 */}
+                        <p className={`shrink-0 text-right tabular-nums text-gray-900 sm:text-[#595959] break-keep whitespace-pre-line ${w.time.length > 9 ? "text-[15px] sm:text-lg font-bold" : "text-[16px] sm:text-xl font-bold"}`}>{w.time}</p>
                       </div>
                     ))}
                   </div>
@@ -2483,7 +2568,7 @@ function ScheduleCalendar({ c, color }: { c: SiteContent; color: string }) {
 //  - 처음엔 목록형(2026-12-03), 카드형은 오른쪽 위 버튼으로
 function AlbumList({ c, color, A }: { c: SiteContent; color: string; A: LinkComp }) {
   const [q, setQ] = useState("");
-  const [view, setView] = useState<"grid" | "table">("table");
+  const [view, setView] = useState<"grid" | "table">("grid"); // (2026-12-15) 앨범은 처음부터 카드형
   const [page, setPage] = useState(1);
   if (c.albums.length === 0) return <p className="py-16 text-center text-gray-400">아직 등록된 앨범이 없습니다.</p>;
   const kw = q.trim().replace(/\s+/g, "").toLowerCase();

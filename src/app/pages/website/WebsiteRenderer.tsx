@@ -7,6 +7,7 @@ import { CommunitySection } from "./sections/CommunitySection";
 import { NewsSection } from "./sections/NewsSection";
 import { LocationSection } from "./sections/LocationSection";
 import { MultiPageSite } from "./MultiPageSite";
+import { useImageFadeIn } from "../../../utils/imgFadeIn";
 
 interface Props {
     slug?: string;        // 배포된 실제 페이지 / /website-preview에서 씀 (Firestore 조회)
@@ -86,6 +87,8 @@ export function WebsiteRenderer({ slug, site: liveSite, section, pathname, previ
     }, [slug, liveSite]);
 
     const site = liveSite ?? fetchedSite;
+    // 사진이 띡- 튀어나오지 않고 서서히 나타나게(2026-12-15). 실제 교회 홈페이지에서만(빌더 미리보기 제외)
+    useImageFadeIn(!liveSite);
 
     // section prop으로 들어온 실제 배포 서브도메인 진입만 해당 위치로 스크롤. 데이터 로딩이
     // 끝나 해당 id를 가진 DOM이 실제로 생긴 뒤에 점프해야 하므로 site가 준비된 뒤에 실행

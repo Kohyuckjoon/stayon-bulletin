@@ -46,6 +46,21 @@ function WelcomeCard({ bg, ink, accent, line, muted, radius, shadow, hasListen }
   );
 }
 
+// 이미지 자리 먼저 잡기(2026-12-15): 콘티가 받아지기 전엔 4:5 칸에 연한 깜빡임 → 다 받아지면 부드럽게 나타남
+// (예전엔 받아지기 전 높이가 0이라 빈 화면이다가 툭 튀어나왔음). 탭을 바꾸면 key 로 새로 그림
+function FadeImg({ src, alt, ph }: { src: string; alt: string; ph: string }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <div className="relative w-full" style={ok ? undefined : { aspectRatio: "4 / 5" }}>
+      {/* 깜빡임 없이 고정된 연한 칸(2026-12-15) → 이미지는 천천히 스며들듯 나타남 */}
+      <div className="absolute inset-0" style={{ background: ph }} />
+      <img src={src} alt={alt} onLoad={() => setOk(true)}
+        ref={(el) => { if (el && el.complete && el.naturalWidth > 0 && !ok) setOk(true); }}
+        className={`block w-full h-auto transition-opacity duration-[1000ms] ease-out ${ok ? "relative opacity-100" : "absolute inset-0 opacity-0"}`} />
+    </div>
+  );
+}
+
 export function PraisePage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -98,6 +113,9 @@ export function PraisePage() {
   const conti: string = curTab ? curTab.conti : baseConti;
   const listen: string = curTab ? curTab.listen : baseListen;
   const pendingAt = curTab ? curTab.pendingAt : 0;
+  // 찬양팀 연습용 링크(2026-12-16) — 모두에게 보임. 예배별 탭이 있으면 첫 탭(주일 예배)에서만
+  const teamRaw: string = bulletin?.praiseTeamEnabled !== true || (curTab && curTab.key !== "main") ? "" : String(bulletin?.praiseTeamLink || "").trim();
+  const teamLink: string = teamRaw ? (/^https?:\/\//i.test(teamRaw) ? teamRaw : `https://${teamRaw}`) : "";
   // 탭 줄 · 공개 전 안내 · Welcome 이미지(두 디자인이 색만 다르게 씀)
   const tabBar = (accent: string, line: string, ink: string) => tabs.length > 0 && (
     <div className="flex gap-1.5 overflow-x-auto pb-1" style={{ scrollbarWidth: "none" }}>
@@ -123,7 +141,7 @@ export function PraisePage() {
   );
   const welcomeImg = (radius: string, line: string) => (
     <div className="w-full overflow-hidden border" style={{ borderRadius: radius, borderColor: line, background: "#fff" }}>
-      <img src={welcome} alt="환영합니다" className="block w-full h-auto" />
+      <FadeImg key={welcome} src={welcome} alt="환영합니다" ph="#F1F5F9" />
     </div>
   );
   const hymns: Hymn[] = bulletin?.extraHymnsEnabled && Array.isArray(bulletin?.extraHymns)
@@ -173,7 +191,7 @@ export function PraisePage() {
               <div className={tabs.length > 0 ? "px-6 pt-3" : "px-6 pt-6"}>
                 {pendingAt > 0 ? pendingBox(ACCENT, LINE, INK, MUTED, "0.75rem") : conti ? (
                   <button type="button" onClick={() => setZoom(true)} className="block w-full overflow-hidden rounded-xl border" style={{ borderColor: LINE, background: "#fff" }}>
-                    <img src={conti} alt="찬양 콘티" className="block w-full h-auto" />
+                    <FadeImg key={conti} src={conti} alt="찬양 콘티" ph="#F3EEE4" />
                   </button>
                 ) : (
                   welcome ? welcomeImg("0.75rem", LINE) : <WelcomeCard bg="#F7F3EC" ink={INK} accent="#E8743B" chip="#2E5744" line={LINE} muted={MUTED} radius="0.75rem" hasListen={!!listen} />
@@ -185,6 +203,12 @@ export function PraisePage() {
                   <a href={youtubeHref(listen)} target="_blank" rel="noreferrer"
                     className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl text-[15px] font-black text-white shadow-sm active:opacity-80" style={{ backgroundColor: ACCENT }}>
                     <Play className="h-4 w-4 fill-current" /> 바로 듣기
+                  </a>
+                )}
+                {teamLink && (
+                  <a href={teamLink} target="_blank" rel="noreferrer"
+                    className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl border text-[15px] font-black active:bg-black/5" style={{ borderColor: ACCENT, color: ACCENT }}>
+                    <span aria-hidden>🎸</span> 찬양팀 연습용
                   </a>
                 )}
                 <button type="button" onClick={goBulletin}
@@ -246,7 +270,7 @@ export function PraisePage() {
             <div className={tabs.length > 0 ? "mt-3" : "mt-5"}>
               {pendingAt > 0 ? pendingBox("#ef4444", "#F1F5F9", "#111827", "#9ca3af", "1.75rem") : conti ? (
                 <button type="button" onClick={() => setZoom(true)} className="block w-full overflow-hidden rounded-[1.75rem] bg-white shadow-xl shadow-red-500/10 ring-1 ring-black/5">
-                  <img src={conti} alt="찬양 콘티" className="block w-full h-auto" />
+                  <FadeImg key={conti} src={conti} alt="찬양 콘티" ph="#F1F5F9" />
                 </button>
               ) : (
                 welcome ? welcomeImg("1.75rem", "#F1F5F9") : <WelcomeCard bg="#FFFFFF" ink="#111827" accent="#ef4444" chip="#111827" line="#F1F5F9" muted="#9ca3af" radius="1.75rem" shadow hasListen={!!listen} />
@@ -258,6 +282,12 @@ export function PraisePage() {
                 <a href={youtubeHref(listen)} target="_blank" rel="noreferrer"
                   className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-red-500 to-rose-600 text-[15px] font-black text-white shadow-lg shadow-red-500/25 active:scale-[0.98] transition-transform">
                   <Play className="h-4 w-4 fill-current" /> 바로 듣기
+                </a>
+              )}
+              {teamLink && (
+                <a href={teamLink} target="_blank" rel="noreferrer"
+                  className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-white text-[15px] font-black text-gray-800 ring-1 ring-gray-200 active:scale-[0.98] transition-transform">
+                  <span aria-hidden>🎸</span> 찬양팀 연습용
                 </a>
               )}
               <button type="button" onClick={goBulletin}
