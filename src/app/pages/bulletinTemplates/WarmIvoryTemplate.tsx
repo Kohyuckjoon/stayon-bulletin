@@ -17,6 +17,8 @@ import {
   Quote,
   Youtube,
 } from "lucide-react";
+import { Pin } from "lucide-react"; // (2026-12-19) 고정 안내
+import { FixedGuideBody, cleanGuides } from "../../components/FixedGuideBody"; // (2026-12-19)
 import { churchLogoHeightClass } from "../../../utils/churchLogo";
 import { PastoralColumnSection } from "../bulletin/PastoralColumnSection";
 
@@ -467,6 +469,26 @@ export function WarmIvoryTemplate({
           </div>
         )}
 
+        {/* (2026-12-19) 고정 안내: 목장모임 순서·새가족 명단 등. 교회 소식 아래 따로 */}
+        {cleanGuides(bulletin.guides).length > 0 && (
+          <div data-pv="guide" className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
+            <SectionHead label="NOTICE" title={String(bulletin.guidesTitle || "").trim() || "고정 안내"} />
+            <div className="divide-y" style={{ borderColor: DIVIDER }}>
+              {cleanGuides(bulletin.guides).map((g, i) => (
+                <div key={i} className="py-4 first:pt-0" style={{ borderColor: DIVIDER }}>
+                  {g.title && (
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <Pin className="w-3.5 h-3.5 shrink-0" style={{ color: ACCENT }} />
+                      <h4 className="font-black text-sm" style={{ color: INK }}>{g.title}</h4>
+                    </div>
+                  )}
+                  {g.content && <FixedGuideBody text={g.content} defaultOpen={g.open} color={g.title ? "#5c5748" : INK} btnColor={ACCENT} className={g.title ? "pl-[22px]" : ""} />}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* 일정표 이미지(2026-11-30) — 교회 소식 바로 아래, 누르면 크게(새 창) */}
         {Array.isArray(bulletin.scheduleImages) && bulletin.scheduleImages.length > 0 && (
           <div data-pv="schedule" className="px-6 py-7 border-b-2 last:border-b-0" style={{ borderColor: SECTION_LINE }}>
@@ -553,9 +575,11 @@ export function WarmIvoryTemplate({
                         <span className="text-[11px] font-black uppercase tracking-wider" style={{ color: ACCENT }}>{index + 1}번째 질문</span>
                         <p className="font-black text-base mt-1 leading-snug break-keep" style={{ color: INK }}>{q?.title || "제목 없음"}</p>
                       </div>
-                      <ChevronDown className={`w-5 h-5 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`} style={{ color: MUTED }} />
+                      <ChevronDown className={`w-5 h-5 shrink-0 transition-transform duration-300 ${isOpen ? "rotate-180" : ""}`} style={{ color: MUTED }} />
                     </button>
-                    {isOpen && (
+                    {/* 펼치기·접기 애니메이션 (2026-12-17) */}
+                    <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`} aria-hidden={!isOpen}>
+                      <div className="min-h-0 overflow-hidden">
                       <div className="pt-3.5 space-y-3.5">
                         {q?.quote && (
                           <div className="flex gap-2.5 p-3.5 rounded-xl border" style={{ backgroundColor: `${ACCENT}0D`, borderColor: `${ACCENT}33` }}>
@@ -565,7 +589,8 @@ export function WarmIvoryTemplate({
                         )}
                         {q?.content && <p className="text-[15px] leading-[1.75] whitespace-pre-line break-keep" style={{ color: "#3a362c" }}>{q.content}</p>}
                       </div>
-                    )}
+                      </div>
+                    </div>
                   </div>
                 );
               })}

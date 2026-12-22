@@ -212,6 +212,7 @@ const ED_SECTIONS = [
   { key: "order", label: "예배 순서" },
   { key: "weekday", label: "주중 예배" },
   { key: "news", label: "교회 소식" },
+  { key: "guide", label: "고정 안내" }, // (2026-12-19)
   { key: "schedule", label: "일정표" },
   { key: "offering", label: "헌금 · 후원" },
   { key: "paper", label: "종이 주보" },
@@ -225,8 +226,64 @@ const TEAM_COVER_PRESETS: { label: string; files: string[] }[] = [
   { label: "리더 소개", files: [1, 2, 3].map((n) => `/team-covers/leaders-${n}.png`) },
 ];
 
+// (2026-12-17) 모바일 섹션 접기. PC에서는 display:contents라 기존 배치 그대로(아무 영향 없음)
+//  - flow(기본): 카드·세로 묶음 안 → 안쪽도 세로 간격 gap-3, 접히면 위 간격(-mt-3)까지 없앰
+//  - block: 제목 밑 설명 묶음 → 원래 줄 간격 그대로
+//  - 펼치는 도중엔 잘라서(overflow-hidden) 부드럽게, 다 펼쳐지면 풀어서 그림자·튀어나온 칸이 안 잘리게
+//  - (2026-12-19) 칸 폭은 화면 폭에 고정(grid-cols minmax(0,1fr)·min-w-0). 안 그러면 옆으로 넘기는 줄(배경 사진 등) 길이만큼 화면 전체가 넓어짐
+function MFold({ open, block, children }: { open: boolean; block?: boolean; children: React.ReactNode }) {
+  const [clip, setClip] = useState(!open);
+  useEffect(() => { if (!open) setClip(true); }, [open]);
+  return (
+    <div
+      data-mfold={open ? "open" : "closed"}
+      aria-hidden={open ? undefined : true}
+      onTransitionEnd={(e) => { if (e.target === e.currentTarget && open) setClip(false); }}
+      className={`contents max-sm:grid max-sm:grid-cols-[minmax(0,1fr)] max-sm:transition-[grid-template-rows,opacity,margin] max-sm:duration-300 max-sm:ease-out ${open ? "max-sm:grid-rows-[1fr] max-sm:opacity-100" : `max-sm:grid-rows-[0fr] max-sm:opacity-0 ${block ? "" : "max-sm:-mt-3"}`}`}
+    >
+      <div className={`contents max-sm:block max-sm:min-h-0 max-sm:min-w-0 ${block ? "" : "max-sm:!flex max-sm:flex-col max-sm:gap-3"} ${clip ? "max-sm:overflow-hidden" : ""}`}>{children}</div>
+    </div>
+  );
+}
+function FoldChev({ open }: { open: boolean }) {
+  return <ChevronDown className={`sm:hidden ml-auto shrink-0 w-5 h-5 text-gray-400 transition-transform duration-300 ${open ? "rotate-180" : ""}`} />;
+}
+
 export function AdminEditor() {
   const navigate = useNavigate();
+  // (2026-12-17) 모바일(640px 미만)에서만 짧은 안내 문구
+  // (2026-12-17) 아이폰: 14px 입력칸을 누르면 화면이 확대되고 안 돌아옴 → 이 화면에 있는 동안만 자동 확대를 막음
+  //   (글씨를 16px로 키우는 대신. 아이폰은 이렇게 해도 두 손가락 확대는 그대로 됨). 나가면 원래대로
+  useEffect(() => {
+    const m = document.querySelector('meta[name="viewport"]');
+    if (!m) return;
+    const prev = m.getAttribute("content") || "";
+    m.setAttribute("content", "width=device-width, initial-scale=1.0, maximum-scale=1.0");
+    // (2026-12-17) 모바일 색·토글 통일(styles/index.css의 body.ed-m 규칙). 이 화면에서만
+    document.body.classList.add("ed-m");
+    return () => { m.setAttribute("content", prev); document.body.classList.remove("ed-m"); };
+  }, []);
+  const [contiZoom, setContiZoom] = useState(""); // (2026-12-17) 찬양 콘티 크게 보기
+  const [bgColorOpen, setBgColorOpen] = useState(false); // (2026-12-17) 모바일 배경색 칸 펼침
+  // (2026-12-17) 모바일 섹션 접기: 기본은 모두 펼침. 접어 둔 칸은 이 기기에 계정별로 기억(다음에 들어와도 접힌 채)
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
+  const [foldUid, setFoldUid] = useState("");
+  useEffect(() => onAuthStateChanged(auth, (u) => {
+    const uid = u?.uid || "";
+    setFoldUid(uid);
+    try { setFolds(uid ? JSON.parse(localStorage.getItem(`stayon_ed_fold_${uid}`) || "{}") : {}); } catch { setFolds({}); }
+  }), []);
+  const saveFolds = (next: Record<string, boolean>) => {
+    if (foldUid) { try { localStorage.setItem(`stayon_ed_fold_${foldUid}`, JSON.stringify(next)); } catch { /* 저장 못 해도 접기는 됨 */ } }
+    return next;
+  };
+  const isFolded = (k: string) => isMob && !!folds[k];
+  const toggleFold = (k: string) => {
+    if (window.innerWidth >= 640) return;
+    setFolds((f) => saveFolds({ ...f, [k]: !f[k] }));
+  };
+  const [isMob, setIsMob] = useState(() => typeof window !== "undefined" && window.innerWidth < 640);
+  useEffect(() => { const f = () => setIsMob(window.innerWidth < 640); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   useEffect(() => { preloadAdminPages(); }, []);
   const { message: featureUpdateMessage, show: showFeatureUpdate } = useFeatureUpdateNotice();
   const { id } = useParams();
@@ -280,6 +337,7 @@ export function AdminEditor() {
   };
   const jumpToSection = (key: string) => {
     setActiveSection(key);
+    if (folds[key]) setFolds((f) => saveFolds({ ...f, [key]: false })); // (2026-12-17) 접힌 칸으로 이동하면 펼침
     document.getElementById(`ed-sec-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
     previewGo(key);
   };
@@ -944,7 +1002,8 @@ export function AdminEditor() {
     });
     return () => { off(); stop(); };
   }, []);
-  const stampB = (k: SharedKey | SharedKey[]) => (hasSite && sync ? <SyncStamp side="bulletin" k={k} sync={sync} /> : null);
+  // (2026-12-17) 모바일은 제목 다음 줄에 꽉 차게(제목 옆에 붙으면 제목이 두 줄로 깨짐)
+  const stampB = (k: SharedKey | SharedKey[]) => (hasSite && sync ? <span className="max-sm:basis-full max-sm:block"><SyncStamp side="bulletin" k={k} sync={sync} /></span> : null);
   const [cellView, setCellView] = useState<"" | "image" | "names">(""); // 성도 화면에 이미지로 / 반 편성으로(2026-12-01)
   const [scheduleUploading, setScheduleUploading] = useState(false);
   const scheduleInputRef = useRef<HTMLInputElement | null>(null);
@@ -1567,6 +1626,9 @@ export function AdminEditor() {
         if (!snap.empty) {
           const data = snap.docs[0].data();
           if (Array.isArray(data.scheduleImages)) setScheduleImages(data.scheduleImages.filter((u: unknown) => typeof u === "string" && u));
+          // (2026-12-19) 고정 안내도 지난 주보 것을 이어서 채움
+          if (Array.isArray(data.guides)) setGuides(data.guides.map((g: any, i: number) => ({ id: `g${i}-${Date.now()}`, title: String(g?.title || ""), content: String(g?.content || ""), open: g?.open === true })));
+          if (typeof data.guidesTitle === "string") setGuidesTitle(data.guidesTitle);
           if (typeof data.cellPlanId === "string") setCellPlanId(data.cellPlanId);
           if (data.cellView === "image" || data.cellView === "names") setCellView(data.cellView);
           if (data.churchAddress) {
@@ -2059,6 +2121,9 @@ export function AdminEditor() {
   ]);
   // 교회 소식 맨 위 고정 문구(환영 인사 등) · 일괄 입력 창(2026-11-29)
   const [announcementsIntro, setAnnouncementsIntro] = useState("");
+  // (2026-12-19) 고정 안내: 목장모임 순서·새가족 명단처럼 매주 그대로 두는 안내. 교회 소식과 따로 관리, 새 주보에 이어서 채워짐
+  const [guides, setGuides] = useState<(Announcement & { open?: boolean })[]>([]);
+  const [guidesTitle, setGuidesTitle] = useState("");
   const [newsBulkOpen, setNewsBulkOpen] = useState(false);
 
   // 새 주보 만들 때: 교회 홈페이지에 같은 날짜로 적어 둔 교회 소식·이번 주 말씀이 있으면 미리 채움.
@@ -2136,6 +2201,8 @@ export function AdminEditor() {
       sections,
       announcements,
       announcementsIntro,
+      guides,
+      guidesTitle,
       midweekServices,
       sundayServices,
       ministers,
@@ -2192,7 +2259,7 @@ export function AdminEditor() {
       isPreview: true // 미리보기 모드임을 알림
     };
     localStorage.setItem("temp_bulletin", JSON.stringify(tempData));
-  }, [bulletinData, titleFontSizeEnabled, sections, announcements, announcementsIntro, midweekServices, sundayServices, ministers, ministersEnabled, officers, officersEnabled, extraHymns, extraHymnsEnabled, seniorPastor, seniorPastorEnabled, sharingQuestions, sharingEnabled, churchAddress, churchAddressDetail, addressEnabled, locationImage, locationImageRatio, scheduleImages, cellPlanId, cellView, snsEnabled, snsNaverBlog, snsInstagram, snsThreads, snsBand, youtubeChannelUrl, youtubeChannelName, youtubeChannelThumbnail, mottoEnabled, mottoLabelType, mottoCustomLabel, mottoText, mottoReference, churchVisionEnabled, churchVision, churchMissionEnabled, churchMission, churchIntroLabelEnabled, churchIntroLabel, churchVisionLabelEnabled, churchVisionLabel, churchMissionLabelEnabled, churchMissionLabel, pastorGreetingEnabled, pastorGreeting, pastoralColumnsEnabled, bulletinTemplate, accountData, customDesignConfig, churchLogo, churchLogoEnabled, churchLogoSize, churchIntro, churchIntroEnabled, churchImage]);
+  }, [bulletinData, titleFontSizeEnabled, sections, announcements, announcementsIntro, guides, guidesTitle, midweekServices, sundayServices, ministers, ministersEnabled, officers, officersEnabled, extraHymns, extraHymnsEnabled, seniorPastor, seniorPastorEnabled, sharingQuestions, sharingEnabled, churchAddress, churchAddressDetail, addressEnabled, locationImage, locationImageRatio, scheduleImages, cellPlanId, cellView, snsEnabled, snsNaverBlog, snsInstagram, snsThreads, snsBand, youtubeChannelUrl, youtubeChannelName, youtubeChannelThumbnail, mottoEnabled, mottoLabelType, mottoCustomLabel, mottoText, mottoReference, churchVisionEnabled, churchVision, churchMissionEnabled, churchMission, churchIntroLabelEnabled, churchIntroLabel, churchVisionLabelEnabled, churchVisionLabel, churchMissionLabelEnabled, churchMissionLabel, pastorGreetingEnabled, pastorGreeting, pastoralColumnsEnabled, bulletinTemplate, accountData, customDesignConfig, churchLogo, churchLogoEnabled, churchLogoSize, churchIntro, churchIntroEnabled, churchImage]);
 
   useEffect(() => {
     if (isEditing && id) {
@@ -2243,6 +2310,8 @@ export function AdminEditor() {
             setSections(data.sections || []);
             setAnnouncements(data.announcements || []);
             setAnnouncementsIntro(String(data.announcementsIntro || ""));
+            setGuides(Array.isArray(data.guides) ? data.guides.map((g: any, i: number) => ({ id: `g${i}-${Date.now()}`, title: String(g?.title || ""), content: String(g?.content || ""), open: g?.open === true })) : []);
+            setGuidesTitle(String(data.guidesTitle || ""));
 
             if (data.sharingQuestions && Array.isArray(data.sharingQuestions)) {
               setSharingQuestions(data.sharingQuestions);
@@ -2646,6 +2715,8 @@ export function AdminEditor() {
         sections: sanitizedSections,
         announcements: sanitizedAnnouncements,
         announcementsIntro: String(announcementsIntro || "").trim(),
+        guides: guides.map((g) => ({ title: g.title.trim(), content: g.content.trim(), open: g.open === true })).filter((g) => g.title || g.content), // (2026-12-19)
+        guidesTitle: guidesTitle.trim().slice(0, 20),
         midweekServices: sanitizedMidweekServices,
         sundayEveningService: sanitizedEveningService,
         sundayServices: formattedSundayServices,
@@ -2953,7 +3024,7 @@ export function AdminEditor() {
       {hasPendingDraft && (
         <div className="container mx-auto px-4 max-w-4xl pt-4">
           <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] font-semibold text-amber-800 break-keep">
-            저장만 해 둔 내용을 불러왔어요. <b>발행하기</b>를 누르기 전까지 성도 화면에는 이전에 발행한 내용이 그대로 나가요.
+            <span className="hidden sm:inline">저장만 해 둔 내용을 불러왔어요. <b>발행하기</b>를 누르기 전까지 성도 화면에는 이전에 발행한 내용이 그대로 나가요.</span><span className="sm:hidden">저장본이에요. <b>발행</b>해야 성도에게 보여요.</span>
           </div>
         </div>
       )}
@@ -3012,6 +3083,13 @@ export function AdminEditor() {
 
       {/* 수련회 설정(2026-11-24): 수련회 안내 페이지(/retreat/{id}) · 자체 신청서 · 신청자 목록 */}
       {/* 준비중(2026-11-24): 화면은 보이되 흐리게 + 손댈 수 없게 + "만드는 중" 안내(운영자는 "운영자로 계속 편집"). 열 때는 locked={false} */}
+      {/* (2026-12-17) 찬양 콘티 크게 보기 — 아무 곳이나 누르면 닫힘 */}
+      {contiZoom && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-3 animate-in fade-in duration-200" onClick={() => setContiZoom("")}>
+          <button type="button" aria-label="닫기" onClick={() => setContiZoom("")} className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white"><X className="h-5 w-5" /></button>
+          <img src={contiZoom} alt="찬양 콘티" className="max-h-full max-w-full rounded-lg object-contain" />
+        </div>
+      )}
       {/* 반·셀 모임(2026-11-30) */}
       {activeTab === "cells" && <TierGate ok={hasStandardOrAbove} tierLabel="스탠다드"><CellGroupLink value={cellPlanId} onChange={setCellPlanId} view={cellView} onViewChange={setCellView} bulletinId={isEditing ? id : undefined} /></TierGate>}
 
@@ -3024,26 +3102,27 @@ export function AdminEditor() {
       )}
 
       {activeTab === "content" && (
-      <div className="container mx-auto px-4 py-6 max-w-4xl space-y-5">
+      <div className="container mx-auto px-0 py-2 sm:px-4 sm:py-6 max-w-4xl space-y-2 sm:space-y-5">
         {/* /super > 기능 업데이트 알림. 운영자가 새 기능 소식을 등록하면 여기에 표시된다. */}
         {showFeatureUpdate && (
-          <div className="p-4 rounded-[1.75rem] bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-lg flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+          <div className="p-4 rounded-none sm:rounded-[1.75rem] bg-gradient-to-r from-blue-600 to-indigo-700 text-white sm:shadow-lg flex items-start gap-3">
+            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-white/20 flex items-center justify-center shrink-0">
               <Megaphone className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <p className="text-[10px] font-black tracking-widest uppercase text-blue-100 mb-1">새 기능이 생겼어요!</p>
-              <p className="text-sm font-bold leading-relaxed whitespace-pre-line break-words">{featureUpdateMessage}</p>
+              <p className="text-[13px] sm:text-sm font-semibold sm:font-bold leading-snug sm:leading-relaxed whitespace-pre-line break-words">{featureUpdateMessage}</p>
             </div>
           </div>
         )}
 
         {/* 기존 카드 디자인 코드 동일... (생략하지 않고 유지) */}
-        <Card id="ed-sec-bg" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
-          <h2 className="text-xl font-bold mb-4 flex items-center gap-3 text-gray-800">
-            <div className="w-2.5 h-8 bg-indigo-500 rounded-full"></div> 주보 배경 선택
-          </h2>
-          <div className="flex gap-4 overflow-x-auto pb-6 pt-4 scrollbar-hide px-4">
+        <Card id="ed-sec-bg" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
+          <h2 onClick={() => toggleFold("bg")} className="text-base sm:text-xl font-bold mb-3 sm:mb-4 flex items-center gap-3 text-gray-800 max-sm:cursor-pointer max-sm:select-none">
+            <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-indigo-500 rounded-full"></div> 주보 배경 선택
+          <FoldChev open={!isFolded("bg")} /></h2>
+          <MFold open={!isFolded("bg")}>
+          <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-3 pt-2 sm:pb-6 sm:pt-4 scrollbar-hide px-1 sm:px-4">
             {/* 직접 업로드 - 미리 만들어둔 템플릿 외에 원하는 사진을 배경으로 쓸 수 있게 한다.
                 맨 앞에 둬서 관리자가 놓치지 않게 한다. 한 번 올린 사진(customBgUrl)은 프리셋으로
                 바꿔도 계속 기억해뒀다가, 다시 누르면 재업로드 없이 바로 그 사진으로 돌아간다 -
@@ -3141,22 +3220,39 @@ export function AdminEditor() {
               </button>
             ))}
           </div>
+          </MFold>
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
-          <h2 className="text-xl font-bold mb-1.5 flex items-center gap-3 text-gray-800">
-            <div className="w-2.5 h-8 bg-indigo-500 rounded-full"></div> 주보 화면 배경색
+        <Card className="p-4 sm:p-5 max-sm:gap-0 max-sm:py-3.5 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
+          {/* (2026-12-17) 모바일 + 커스텀 디자인 사용 중이면 이 칸은 접어 둠(제목 줄 꺽쇠로 펼침) */}
+          <h2
+            className={`text-base sm:text-xl font-bold mb-1.5 flex items-center gap-3 text-gray-800 ${isCustomBulletinTemplate(bulletinTemplate) ? "max-sm:cursor-pointer max-sm:select-none" : ""} ${isCustomBulletinTemplate(bulletinTemplate) ? "max-sm:mb-0" : ""}`}
+            onClick={() => { if (isCustomBulletinTemplate(bulletinTemplate) && window.innerWidth < 640) setBgColorOpen((v) => !v); }}
+          >
+            <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-indigo-500 rounded-full"></div> 주보 화면 배경색
+            {isCustomBulletinTemplate(bulletinTemplate) && (
+              <ChevronDown className={`sm:hidden ml-auto w-5 h-5 text-gray-400 transition-transform duration-300 ${bgColorOpen ? "rotate-180" : ""}`} />
+            )}
           </h2>
-          <p className="text-xs text-slate-400 mb-4 font-medium leading-relaxed">
-            "섬기는 사람들", "오시는 길" 등 흰 카드 바깥쪽 배경 색이에요. 밝은 색을 고르면 그 바깥 글씨 색이 자동으로 어둡게 바뀌어서 대비는 항상 유지돼요.
-          </p>
+          {/* (2026-12-17) 모바일: 접혀 있어도 "커스텀 디자인 사용 중" 안내는 보이게 */}
           {isCustomBulletinTemplate(bulletinTemplate) && (
-            <p className="text-[11px] text-purple-600 bg-purple-50 border border-purple-100 rounded-xl px-3 py-2 mb-4 font-bold leading-relaxed flex items-start gap-1.5">
-              <Palette className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              커스텀 디자인 템플릿을 사용 중이라 배경색은 템플릿 고유 색상으로 표시돼요. 배경색을 직접 고르려면 "커스텀 디자인" 탭에서 "기본"을 선택하세요.
+            <p className="sm:hidden mt-2.5 text-[11px] text-purple-600 bg-purple-50 border border-purple-100 rounded-xl px-3 py-2 font-bold leading-relaxed flex items-start gap-1.5">
+              <Palette className="w-3.5 h-3.5 shrink-0 mt-0.5" />커스텀 디자인 사용 중이라 템플릿 색으로 나와요.
             </p>
           )}
-          <div className={`flex flex-wrap gap-3 ${isCustomBulletinTemplate(bulletinTemplate) ? "opacity-40 pointer-events-none" : ""}`}>
+          {/* (2026-12-17) 접고 펼칠 때 높이·투명도가 부드럽게 바뀜(모바일만) */}
+          <div className={isCustomBulletinTemplate(bulletinTemplate) ? `max-sm:grid max-sm:transition-all max-sm:duration-300 max-sm:ease-out ${bgColorOpen ? "max-sm:grid-rows-[1fr] max-sm:opacity-100 max-sm:mt-3" : "max-sm:grid-rows-[0fr] max-sm:opacity-0"}` : ""}>
+          <div className="min-h-0 overflow-hidden sm:overflow-visible">
+          <p className="text-xs text-slate-400 mb-4 font-medium leading-relaxed">
+            <span className="hidden sm:inline">"섬기는 사람들", "오시는 길" 등 흰 카드 바깥쪽 배경 색이에요. 밝은 색을 고르면 그 바깥 글씨 색이 자동으로 어둡게 바뀌어서 대비는 항상 유지돼요.</span><span className="sm:hidden">흰 카드 바깥 배경 색이에요. 글씨 색은 자동으로 맞춰져요.</span>
+          </p>
+          {isCustomBulletinTemplate(bulletinTemplate) && (
+            <p className="max-sm:hidden text-[11px] text-purple-600 bg-purple-50 border border-purple-100 rounded-xl px-3 py-2 mb-4 font-bold leading-relaxed flex items-start gap-1.5">
+              <Palette className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="hidden sm:inline">커스텀 디자인 템플릿을 사용 중이라 배경색은 템플릿 고유 색상으로 표시돼요. 배경색을 직접 고르려면 "커스텀 디자인" 탭에서 "기본"을 선택하세요.</span><span className="sm:hidden">커스텀 디자인 사용 중이라 템플릿 색으로 나와요.</span>
+            </p>
+          )}
+          <div className={`flex flex-wrap gap-3 max-sm:grid max-sm:grid-cols-4 max-sm:gap-y-3 max-sm:justify-items-center max-sm:p-1 ${isCustomBulletinTemplate(bulletinTemplate) ? "opacity-40 pointer-events-none" : ""}`}>
             {PAGE_BG_THEMES.map((theme) => {
               const isSelected = (bulletinData.pageBgTheme || DEFAULT_PAGE_BG_THEME_ID) === theme.id;
               return (
@@ -3177,22 +3273,25 @@ export function AdminEditor() {
               );
             })}
           </div>
+          </div>
+          </div>
         </Card>
 
-        <Card id="ed-sec-info" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
-          <h2 className="text-xl font-bold mb-4 flex items-center gap-3 text-gray-800">
-            <div className="w-2.5 h-8 bg-blue-500 rounded-full"></div> 예배 및 봉사 정보
-          </h2>
+        <Card id="ed-sec-info" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
+          <h2 onClick={() => toggleFold("info")} className="text-base sm:text-xl font-bold mb-3 sm:mb-4 flex items-center gap-3 text-gray-800 max-sm:cursor-pointer max-sm:select-none">
+            <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-500 rounded-full"></div> <span className="hidden sm:inline">예배 및 봉사 정보</span><span className="sm:hidden">예배·봉사 정보</span>
+          <FoldChev open={!isFolded("info")} /></h2>
           {/* 2x2: (예배 날짜 | 본문 말씀) / (설교 제목 | 설교자) */}
-          <div className="grid md:grid-cols-2 gap-5">
+          <MFold open={!isFolded("info")}>
+          <div className="grid md:grid-cols-2 gap-5 max-sm:gap-6">
             <div className="space-y-2">
               <Label className="font-semibold">예배 날짜</Label>
-              <span className="text-[11px] font-medium text-gray-400 block">예배 날짜를 선택해주세요</span>
+              <span className="text-[11px] font-medium text-gray-400 block max-sm:hidden">예배 날짜를 선택해주세요</span>
               <DatePickerField value={bulletinData.date} onChange={(date) => { dateTouched.current = true; setBulletinData({ ...bulletinData, date }); }} />
             </div>
             <div className="space-y-2">
               <Label className="font-semibold">본문 말씀</Label>
-              <span className="text-[11px] font-medium text-gray-400 block">본문 말씀을 입력해주세요</span>
+              <span className="text-[11px] font-medium text-gray-400 block max-sm:hidden">본문 말씀을 입력해주세요</span>
               {/* 2줄짜리 입력창. 엔터로 줄바꿈을 넣으면 성도 화면에도 그 줄바꿈이 그대로 반영된다
                   (표시하는 쪽에 whitespace-pre-line 처리해둠). */}
               <Textarea
@@ -3200,12 +3299,12 @@ export function AdminEditor() {
                 value={bulletinData.scripture}
                 onChange={(e) => setBulletinData({ ...bulletinData, scripture: e.target.value })}
                 rows={2}
-                className="rounded-2xl border-gray-200 bg-white text-sm resize-none"
+                className="rounded-2xl max-sm:rounded-xl border-gray-200 bg-white text-sm resize-none"
               />
             </div>
             <div className="space-y-2">
               <Label className="font-semibold">설교 제목</Label>
-              <span className="text-[11px] font-medium text-gray-400 block">설교 제목을 입력해주세요</span>
+              <span className="text-[11px] font-medium text-gray-400 block max-sm:hidden">설교 제목을 입력해주세요</span>
               {/* 2줄짜리 입력창. 엔터로 줄바꿈을 넣으면 성도 화면에도 그 줄바꿈이 그대로 반영된다
                   (히어로 제목 쪽에 whitespace-pre-line 처리해둠). */}
               <Textarea
@@ -3213,7 +3312,7 @@ export function AdminEditor() {
                 value={bulletinData.title}
                 onChange={(e) => setBulletinData({ ...bulletinData, title: e.target.value })}
                 rows={2}
-                className="rounded-2xl border-gray-200 bg-white text-sm resize-none"
+                className="rounded-2xl max-sm:rounded-xl border-gray-200 bg-white text-sm resize-none"
               />
               {/* 설교 제목(히어로) 글자 크기. 체크 안 하면 기존처럼 코드가 정한 기본 크기(모바일 26px 등)
                   그대로 나가고, 체크해야만 슬라이더(18~32px)가 활성화돼서 직접 조절할 수 있다. */}
@@ -3224,7 +3323,7 @@ export function AdminEditor() {
                     checked={titleFontSizeEnabled}
                     onCheckedChange={(v) => setTitleFontSizeEnabled(!!v)}
                   />
-                  <span className="text-[11px] font-bold text-gray-500">설교 제목 글자 크기를 직접 조절하고 싶어요</span>
+                  <span className="text-[11px] font-bold text-gray-500"><span className="hidden sm:inline">설교 제목 글자 크기를 직접 조절하고 싶어요</span><span className="sm:hidden">제목 글자 크기 직접 조절</span></span>
                 </label>
                 <button
                   type="button"
@@ -3259,51 +3358,55 @@ export function AdminEditor() {
             </div>
             <div className="space-y-2">
               <Label className="font-semibold">설교자</Label>
-              <span className="text-[11px] font-medium text-gray-400 block">설교자를 적어주세요</span>
-              <Input placeholder="예: 홍길동 목사" value={bulletinData.subtitle} onChange={(e) => setBulletinData({ ...bulletinData, subtitle: e.target.value })} className="rounded-2xl h-12 border-gray-200 bg-white text-sm" />
+              <span className="text-[11px] font-medium text-gray-400 block max-sm:hidden">설교자를 적어주세요</span>
+              <Input placeholder="예: 홍길동 목사" value={bulletinData.subtitle} onChange={(e) => setBulletinData({ ...bulletinData, subtitle: e.target.value })} className="rounded-2xl h-12 max-sm:h-11 max-sm:rounded-xl border-gray-200 bg-white text-sm" />
             </div>
           </div>
           {/* 설교 쇼츠 만들기(2026-11-29, 준비중): 지금은 운영자에게만 보임. 설교 제목·본문·설교자를 넘겨 새 탭으로 */}
           {isOperatorEmail(auth.currentUser?.email) && (
             <button type="button"
               onClick={() => { const q = new URLSearchParams({ title: bulletinData.title || "", scripture: bulletinData.scripture || "", preacher: bulletinData.subtitle || "" }); window.open(`/admin/shorts?${q}`, "_blank"); }}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-[13px] font-bold text-slate-700 hover:bg-slate-50">
-              🎬 이 설교로 쇼츠 만들기 <span className="text-[11px] font-semibold text-amber-500">준비중 · 운영자만 보여요</span>
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-[13px] font-bold text-slate-700 hover:bg-slate-50 max-sm:mt-3 max-sm:flex max-sm:w-full max-sm:justify-between max-sm:rounded-xl max-sm:border-0 max-sm:bg-gray-50 max-sm:px-3.5 max-sm:py-2.5">
+              <span>🎬 <span className="hidden sm:inline">이 설교로 </span>쇼츠 만들기</span> <span className="text-[11px] font-semibold text-amber-500"><span className="hidden sm:inline">준비중 · 운영자만 보여요</span><span className="sm:hidden">준비중 · 운영자 전용</span></span>
             </button>
           )}
-          <div className="mt-5 pt-5 border-t border-gray-100 grid md:grid-cols-2 gap-5">
+          <div className="mt-5 pt-5 max-sm:mt-4 max-sm:pt-4 border-t border-gray-100 grid md:grid-cols-2 gap-5 max-sm:gap-6">
             <div className="space-y-2">
-              <Label className="font-semibold flex items-center gap-2"><UserCheck className="w-4 h-4 text-blue-500" /> 금주 기도자</Label>
-              <span className="text-[11px] font-medium text-gray-400">비워두면 주보에 표시되지 않습니다</span>
-              <Input placeholder="예: 김철수 장로" value={bulletinData.prayer} onChange={(e) => setBulletinData({ ...bulletinData, prayer: e.target.value })} className="rounded-2xl h-12 border-gray-200 bg-white text-sm" />
+              <Label className="font-semibold flex items-center gap-2"><UserCheck className="w-4 h-4 text-blue-500" /> <span className="hidden sm:inline">금주 기도자</span><span className="sm:hidden">이번주 기도자</span><span className="sm:hidden ml-auto text-[11px] font-medium text-gray-400">비워두면 안 보여요</span></Label>
+              <span className="text-[11px] font-medium text-gray-400 max-sm:hidden">비워두면 주보에 표시되지 않습니다</span>
+              <Input placeholder="예: 김철수 장로" value={bulletinData.prayer} onChange={(e) => setBulletinData({ ...bulletinData, prayer: e.target.value })} className="rounded-2xl h-12 max-sm:h-11 max-sm:rounded-xl border-gray-200 bg-white text-sm" />
             </div>
             <div className="space-y-2">
-              <Label className="font-semibold flex items-center gap-2">다음 주 기도자</Label>
-              <span className="text-[11px] font-medium text-gray-400">비워두면 주보에 표시되지 않습니다</span>
-              <Input placeholder="예: 이영희 권사" value={bulletinData.nextPrayer} onChange={(e) => setBulletinData({ ...bulletinData, nextPrayer: e.target.value })} className="rounded-2xl h-12 border-gray-200 bg-white text-sm" />
+              <Label className="font-semibold flex items-center gap-2">다음 주 기도자<span className="sm:hidden ml-auto text-[11px] font-medium text-gray-400">비워두면 안 보여요</span></Label>
+              <span className="text-[11px] font-medium text-gray-400 max-sm:hidden">비워두면 주보에 표시되지 않습니다</span>
+              <Input placeholder="예: 이영희 권사" value={bulletinData.nextPrayer} onChange={(e) => setBulletinData({ ...bulletinData, nextPrayer: e.target.value })} className="rounded-2xl h-12 max-sm:h-11 max-sm:rounded-xl border-gray-200 bg-white text-sm" />
             </div>
           </div>
+          </MFold>
         </Card>
 
-        <Card id="ed-sec-time" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <Card id="ed-sec-time" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 max-sm:mb-0">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
-                <div className="w-2.5 h-8 bg-blue-500 rounded-full shrink-0"></div> 주일 예배 시간 안내 설정
-              {stampB('worship')}</h2>
-              <p className="text-xs text-gray-500 mt-1.5 pl-0 sm:pl-5 font-medium leading-relaxed">성도들이 첫 화면에서 볼 수 있는 주일 예배 시간과 장소를 직접 입력하세요.</p>
+              <h2 onClick={() => toggleFold("time")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-gray-800 max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-500 rounded-full shrink-0"></div> <span className="hidden sm:inline">주일 예배 시간 안내 설정</span><span className="sm:hidden">주일 예배 시간</span>
+              <FoldChev open={!isFolded("time")} />{stampB('worship')}</h2>
+              <MFold open={!isFolded("time")} block>
+              <p className="text-xs text-gray-500 mt-1.5 pl-0 sm:pl-5 font-medium leading-relaxed"><span className="hidden sm:inline">성도들이 첫 화면에서 볼 수 있는 주일 예배 시간과 장소를 직접 입력하세요.</span><span className="sm:hidden">성도 첫 화면에 보이는 시간·장소예요.</span></p>
+              </MFold>
             </div>
-            <Button onClick={addSundayService} variant="outline" className="rounded-full border-dashed border-2 px-6 border-blue-200 text-blue-600 hover:bg-blue-50 shrink-0 self-start sm:self-auto">
+            <Button onClick={addSundayService} variant="outline" className="w-full sm:w-auto rounded-full border-dashed border-2 px-6 border-blue-200 text-blue-600 hover:bg-blue-50 shrink-0 self-start sm:self-auto max-sm:w-full max-sm:h-11 max-sm:rounded-xl max-sm:shadow-none max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500">
               <Plus className="w-4 h-4 mr-2" /> 예배 시간 추가
             </Button>
           </div>
 
-          <div className="space-y-3">
+          <MFold open={!isFolded("time")}>
+          <div className="space-y-3 max-sm:space-y-5">
             {sundayServices.map((service, index) => (
-              <div key={index} className="p-4 bg-gray-50/80 rounded-[1.5rem] border border-gray-100 group hover:bg-white hover:shadow-md transition-all">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 bg-blue-50 rounded-xl flex items-center justify-center shrink-0">
+              <div key={index} className="p-3 sm:p-4 bg-gray-50/80 rounded-2xl sm:rounded-[1.5rem] border border-gray-100 max-sm:p-0 max-sm:pt-3 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none group hover:bg-white hover:shadow-md transition-all">
+                <div className="flex items-center justify-between mb-3 max-sm:mb-2">
+                  <div className="flex items-center gap-2.5 max-sm:gap-2">
+                    <div className="w-9 h-9 max-sm:w-7 max-sm:h-7 bg-blue-50 rounded-xl flex items-center justify-center shrink-0">
                       <Clock className="w-4 h-4 text-blue-600" />
                     </div>
                     <span className="font-extrabold text-gray-700 text-xs">예배 #{index + 1}</span>
@@ -3313,11 +3416,11 @@ export function AdminEditor() {
                   </Button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 max-sm:gap-2">
                   <Input
                     value={service.name}
                     onChange={(e) => updateSundayService(index, 'name', e.target.value)}
-                    className="rounded-xl h-11 border-gray-200 bg-white text-sm font-bold"
+                    className="col-span-2 md:col-span-1 rounded-xl h-11 border-gray-200 bg-white text-sm font-bold"
                     placeholder="예배명 (예: 1부 예배)"
                   />
                   <Input
@@ -3336,30 +3439,33 @@ export function AdminEditor() {
               </div>
             ))}
           </div>
+          </MFold>
         </Card>
 
         {/* 🟢 [수정 후 코드] 주일 오후 / 저녁 예배 설정 카드 */}
-        <Card id="ed-sec-evening" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-indigo-500/5">
+        <Card id="ed-sec-evening" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-indigo-500/5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-gray-900 tracking-tight">
-                <div className="w-2.5 h-8 bg-indigo-600 rounded-full shrink-0"></div> 주일 오후 / 저녁 예배 설정
-              </h2>
+              <h2 onClick={() => toggleFold("evening")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-gray-900 tracking-tight max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-indigo-600 rounded-full shrink-0"></div> <span className="hidden sm:inline">주일 오후 / 저녁 예배 설정</span><span className="sm:hidden">주일 오후·저녁 예배</span>
+              <FoldChev open={!isFolded("evening")} /></h2>
+              <MFold open={!isFolded("evening")} block>
               <p className="text-xs text-gray-500 mt-1.5 pl-0 sm:pl-5 font-medium leading-relaxed">
-                주일 오후/저녁 예배 정보 및 순서를 오전 예배와 동일하게 설정합니다.
+                <span className="hidden sm:inline">주일 오후/저녁 예배 정보 및 순서를 오전 예배와 동일하게 설정합니다.</span><span className="sm:hidden">오전 예배처럼 정보·순서를 넣어요.</span>
               </p>
+              </MFold>
             </div>
 
             <label
               htmlFor="sunday-evening-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 self-start ${sundayEveningService.enabled
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 self-start ${sundayEveningService.enabled
                 ? "bg-indigo-50/80 shadow-sm border border-indigo-100"
                 : "bg-gray-100/70 border border-transparent"
                 }`}
             >
               <div className="flex items-center gap-2">
                 <span
-                  className={`w-2 h-2 rounded-full transition-colors shrink-0 ${sundayEveningService.enabled ? "bg-indigo-600 animate-pulse" : "bg-gray-400"
+                  className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${sundayEveningService.enabled ? "bg-indigo-600 animate-pulse" : "bg-gray-400"
                     }`}
                 />
                 <span
@@ -3374,13 +3480,14 @@ export function AdminEditor() {
                 id="sunday-evening-toggle"
                 checked={sundayEveningService.enabled}
                 onCheckedChange={(checked) => setSundayEveningService({ ...sundayEveningService, enabled: checked })}
-                className="data-[state=checked]:bg-indigo-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-indigo-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
           </div>
 
+          <MFold open={!isFolded("evening")}>
           {sundayEveningService.enabled && (
-            <div className="space-y-6 animate-in fade-in duration-300">
+            <div className="space-y-6 max-sm:space-y-4 animate-in fade-in duration-300">
               {/* 이번 주 예배 휴무 체크 */}
               <div
                 onClick={() => setSundayEveningService({ ...sundayEveningService, isCanceled: !sundayEveningService.isCanceled })}
@@ -3396,7 +3503,7 @@ export function AdminEditor() {
                   >
                     {sundayEveningService.isCanceled && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                   </div>
-                  <span className="text-sm font-bold tracking-tight">이번 주는 주일 오후(저녁) 예배가 없습니다.</span>
+                  <span className="text-sm font-bold tracking-tight"><span className="hidden sm:inline">이번 주는 주일 오후(저녁) 예배가 없습니다.</span><span className="sm:hidden">이번 주는 오후·저녁 예배 없음</span></span>
                 </div>
                 {sundayEveningService.isCanceled && (
                   <span className="text-xs font-extrabold bg-amber-200/60 text-amber-800 px-2.5 py-1 rounded-full">
@@ -3407,10 +3514,10 @@ export function AdminEditor() {
 
               {/* 기본 예배 정보 입력 (명칭, 시간, 장소, 설교자, 본문) */}
               <div
-                className={`p-6 bg-slate-50/80 rounded-[2rem] border border-slate-200/60 transition-all space-y-4 ${sundayEveningService.isCanceled ? "opacity-40 pointer-events-none grayscale" : ""
+                className={`p-6 bg-slate-50/80 rounded-[2rem] border border-slate-200/60 transition-all space-y-4 max-sm:p-0 max-sm:bg-transparent max-sm:border-0 max-sm:rounded-none ${sundayEveningService.isCanceled ? "opacity-40 pointer-events-none grayscale" : ""
                   }`}
               >
-                <div className="grid md:grid-cols-3 gap-4">
+                <div className="grid md:grid-cols-3 gap-4 max-sm:gap-6">
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600">예배 명칭</Label>
                     <Input
@@ -3440,7 +3547,7 @@ export function AdminEditor() {
                   </div>
                 </div>
 
-                <div className="grid md:grid-cols-3 gap-4 pt-2">
+                <div className="grid md:grid-cols-3 gap-4 max-sm:gap-6 pt-2">
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600">말씀 제목</Label>
                     <Input
@@ -3472,26 +3579,26 @@ export function AdminEditor() {
               </div>
 
               {/* 주일 오전 예배와 동일한 '예배 순서' 설정 영역 */}
-              <div className={`space-y-4 ${sundayEveningService.isCanceled ? "opacity-40 pointer-events-none grayscale" : ""}`}>
-                <div className="flex justify-between items-center pt-2">
-                  <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-                    <div className="w-2 h-2 bg-indigo-500 rounded-full" /> 예배 순서 설정
+              <div className={`space-y-4 max-sm:-mx-4 max-sm:px-4 max-sm:pt-5 max-sm:border-t-8 max-sm:border-gray-100 ${sundayEveningService.isCanceled ? "opacity-40 pointer-events-none grayscale" : ""}`}>
+                <div className="flex justify-between items-center pt-2 max-sm:pt-0 max-sm:flex-col max-sm:items-stretch max-sm:gap-3">
+                  <h3 className="text-base sm:text-lg font-bold text-gray-800 flex items-center gap-2 max-sm:gap-3 whitespace-nowrap">
+                    <div className="w-2 h-2 bg-indigo-500 rounded-full max-sm:w-1.5 max-sm:h-5" /> <span className="hidden sm:inline">예배 순서 설정</span><span className="sm:hidden">오후·저녁 예배 순서</span>
                   </h3>
                   <Button
                     onClick={addEveningSection}
                     variant="outline"
                     size="sm"
-                    className="rounded-full border-dashed border-2 px-4 border-indigo-200 text-indigo-600 hover:bg-indigo-50"
+                    className="rounded-full border-dashed border-2 px-4 border-indigo-200 text-indigo-600 hover:bg-indigo-50 max-sm:w-full max-sm:h-11 max-sm:rounded-xl max-sm:shadow-none max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500"
                   >
                     <Plus className="w-4 h-4 mr-1" /> 순서 추가
                   </Button>
                 </div>
 
-                <div className="space-y-3">
+                <div className="space-y-3 max-sm:space-y-5">
                   {sundayEveningService.sections.map((section, index) => (
                     <div
                       key={section.id}
-                      className="p-3.5 bg-gray-50/70 rounded-[1.25rem] border border-gray-100 group hover:bg-white hover:shadow-md transition-all"
+                      className="p-3.5 bg-gray-50/70 rounded-[1.25rem] border border-gray-100 max-sm:p-0 max-sm:pt-3 max-sm:!bg-transparent max-sm:border-0 max-sm:border-t max-sm:rounded-none max-sm:!shadow-none group hover:bg-white hover:shadow-md transition-all"
                     >
                       <div className="flex items-center justify-between mb-2.5">
                         <div className="flex items-center gap-1">
@@ -3530,13 +3637,13 @@ export function AdminEditor() {
                           placeholder="순서명 (예: 찬양, 기도)"
                           value={section.label}
                           onChange={(e) => updateEveningSection(section.id, "label", e.target.value)}
-                          className="rounded-xl h-10 border-gray-200 bg-white font-semibold text-sm"
+                          className="rounded-xl h-10 max-sm:h-11 border-gray-200 bg-white font-semibold text-sm max-sm:text-[15px] max-sm:text-gray-900"
                         />
                         <Input
                           placeholder="담당자/내용 (예: 인도자, 다같이)"
                           value={section.value}
                           onChange={(e) => updateEveningSection(section.id, "value", e.target.value)}
-                          className="rounded-xl h-10 border-gray-200 bg-white text-sm"
+                          className="rounded-xl h-10 max-sm:h-11 border-gray-200 bg-white text-sm max-sm:text-[15px] max-sm:text-gray-700"
                         />
                       </div>
                     </div>
@@ -3545,17 +3652,19 @@ export function AdminEditor() {
               </div>
             </div>
           )}
+          </MFold>
         </Card>
 
-        <Card id="ed-sec-praise" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-red-500/5 overflow-hidden relative">
+        <Card id="ed-sec-praise" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-red-500/5 overflow-hidden relative">
           <div className="absolute top-0 right-0 p-6 opacity-5">
             <Youtube className="w-32 h-32 text-red-600" />
           </div>
-          <h2 className="text-xl font-bold mb-4 flex items-center gap-3 text-gray-800">
-            <div className="w-2.5 h-8 bg-red-500 rounded-full"></div> 금주의 찬양
-          </h2>
+          <h2 onClick={() => toggleFold("praise")} className="text-base sm:text-xl font-bold mb-3 sm:mb-4 flex items-center gap-3 text-gray-800 max-sm:cursor-pointer max-sm:select-none">
+            <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-red-500 rounded-full"></div> 금주의 찬양
+          <FoldChev open={!isFolded("praise")} /></h2>
+          <MFold open={!isFolded("praise")}>
           <div className="space-y-4">
-            <Label className="font-semibold text-gray-600">유튜브 링크나 ID를 넣어주세요. (비워두면 주보에 표시되지 않습니다)</Label>
+            <Label className="font-semibold text-gray-600 max-sm:text-[12px] max-sm:tracking-tight">Youtube/채널 링크를 넣어주세요! 비워두면 표시되지 않아요.</Label>
             <span className="text-[11px] font-medium text-gray-400"></span>
             <div className="flex gap-3 relative z-10">
               <div className="w-12 h-12 bg-red-50 rounded-xl flex items-center justify-center shrink-0">
@@ -3570,11 +3679,11 @@ export function AdminEditor() {
             </div>
 
             {/* 찬양팀 연습용 링크(2026-12-16) — ON이면 성도 화면 [바로 듣기] 아래 [🎸 찬양팀 연습용] 버튼 */}
-            <div className="relative z-10 rounded-2xl border border-red-100 bg-red-50/30 p-4">
+            <div className="relative z-10 rounded-2xl border border-red-100 bg-red-50/30 p-4 max-sm:p-0 max-sm:pt-3 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-gray-700">🎸 찬양팀 연습용 링크 <span className="text-[11px] font-medium text-gray-400">(선택)</span></p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-gray-400">켜면 성도 화면 <b className="text-gray-500">바로 듣기</b> 아래에 <b className="text-gray-500">찬양팀 연습용</b> 버튼이 생겨요.</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-gray-400"><span className="hidden sm:inline">켜면 성도 화면 <b className="text-gray-500">바로 듣기</b> 아래에 <b className="text-gray-500">찬양팀 연습용</b> 버튼이 생겨요.</span><span className="sm:hidden">켜면 <b className="text-gray-500">바로 듣기</b> 아래 연습용 버튼이 생겨요.</span></p>
                 </div>
                 {/* 머티리얼 스위치(2026-12-16): 끔 = 테두리 트랙 + 작은 회색 손잡이, 켬 = 채운 트랙 + 큰 흰 손잡이(체크) */}
                 <button type="button" role="switch" aria-checked={bulletinData.praiseTeamEnabled} aria-label="찬양팀 연습용 링크 사용"
@@ -3598,11 +3707,11 @@ export function AdminEditor() {
             </div>
 
             {/* 찬양 콘티(2026-12-03) — 성도 화면 "이번 주 찬양" 맨 위 세로 이미지 */}
-            <div className="relative z-10 rounded-2xl border border-red-100 bg-red-50/30 p-4">
+            <div className="relative z-10 rounded-2xl border border-red-100 bg-red-50/30 p-4 max-sm:p-0 max-sm:pt-3 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-gray-700">찬양 콘티 이미지 <span className="text-[11px] font-medium text-gray-400">(세로형 1장, 선택)</span></p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-gray-400">성도 화면에서 "찬양 영상 미리보기"를 누르면 나오는 <b className="text-gray-500">이번 주 찬양</b> 화면 맨 위에 보여요.</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-gray-400"><span className="hidden sm:inline">성도 화면에서 "찬양 영상 미리보기"를 누르면 나오는 <b className="text-gray-500">이번 주 찬양</b> 화면 맨 위에 보여요.</span><span className="sm:hidden"><b className="text-gray-500">이번 주 찬양</b> 화면 맨 위에 보여요.</span></p>
                 </div>
                 <input ref={contiInputRef} type="file" accept="image/*" className="hidden" onChange={handleContiUpload} />
                 <Button type="button" variant="outline" onClick={() => contiInputRef.current?.click()} disabled={contiUploading}
@@ -3612,7 +3721,7 @@ export function AdminEditor() {
               </div>
               {bulletinData.praiseConti && (
                 <div className="mt-3 flex items-end gap-3">
-                  <img src={bulletinData.praiseConti} alt="찬양 콘티" className="h-40 w-auto rounded-xl border border-gray-200 bg-white object-contain" />
+                  <button type="button" onClick={() => setContiZoom(bulletinData.praiseConti)} title="크게 보기" className="cursor-zoom-in"><img src={bulletinData.praiseConti} alt="찬양 콘티" className="h-40 w-auto rounded-xl border border-gray-200 bg-white object-contain" /></button>
                   <button type="button" onClick={() => setBulletinData({ ...bulletinData, praiseConti: "", praiseContiUntil: 0 })} className="text-[11px] font-bold text-gray-400 hover:text-red-500">삭제</button>
                 </div>
               )}
@@ -3620,27 +3729,27 @@ export function AdminEditor() {
                 <Button type="button" onClick={copyPraiseLink} className="rounded-full bg-red-500 hover:bg-red-600 text-white text-xs font-bold h-9 px-4">
                   🔗 찬양팀용 링크 복사
                 </Button>
-                <span className="text-[11px] text-gray-400 leading-relaxed">매주 바뀌지 않는 고정 링크예요. 톡방에 한 번만 올려 두면 늘 최신 주보의 찬양이 열려요.</span>
+                <span className="text-[11px] text-gray-400 leading-relaxed"><span className="hidden sm:inline">매주 바뀌지 않는 고정 링크예요. 톡방에 한 번만 올려 두면 늘 최신 주보의 찬양이 열려요.</span><span className="sm:hidden">고정 링크예요. 톡방에 한 번만 올려 두세요.</span></span>
               </div>
             </div>
 
             {/* 예배별 찬양 콘티 탭(2026-12-08) — 같은 주에 예배가 여럿일 때(예: 청년부 예배 + 찬양 예배) 콘티를 탭으로 나눔 */}
-            <div className="relative z-10 rounded-2xl border border-red-100 bg-white p-4">
-              <div className="flex items-start justify-between gap-3">
+            <div className="relative z-10 rounded-2xl border border-red-100 bg-white p-4 max-sm:p-0 max-sm:pt-3 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none">
+              <div className="flex items-start justify-between gap-3 max-sm:flex-col max-sm:items-stretch">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-gray-700">예배별 콘티 나누기 <span className="text-[11px] font-medium text-gray-400">(선택)</span></p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-gray-400">켜면 성도 화면 <b className="text-gray-500">이번 주 찬양</b> 위에 예배별 탭이 생겨요. 끄면 탭이 아예 안 보여요.</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-gray-400"><span className="hidden sm:inline">켜면 성도 화면 <b className="text-gray-500">이번 주 찬양</b> 위에 예배별 탭이 생겨요. 끄면 탭이 아예 안 보여요.</span><span className="sm:hidden">켜면 <b className="text-gray-500">이번 주 찬양</b> 위에 예배별 탭이 생겨요.</span></p>
                 </div>
                 {/* 켜짐/꺼짐이 한눈에 보이는 알약 토글(2026-12-08, 사역자 "주보에 표시 중"과 같은 모양) */}
                 <label htmlFor="praise-tabs-toggle"
-                  className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${praiseTabsEnabled ? "bg-indigo-50/80 shadow-sm border border-indigo-100" : "bg-gray-100/70 border border-transparent"}`}>
+                  className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${praiseTabsEnabled ? "bg-indigo-50/80 shadow-sm border border-indigo-100" : "bg-gray-100/70 border border-transparent"}`}>
                   <span className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${praiseTabsEnabled ? "bg-indigo-600 animate-pulse" : "bg-gray-400"}`} />
+                    <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${praiseTabsEnabled ? "bg-indigo-600 animate-pulse" : "bg-gray-400"}`} />
                     <span className={`text-xs font-bold transition-colors whitespace-nowrap ${praiseTabsEnabled ? "text-indigo-700" : "text-gray-500"}`}>{praiseTabsEnabled ? "사용 중" : "사용 안 함"}</span>
                   </span>
                   <Switch id="praise-tabs-toggle" checked={praiseTabsEnabled}
                     onCheckedChange={(v) => { setPraiseTabsEnabled(v); if (v && praiseTabs.length === 0) setPraiseTabs([{ id: `t${Date.now().toString(36)}`, name: "", conti: "", youtubeId: "", from: "", until: "" }]); }}
-                    className="data-[state=checked]:bg-indigo-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200" />
+                    className="data-[state=checked]:bg-indigo-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300" />
                 </label>
               </div>
               {praiseTabsEnabled && (() => {
@@ -3654,18 +3763,18 @@ export function AdminEditor() {
                     <div className="rounded-xl bg-amber-50 px-3.5 py-3 text-[12px] leading-relaxed text-amber-900">
                       <p className="font-bold">📌 공개 시간 안내</p>
                       <ul className="mt-1 list-disc pl-4 space-y-0.5">
-                        <li><b>언제부터 공개 · 언제까지 공개</b>를 <b>둘 다 비워 두면</b> 그 탭은 늘 공개돼요.</li>
-                        <li>"언제부터"만 넣으면 그 시간 전에는 탭에 <b>"○월 ○일 ○시에 공개돼요"</b>가 나와요.</li>
-                        <li>"언제까지"를 넣으면 그 시간이 지나면 탭이 <b>사라져요</b>.</li>
-                        <li>예배별 탭은 {offLabel ? <b>{offLabel}(이 주보 날짜 다음 날 0시, 서울 시간)</b> : <b>이 주보 날짜 다음 날 0시(서울 시간)</b>}에 <b>자동으로 꺼져서</b> 성도 화면에서 사라져요.</li>
+                        <li><span className="hidden sm:inline"><b>언제부터 공개 · 언제까지 공개</b>를 <b>둘 다 비워 두면</b> 그 탭은 늘 공개돼요.</span><span className="sm:hidden"><b>둘 다 비우면</b> 늘 공개돼요.</span></li>
+                        <li><span className="hidden sm:inline">"언제부터"만 넣으면 그 시간 전에는 탭에 <b>"○월 ○일 ○시에 공개돼요"</b>가 나와요.</span><span className="sm:hidden"><b>언제부터</b> 전에는 "공개 예정"이 나와요.</span></li>
+                        <li><span className="hidden sm:inline">"언제까지"를 넣으면 그 시간이 지나면 탭이 <b>사라져요</b>.</span><span className="sm:hidden"><b>언제까지</b>가 지나면 탭이 사라져요.</span></li>
+                        <li><span className="hidden sm:inline">예배별 탭은 {offLabel ? <b>{offLabel}(이 주보 날짜 다음 날 0시, 서울 시간)</b> : <b>이 주보 날짜 다음 날 0시(서울 시간)</b>}에 <b>자동으로 꺼져서</b> 성도 화면에서 사라져요.</span><span className="sm:hidden">주보 다음 날 0시에 <b>자동으로 꺼져요</b>.</span></li>
                       </ul>
                     </div>
                     {offAt > 0 && Date.now() >= offAt && (
-                      <p className="rounded-xl bg-gray-100 px-3.5 py-2.5 text-[12px] font-bold text-gray-500">이 주보는 날짜가 지나서 예배별 탭이 이미 자동으로 꺼졌어요(성도 화면에 안 보여요).</p>
+                      <p className="rounded-xl bg-gray-100 px-3.5 py-2.5 text-[12px] font-bold text-gray-500"><span className="hidden sm:inline">이 주보는 날짜가 지나서 예배별 탭이 이미 자동으로 꺼졌어요(성도 화면에 안 보여요).</span><span className="sm:hidden">날짜가 지나 예배별 탭이 자동으로 꺼졌어요.</span></p>
                     )}
                     {/* 첫 탭 = 위의 유튜브 링크 · 찬양 콘티 이미지 */}
                     <div className="rounded-xl border border-gray-200 p-3">
-                      <p className="text-[12px] font-bold text-gray-500">첫 번째 탭 <span className="font-medium text-gray-400">· 위에 넣은 유튜브 링크와 찬양 콘티 이미지가 이 탭에 나와요</span></p>
+                      <p className="text-[12px] font-bold text-gray-500">첫 번째 탭 <span className="font-medium text-gray-400"><span className="hidden sm:inline">· 위에 넣은 유튜브 링크와 찬양 콘티 이미지가 이 탭에 나와요</span><span className="sm:hidden">· 위 링크·콘티 이미지가 나와요</span></span></p>
                       <Input value={praiseMainTabName} onChange={(e) => setPraiseMainTabName(e.target.value)} placeholder="탭 이름 (예: 청년부 예배) · 비우면 '주일 예배'" className="mt-2 rounded-xl h-10 text-sm" />
                     </div>
                     {praiseTabs.map((t, i) => {
@@ -3679,7 +3788,7 @@ export function AdminEditor() {
                           <Input value={t.name} onChange={(e) => patchPraiseTab(t.id, { name: e.target.value })} placeholder="탭 이름 (예: 찬양 예배)" className="rounded-xl h-10 text-sm bg-white" />
                           <Input value={t.youtubeId} onChange={(e) => patchPraiseTab(t.id, { youtubeId: e.target.value })} placeholder="유튜브 링크 (선택) · [바로 듣기]에 연결돼요" className="rounded-xl h-10 text-sm bg-white" />
                           <div className="flex items-end gap-3">
-                            {t.conti && <img src={t.conti} alt="" className="h-28 w-auto rounded-lg border border-gray-200 bg-white object-contain" />}
+                            {t.conti && <button type="button" onClick={() => setContiZoom(t.conti)} title="크게 보기" className="cursor-zoom-in"><img src={t.conti} alt="" className="h-28 w-auto rounded-lg border border-gray-200 bg-white object-contain" /></button>}
                             <label className="inline-flex cursor-pointer items-center rounded-full border border-red-200 bg-white px-3.5 h-9 text-xs font-bold text-red-500 hover:bg-red-50">
                               {tabUploading === t.id ? "올리는 중…" : t.conti ? "콘티 이미지 바꾸기" : "콘티 이미지 올리기"}
                               <input type="file" accept="image/*" className="hidden" onChange={(e) => { const fl = e.target.files?.[0]; e.target.value = ""; void uploadPraiseTabImage(t.id, fl); }} />
@@ -3716,36 +3825,40 @@ export function AdminEditor() {
               })()}
             </div>
           </div>
+          </MFold>
         </Card>
 
         {/* 찬양 "더보기" - 위 금주의 찬양(youtubeId)과 별개로, 최대 8개까지 추가 영상을
             카드뷰로 보여주는 신규 기능. 켜고 끌 수 있는 토글. */}
         <TierGate ok={hasStandardOrAbove} tierLabel="스탠다드" compact>
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-red-500/5 relative overflow-hidden">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-red-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
-                <div className="w-2.5 h-8 bg-red-500 rounded-full shrink-0" /> 찬양 더보기
-              </h2>
-              <p className="text-xs text-gray-400 mt-1.5 font-medium leading-relaxed">
-                성도 화면 "찬양 영상 미리보기" 카드 아래에 더보기를 추가해서, 최대 8개의 영상을 카드뷰로 더 보여줄 수 있어요.
+              <h2 onClick={() => toggleFold("찬양 더보기")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-gray-800 max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-red-500 rounded-full shrink-0" /> 찬양 더보기
+              <FoldChev open={!isFolded("찬양 더보기")} /></h2>
+              <MFold open={!isFolded("찬양 더보기")} block>
+              <p className="text-xs text-gray-500 sm:text-gray-400 mt-1.5 font-medium leading-relaxed">
+                <span className="hidden sm:inline">성도 화면 "찬양 영상 미리보기" 카드 아래에 더보기를 추가해서, 최대 8개의 영상을 카드뷰로 더 보여줄 수 있어요.</span><span className="sm:hidden">찬양 영상을 8개까지 더 보여 줘요.</span>
               </p>
               <p className="text-[11px] text-red-400 mt-1 font-bold leading-relaxed">
-                링크를 넣고 다른 곳을 누르면 유튜브 제목을 자동으로 가져와요.
+                <span className="hidden sm:inline">링크를 넣고 다른 곳을 누르면 유튜브 제목을 자동으로 가져와요.</span><span className="sm:hidden">링크를 넣으면 제목은 자동으로 채워져요.</span>
               </p>
+              </MFold>
             </div>
 
+            <MFold open={!isFolded("찬양 더보기")}>
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <label
                 htmlFor="extra-hymns-toggle"
-                className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${extraHymnsEnabled
+                className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${extraHymnsEnabled
                   ? "bg-red-50/80 shadow-sm border border-red-100"
                   : "bg-gray-100/70 border border-transparent"
                   }`}
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={`w-2 h-2 rounded-full transition-colors shrink-0 ${extraHymnsEnabled ? "bg-red-500 animate-pulse" : "bg-gray-400"
+                    className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${extraHymnsEnabled ? "bg-red-500 animate-pulse" : "bg-gray-400"
                       }`}
                   />
                   <span
@@ -3759,7 +3872,7 @@ export function AdminEditor() {
                   id="extra-hymns-toggle"
                   checked={extraHymnsEnabled}
                   onCheckedChange={setExtraHymnsEnabled}
-                  className="data-[state=checked]:bg-red-500 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                  className="data-[state=checked]:bg-red-500 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
                 />
               </label>
 
@@ -3768,23 +3881,25 @@ export function AdminEditor() {
                   onClick={addExtraHymn}
                   variant="outline"
                   disabled={extraHymns.length >= 8}
-                  className="rounded-full border-dashed border-2 px-6 border-red-200 text-red-500 hover:bg-red-50 font-bold text-xs h-10 shrink-0 disabled:opacity-40"
+                  className="rounded-full border-dashed border-2 px-6 border-red-200 text-red-500 hover:bg-red-50 font-bold text-xs h-10 shrink-0 disabled:opacity-40 max-sm:w-full max-sm:h-11 max-sm:rounded-xl max-sm:shadow-none max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500"
                 >
                   <Plus className="w-4 h-4 mr-1.5" /> 영상 추가 ({extraHymns.length}/8)
                 </Button>
               )}
             </div>
+            </MFold>
           </div>
 
+          <MFold open={!isFolded("찬양 더보기")}>
           {extraHymnsEnabled && (
             <div className="space-y-3">
               {extraHymns.length === 0 && (
-                <p className="text-xs text-gray-400 font-medium py-6 text-center">
-                  아직 추가된 영상이 없어요. "영상 추가"를 눌러 유튜브 링크를 넣어보세요.
+                <p className="text-xs text-gray-500 sm:text-gray-400 font-medium py-6 text-center">
+                  <span className="hidden sm:inline">아직 추가된 영상이 없어요. "영상 추가"를 눌러 유튜브 링크를 넣어보세요.</span><span className="sm:hidden">아직 영상이 없어요. "영상 추가"를 눌러 주세요.</span>
                 </p>
               )}
               {extraHymns.map((hymn) => (
-                <div key={hymn.id} className="p-4 bg-slate-50/80 rounded-[1.5rem] border border-slate-100 hover:bg-white hover:shadow-md transition-all">
+                <div key={hymn.id} className="p-3 sm:p-4 bg-slate-50/80 rounded-2xl sm:rounded-[1.5rem] border border-slate-100 hover:bg-white hover:shadow-md transition-all">
                   <div className="flex gap-3 items-start">
                     <div className="w-12 h-12 bg-red-50 rounded-xl flex items-center justify-center shrink-0">
                       <Youtube className="w-6 h-6 text-red-500" />
@@ -3818,18 +3933,19 @@ export function AdminEditor() {
               ))}
             </div>
           )}
+          </MFold>
         </Card>
         </TierGate>
 
-        <Card id="ed-sec-order" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-purple-500/5">
-          <div className="flex justify-between items-center mb-4">
-            <h2 className="text-xl font-bold flex items-center gap-3">
-              <div className="w-2.5 h-8 bg-purple-500 rounded-full"></div> 예배 순서
-            </h2>
-            <div className="flex flex-wrap items-center justify-end gap-2">
+        <Card id="ed-sec-order" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-purple-500/5">
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:justify-between sm:items-center mb-4">
+            <h2 onClick={() => toggleFold("order")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-purple-500 rounded-full"></div> 예배 순서
+            <FoldChev open={!isFolded("order")} /></h2>
+            <div className="grid grid-cols-2 gap-2 [&>*]:w-full sm:flex sm:flex-wrap sm:items-center sm:justify-end sm:[&>*]:w-auto">
               {/* 예배 순서 양식 불러오기 — 양식은 "예배 순서 양식" 탭에서 만듦(2026-12-02 이름 변경: 예배 형식 → 예배 순서 양식) */}
               <WorshipFormPicker currentSections={sections} onApply={(items) => setSections(items)} onManage={() => switchTab("forms")} />
-              <Button onClick={addSection} variant="outline" className="rounded-full border-dashed border-2 px-6 border-purple-100 text-purple-600 hover:bg-purple-50">
+              <Button onClick={addSection} variant="outline" className="rounded-full border-dashed border-2 px-6 border-purple-100 text-purple-600 hover:bg-purple-50 max-sm:px-3 max-sm:text-[13px] max-sm:w-full max-sm:h-11 max-sm:rounded-xl max-sm:shadow-none max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500">
                 <Plus className="w-4 h-4 mr-2" /> 순서 추가
               </Button>
             </div>
@@ -3838,9 +3954,10 @@ export function AdminEditor() {
           {/* 특별 주일 - 예배 순서 목록의 다른 항목들(입례송, 신앙고백 등)과는 다르게, 예배 순서
               맨 위에 배너처럼 따로 표시되는 값이라 일부러 색을 다르게(호박색) 줘서 구분했다.
               성도 화면에서는 "예배 순서" 헤더 줄 우측에 나온다. 비워두면 표시 안 됨. */}
-          <div className="mb-4 p-4 rounded-[1.5rem] border-2 border-amber-100 bg-amber-50/40">
+          <MFold open={!isFolded("order")}>
+          <div className="mb-4 p-3 sm:p-4 rounded-2xl sm:rounded-[1.5rem] border-2 border-amber-100 bg-amber-50/40 max-sm:p-0 max-sm:bg-transparent max-sm:border-0 max-sm:rounded-none">
             <Label className="font-semibold text-amber-800">특별 주일</Label>
-            <span className="text-[11px] font-medium text-amber-600/70 block mb-2">비워두면 주보에 표시되지 않습니다. 예배 순서 맨 위에 강조되어 나와요.</span>
+            <span className="text-[11px] font-medium text-amber-600/70 block mb-2"><span className="hidden sm:inline">비워두면 주보에 표시되지 않습니다. 예배 순서 맨 위에 강조되어 나와요.</span><span className="sm:hidden">예배 순서 맨 위에 강조돼요. 비우면 안 보여요.</span></span>
             <Input
               placeholder="예: 어린이 주일, 어버이 주일, 맥추감사주일"
               value={bulletinData.specialSunday}
@@ -3849,9 +3966,9 @@ export function AdminEditor() {
             />
           </div>
 
-          <div className="space-y-4">
+          <div className="space-y-4 max-sm:space-y-5">
             {/* {sections.map((section, index) => (
-              <div key={section.id} className="flex items-center gap-4 p-5 bg-gray-50/50 rounded-3xl border border-gray-100 group hover:bg-white hover:shadow-lg transition-all">
+              <div key={section.id} className="flex items-center gap-4 p-5 max-sm:gap-3 max-sm:p-3 max-sm:rounded-xl bg-gray-50/50 rounded-3xl border border-gray-100 group hover:bg-white hover:shadow-lg transition-all">
                 <div className="flex flex-col gap-1">
                   <Button variant="ghost" size="icon" disabled={index === 0} onClick={() => moveSection(index, 'up')} className="h-7 w-7 rounded-lg bg-white border border-gray-100 shadow-sm"><ChevronUp className="w-4 h-4" /></Button>
                   <Button variant="ghost" size="icon" disabled={index === sections.length - 1} onClick={() => moveSection(index, 'down')} className="h-7 w-7 rounded-lg bg-white border border-gray-100 shadow-sm"><ChevronDown className="w-4 h-4" /></Button>
@@ -3865,7 +3982,7 @@ export function AdminEditor() {
             ))} */}
 
             {sections.map((section, index) => (
-              <div key={section.id} className={`p-4 rounded-[1.5rem] border group hover:shadow-lg transition-all ${section.hidden ? 'bg-gray-100/70 border-gray-200 opacity-60' : 'bg-gray-50/50 border-gray-100 hover:bg-white'}`}>
+              <div key={section.id} className={`p-3 sm:p-4 rounded-2xl sm:rounded-[1.5rem] border max-sm:p-0 max-sm:pt-3 max-sm:!bg-transparent max-sm:border-0 max-sm:border-t max-sm:!border-gray-100 max-sm:rounded-none max-sm:!shadow-none group hover:shadow-lg transition-all ${section.hidden ? 'bg-gray-100/70 border-gray-200 opacity-60' : 'bg-gray-50/50 border-gray-100 hover:bg-white'}`}>
                 <div className="flex items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-1 shrink-0">
                     <Button variant="ghost" size="icon" disabled={index === 0} onClick={() => moveSection(index, 'up')} className="h-7 w-7 rounded-lg bg-white border border-gray-100 shadow-sm"><ChevronUp className="w-4 h-4" /></Button>
@@ -3881,32 +3998,32 @@ export function AdminEditor() {
                 </div>
 
                 <div className="space-y-2.5">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <Input
                       value={section.label}
                       onChange={(e) => updateSection(section.id, 'label', e.target.value)}
-                      className="rounded-xl h-11 border-gray-200 focus:bg-white text-sm"
+                      className="rounded-xl h-11 border-gray-200 focus:bg-white text-sm max-sm:text-[15px] max-sm:font-semibold max-sm:text-gray-900"
                       placeholder="항목 (예: 신앙고백)"
                     />
                     <Input
                       value={section.value}
                       onChange={(e) => updateSection(section.id, 'value', e.target.value)}
-                      className="rounded-xl h-11 border-gray-200 focus:bg-white text-sm"
+                      className="rounded-xl h-11 border-gray-200 focus:bg-white text-sm max-sm:text-[15px] max-sm:text-gray-700"
                       placeholder="내용 (예: 사도신경)"
                     />
                   </div>
                   <Textarea
                     value={section.preview || ""}
                     onChange={(e) => updateSection(section.id, 'preview', e.target.value)}
-                    placeholder="[선택] 항목 바로 아래에 짧게 표시할 문구 (예: 찬송가 가사) · 성도 화면에서 최대 3줄까지만 보이고 넘치면 …"
-                    className="rounded-xl text-xs bg-white border-gray-200"
+                    placeholder={isMob ? "[선택] 짧은 문구 (예: 찬송가 가사)" : "[선택] 항목 바로 아래에 짧게 표시할 문구 (예: 찬송가 가사) · 성도 화면에서 최대 3줄까지만 보이고 넘치면 …"}
+                    className="rounded-xl text-xs bg-white border-gray-200 max-sm:text-[14px] max-sm:leading-[1.65] max-sm:text-gray-600 max-sm:px-3.5 max-sm:py-3 max-sm:placeholder:text-gray-400"
                     rows={2}
                   />
                   <Textarea
                     value={section.content || ""}
                     onChange={(e) => updateSection(section.id, 'content', e.target.value)}
-                    placeholder="[선택] 성도가 클릭했을 때 팝업으로 보여줄 상세 전문(사도신경, 주기도문 등)을 입력하세요."
-                    className="rounded-xl text-xs bg-white border-gray-200"
+                    placeholder={isMob ? "[선택] 눌렀을 때 보일 전문 (예: 사도신경)" : "[선택] 성도가 클릭했을 때 팝업으로 보여줄 상세 전문(사도신경, 주기도문 등)을 입력하세요."}
+                    className="rounded-xl text-xs bg-white border-gray-200 max-sm:text-[14px] max-sm:leading-[1.65] max-sm:text-gray-600 max-sm:px-3.5 max-sm:py-3 max-sm:placeholder:text-gray-400"
                     rows={2}
                   />
                 </div>
@@ -3914,18 +4031,21 @@ export function AdminEditor() {
             ))}
 
           </div>
+          </MFold>
         </Card>
 
-        <Card id="ed-sec-weekday" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-slate-500/5">
+        <Card id="ed-sec-weekday" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-slate-500/5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-gray-900 tracking-tight">
-                <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0"></div> 주중예배 안내
-              </h2>
-              <p className="text-xs text-gray-500 mt-1.5 pl-0 sm:pl-5 font-medium leading-relaxed">수요예배, 금요철야, 새벽기도 등 주중 모임 정보를 직관적으로 관리하세요.</p>
+              <h2 onClick={() => toggleFold("weekday")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-gray-900 tracking-tight max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0"></div> 주중예배 안내
+              <FoldChev open={!isFolded("weekday")} /></h2>
+              <MFold open={!isFolded("weekday")} block>
+              <p className="text-xs text-gray-500 mt-1.5 pl-0 sm:pl-5 font-medium leading-relaxed"><span className="hidden sm:inline">수요예배, 금요철야, 새벽기도 등 주중 모임 정보를 직관적으로 관리하세요.</span><span className="sm:hidden">수요·금요·새벽 예배 정보예요.</span></p>
+              </MFold>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+            <div className="flex items-center gap-2 shrink-0 self-start sm:self-center max-sm:self-stretch">
               <Popover>
                 <PopoverTrigger asChild>
                   <button
@@ -3949,13 +4069,13 @@ export function AdminEditor() {
               {/* 머티리얼 스타일 커스텀 토글 영역 */}
               <label
                 htmlFor="midweek-toggle"
-                className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${midweekServices.enabled
+                className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-auto max-sm:flex-1 max-sm:min-w-0 max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${midweekServices.enabled
                   ? "bg-blue-50/80 shadow-sm border border-blue-100"
                   : "bg-gray-100/70 border border-transparent"
                   }`}
               >
                 <div className="flex items-center gap-2">
-                  <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${midweekServices.enabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
+                  <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${midweekServices.enabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
                     }`} />
                   <span className={`text-xs font-bold transition-colors whitespace-nowrap ${midweekServices.enabled ? "text-blue-700" : "text-gray-500"
                     }`}>
@@ -3967,20 +4087,21 @@ export function AdminEditor() {
                   id="midweek-toggle"
                   checked={midweekServices.enabled}
                   onCheckedChange={(checked) => setMidweekServices({ ...midweekServices, enabled: checked })}
-                  className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                  className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
                 />
               </label>
             </div>
           </div>
 
+          <MFold open={!isFolded("weekday")}>
           {midweekServices.enabled ? (
-            <div className="space-y-6 animate-in fade-in duration-300">
+            <div className="space-y-6 max-sm:space-y-4 animate-in fade-in duration-300">
               {/* 1. 수요예배 영역 */}
-              <div className="p-4 bg-slate-50/80 rounded-[1.5rem] border border-slate-200/60 transition-all hover:bg-slate-50">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pb-3 border-b border-slate-200/50 mb-4">
+              <div className="p-3 sm:p-4 bg-slate-50/80 rounded-2xl sm:rounded-[1.5rem] border border-slate-200/60 max-sm:p-0 max-sm:pt-4 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none transition-all hover:bg-slate-50">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pb-3 border-b border-slate-200/50 mb-4 max-sm:pb-0 max-sm:border-0 max-sm:mb-3 max-sm:gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-7 h-7 rounded-lg bg-blue-600 text-white font-black text-xs flex items-center justify-center shadow-sm shrink-0">수</span>
-                    <span className="font-bold text-gray-800 text-base">수요 모임</span>
+                    <span className="max-sm:hidden w-7 h-7 rounded-lg bg-blue-600 text-white font-black text-xs flex items-center justify-center shadow-sm shrink-0">수</span>
+                    <span className="font-bold text-gray-800 text-base max-sm:text-[17px]">수요 모임</span>
                   </div>
                   <Input
                     placeholder="예배명 (예: 수요예배)"
@@ -3989,14 +4110,14 @@ export function AdminEditor() {
                       ...midweekServices,
                       wednesday: { ...midweekServices.wednesday, name: e.target.value }
                     })}
-                    className="w-full sm:w-48 rounded-xl border-slate-200 bg-white h-9 text-xs font-bold text-gray-800 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    className="w-full sm:w-48 rounded-xl border-slate-200 bg-white h-9 max-sm:h-11 text-xs max-sm:text-sm font-bold text-gray-800 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-sm:gap-5">
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-blue-500" /> 일시 / 시간
+                      <Clock className="max-sm:hidden w-3.5 h-3.5 text-blue-500" /> 일시 / 시간
                     </Label>
                     <Input
                       placeholder="예: 매주 수요일 저녁 7:30"
@@ -4011,7 +4132,7 @@ export function AdminEditor() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <UserCheck className="w-3.5 h-3.5 text-blue-500" /> 설교자
+                      <UserCheck className="max-sm:hidden w-3.5 h-3.5 text-blue-500" /> 설교자
                     </Label>
                     <Input
                       placeholder="예: 김성경 목사"
@@ -4026,7 +4147,7 @@ export function AdminEditor() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-blue-500" /> 말씀 제목
+                      <BookOpen className="max-sm:hidden w-3.5 h-3.5 text-blue-500" /> 말씀 제목
                     </Label>
                     <Input
                       placeholder="말씀 제목을 입력하세요"
@@ -4041,7 +4162,7 @@ export function AdminEditor() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-blue-500" /> 본문 구절
+                      <BookOpen className="max-sm:hidden w-3.5 h-3.5 text-blue-500" /> 본문 구절
                     </Label>
                     <Input
                       placeholder="예: 시편 23:1-6"
@@ -4057,11 +4178,11 @@ export function AdminEditor() {
               </div>
 
               {/* 2. 금요철야 영역 */}
-              <div className="p-4 bg-slate-50/80 rounded-[1.5rem] border border-slate-200/60 transition-all hover:bg-slate-50">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pb-3 border-b border-slate-200/50 mb-4">
+              <div className="p-3 sm:p-4 bg-slate-50/80 rounded-2xl sm:rounded-[1.5rem] border border-slate-200/60 max-sm:p-0 max-sm:pt-4 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none transition-all hover:bg-slate-50">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pb-3 border-b border-slate-200/50 mb-4 max-sm:pb-0 max-sm:border-0 max-sm:mb-3 max-sm:gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-7 h-7 rounded-lg bg-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-sm shrink-0">금</span>
-                    <span className="font-bold text-gray-800 text-base">금요 모임</span>
+                    <span className="max-sm:hidden w-7 h-7 rounded-lg bg-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-sm shrink-0">금</span>
+                    <span className="font-bold text-gray-800 text-base max-sm:text-[17px]">금요 모임</span>
                   </div>
                   <Input
                     placeholder="예배명 (예: 금요철야)"
@@ -4070,14 +4191,14 @@ export function AdminEditor() {
                       ...midweekServices,
                       friday: { ...midweekServices.friday, name: e.target.value }
                     })}
-                    className="w-full sm:w-48 rounded-xl border-slate-200 bg-white h-9 text-xs font-bold text-gray-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                    className="w-full sm:w-48 rounded-xl border-slate-200 bg-white h-9 max-sm:h-11 text-xs max-sm:text-sm font-bold text-gray-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
                   />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-sm:gap-5">
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-indigo-500" /> 일시 / 시간
+                      <Clock className="max-sm:hidden w-3.5 h-3.5 text-indigo-500" /> 일시 / 시간
                     </Label>
                     <Input
                       placeholder="예: 매주 금요일 밤 9:00"
@@ -4092,7 +4213,7 @@ export function AdminEditor() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <UserCheck className="w-3.5 h-3.5 text-indigo-500" /> 설교자
+                      <UserCheck className="max-sm:hidden w-3.5 h-3.5 text-indigo-500" /> 설교자
                     </Label>
                     <Input
                       placeholder="예: 홍길동 목사"
@@ -4107,7 +4228,7 @@ export function AdminEditor() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-indigo-500" /> 말씀 제목
+                      <BookOpen className="max-sm:hidden w-3.5 h-3.5 text-indigo-500" /> 말씀 제목
                     </Label>
                     <Input
                       placeholder="말씀 제목을 입력하세요"
@@ -4122,7 +4243,7 @@ export function AdminEditor() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-indigo-500" /> 본문 구절
+                      <BookOpen className="max-sm:hidden w-3.5 h-3.5 text-indigo-500" /> 본문 구절
                     </Label>
                     <Input
                       placeholder="예: 이사야 40:28-31"
@@ -4138,11 +4259,11 @@ export function AdminEditor() {
               </div>
 
               {/* 3. 새벽기도 영역 */}
-              <div className="p-4 bg-slate-50/80 rounded-[1.5rem] border border-slate-200/60 transition-all hover:bg-slate-50">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pb-3 border-b border-slate-200/50 mb-4">
+              <div className="p-3 sm:p-4 bg-slate-50/80 rounded-2xl sm:rounded-[1.5rem] border border-slate-200/60 max-sm:p-0 max-sm:pt-4 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none transition-all hover:bg-slate-50">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pb-3 border-b border-slate-200/50 mb-4 max-sm:pb-0 max-sm:border-0 max-sm:mb-3 max-sm:gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-7 h-7 rounded-lg bg-amber-500 text-white font-black text-xs flex items-center justify-center shadow-sm shrink-0">새</span>
-                    <span className="font-bold text-gray-800 text-base">새벽 모임</span>
+                    <span className="max-sm:hidden w-7 h-7 rounded-lg bg-amber-500 text-white font-black text-xs flex items-center justify-center shadow-sm shrink-0">새</span>
+                    <span className="font-bold text-gray-800 text-base max-sm:text-[17px]">새벽 모임</span>
                   </div>
                   <Input
                     placeholder="예배명 (예: 새벽기도회)"
@@ -4151,14 +4272,14 @@ export function AdminEditor() {
                       ...midweekServices,
                       dawn: { ...midweekServices.dawn, name: e.target.value }
                     })}
-                    className="w-full sm:w-48 rounded-xl border-slate-200 bg-white h-9 text-xs font-bold text-gray-800 focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
+                    className="w-full sm:w-48 rounded-xl border-slate-200 bg-white h-9 max-sm:h-11 text-xs max-sm:text-sm font-bold text-gray-800 focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
                   />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-sm:gap-5">
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-amber-500" /> 일시 / 시간
+                      <Clock className="max-sm:hidden w-3.5 h-3.5 text-amber-500" /> 일시 / 시간
                     </Label>
                     <Input
                       placeholder="예: 매일 새벽 5:30 (월~토)"
@@ -4173,7 +4294,7 @@ export function AdminEditor() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <UserCheck className="w-3.5 h-3.5 text-amber-500" /> 설교자
+                      <UserCheck className="max-sm:hidden w-3.5 h-3.5 text-amber-500" /> 설교자
                     </Label>
                     <Input
                       placeholder="예: 김성경 목사"
@@ -4188,7 +4309,7 @@ export function AdminEditor() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-amber-500" /> 말씀 제목
+                      <BookOpen className="max-sm:hidden w-3.5 h-3.5 text-amber-500" /> 말씀 제목
                     </Label>
                     <Input
                       placeholder="말씀 제목을 입력하세요"
@@ -4203,7 +4324,7 @@ export function AdminEditor() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-amber-500" /> 본문 구절
+                      <BookOpen className="max-sm:hidden w-3.5 h-3.5 text-amber-500" /> 본문 구절
                     </Label>
                     <Input
                       placeholder="예: 시편 5:3"
@@ -4219,26 +4340,28 @@ export function AdminEditor() {
               </div>
             </div>
           ) : (
-            <div className="bg-slate-50/50 rounded-[2rem] p-6 border border-dashed border-slate-200 text-center text-gray-400 text-xs font-medium">
-              주중예배 안내 기능이 비활성화되었습니다. 성도 주보 화면에도 표시되지 않습니다.
+            <div className="bg-slate-50/50 rounded-[2rem] p-6 max-sm:p-3 max-sm:rounded-xl border border-dashed border-slate-200 text-center text-gray-400 text-xs font-medium">
+              <span className="hidden sm:inline">주중예배 안내 기능이 비활성화되었습니다. 성도 주보 화면에도 표시되지 않습니다.</span><span className="sm:hidden">주중예배가 꺼져 있어 성도 화면에 안 보여요.</span>
             </div>
           )}
+          </MFold>
         </Card>
 
-        <Card id="ed-sec-news" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-orange-500/5">
-          <div className="flex justify-between items-center mb-4">
-            <h2 className="text-xl font-bold flex items-center gap-3">
-              <div className="w-2.5 h-8 bg-orange-500 rounded-full"></div> 교회 소식
-            </h2>
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button onClick={() => setNewsBulkOpen(true)} variant="outline" className="rounded-full border-2 px-5 border-orange-200 text-orange-600 hover:bg-orange-50">
-                교회 소식 일괄 입력
+        <Card id="ed-sec-news" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-orange-500/5">
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:justify-between sm:items-center mb-4">
+            <h2 onClick={() => toggleFold("news")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-orange-500 rounded-full"></div> 교회 소식
+            <FoldChev open={!isFolded("news")} /></h2>
+            <div className="grid grid-cols-2 gap-2 [&>*]:w-full sm:flex sm:flex-wrap sm:justify-end sm:[&>*]:w-auto">
+              <Button onClick={() => setNewsBulkOpen(true)} variant="outline" className="rounded-full border-2 px-5 border-orange-200 text-orange-600 hover:bg-orange-50 max-sm:h-11 max-sm:px-3 max-sm:rounded-xl max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500 max-sm:text-[13px]">
+                <span className="hidden sm:inline">교회 소식 </span>일괄 입력
               </Button>
-              <Button onClick={addAnnouncement} variant="outline" className="rounded-full border-dashed border-2 px-6 border-orange-100 text-orange-600 hover:bg-orange-50">
+              <Button onClick={addAnnouncement} variant="outline" className="rounded-full border-dashed border-2 px-6 border-orange-100 text-orange-600 hover:bg-orange-50 max-sm:w-full max-sm:h-11 max-sm:rounded-xl max-sm:shadow-none max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500">
                 <Plus className="w-4 h-4 mr-2" /> 소식 추가
               </Button>
             </div>
           </div>
+          <MFold open={!isFolded("news")}>
           <NewsBulkDialog open={newsBulkOpen} onOpenChange={setNewsBulkOpen}
             hasExisting={announcements.some((a) => a.title.trim() || a.content.trim()) || !!announcementsIntro.trim()}
             onApply={(r) => {
@@ -4247,13 +4370,13 @@ export function AdminEditor() {
               toast.success(`교회 소식 ${r.items.length}개를 채웠어요.`);
             }} />
           {/* 상단 고정 문구: 성도 화면 교회 소식 맨 위에 보임. 비우면 안 보임 */}
-          <div className="mb-3 p-4 bg-blue-50/40 rounded-[1.5rem] border border-blue-100">
-            <Label className="text-xs font-semibold text-blue-700 mb-1.5 block">상단 고정 문구 <span className="font-medium text-gray-400">(환영 인사 등 · 비우면 안 보여요)</span></Label>
-            <Textarea value={announcementsIntro} onChange={(e) => setAnnouncementsIntro(e.target.value)} className="rounded-xl border-gray-200 bg-white min-h-[70px] resize-none text-sm" placeholder="예) 우리 교회를 찾아 주신 모든 분들을 진심으로 환영합니다." />
+          <div className="mb-3 p-3 sm:p-4 bg-blue-50/40 rounded-2xl sm:rounded-[1.5rem] border border-blue-100 max-sm:p-0 max-sm:bg-transparent max-sm:border-0 max-sm:rounded-none">
+            <Label className="text-xs font-semibold text-blue-700 mb-1.5 block">상단 고정 문구 <span className="font-medium text-gray-400"><span className="hidden sm:inline">(환영 인사 등 · 비우면 안 보여요)</span><span className="sm:hidden">(비우면 안 보여요)</span></span></Label>
+            <Textarea value={announcementsIntro} onChange={(e) => setAnnouncementsIntro(e.target.value)} className="rounded-xl border-gray-200 bg-white min-h-[70px] resize-none text-sm" placeholder={isMob ? "예) 찾아 주신 분들을 환영합니다." : "예) 우리 교회를 찾아 주신 모든 분들을 진심으로 환영합니다."} />
           </div>
-          <div className="space-y-3">
+          <div className="space-y-3 max-sm:space-y-5">
             {announcements.map((ann, index) => (
-              <div key={ann.id} className="p-4 bg-gray-50/50 rounded-[1.5rem] border border-gray-100 group hover:bg-white hover:shadow-lg transition-all">
+              <div key={ann.id} className="p-3 sm:p-4 bg-gray-50/50 rounded-2xl sm:rounded-[1.5rem] border border-gray-100 max-sm:p-0 max-sm:pt-3 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none group hover:bg-white hover:shadow-lg transition-all">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-1">
                     <Button variant="ghost" size="icon" disabled={index === 0} onClick={() => moveAnnouncement(index, 'up')} className="h-7 w-7 rounded-lg bg-white border shadow-sm"><ChevronUp className="w-4 h-4" /></Button>
@@ -4267,18 +4390,72 @@ export function AdminEditor() {
                     <Label className="text-xs font-semibold text-gray-600 mb-1.5 block">제목</Label>
                     <Input value={ann.title} onChange={(e) => updateAnnouncement(ann.id, 'title', e.target.value)} className="rounded-xl border-gray-200 bg-white font-bold h-11 text-sm" placeholder="제목" />
                   </div>
-                  <Textarea value={ann.content} onChange={(e) => updateAnnouncement(ann.id, 'content', e.target.value)} className="rounded-xl border-gray-200 bg-white min-h-[100px] resize-none shadow-sm focus:border-orange-200 text-sm" placeholder="상세 내용을 입력하세요..." />
+                  <Textarea value={ann.content} onChange={(e) => updateAnnouncement(ann.id, 'content', e.target.value)} className="rounded-xl border-gray-200 bg-white min-h-[100px] max-sm:min-h-[84px] resize-none shadow-sm max-sm:shadow-none focus:border-orange-200 text-sm" placeholder="상세 내용을 입력하세요..." />
                 </div>
               </div>
             ))}
           </div>
+          </MFold>
         </Card>
 
-        {/* <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-green-500/5">
-          <h2 className="text-xl font-bold mb-4 flex items-center gap-3 text-gray-800">
-            <div className="w-2.5 h-8 bg-green-500 rounded-full"></div> 헌금 및 후원 안내
+        {/* (2026-12-19) 고정 안내: 목장모임 순서·새가족 명단처럼 매주 그대로 두는 안내. 성도 화면 교회 소식 아래에 따로 보임. 새 주보에 이어서 채워짐 */}
+        <Card id="ed-sec-guide" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-violet-500/5">
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:justify-between sm:items-center mb-2">
+            <h2 onClick={() => toggleFold("guide")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-violet-500 rounded-full"></div> 고정 안내
+            <FoldChev open={!isFolded("guide")} /></h2>
+            <Button onClick={() => setGuides((p) => [...p, { id: Date.now().toString(), title: "", content: "" }])} variant="outline" className="rounded-full border-dashed border-2 px-6 border-violet-100 text-violet-600 hover:bg-violet-50 max-sm:w-full max-sm:h-11 max-sm:rounded-xl max-sm:shadow-none max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500">
+              <Plus className="w-4 h-4 mr-2" /> 안내 추가
+            </Button>
+          </div>
+          <MFold open={!isFolded("guide")}>
+          <p className="mb-3 text-xs text-gray-500 leading-relaxed">목장모임 순서, 새가족 명단처럼 <b className="text-gray-700">매주 그대로 두는 안내</b>를 교회 소식과 따로 적어요. 다음 주 주보에도 자동으로 이어져요.</p>
+          <div className="mb-3">
+            <Label className="text-xs font-semibold text-gray-600 mb-1.5 block">섹션 이름 <span className="font-medium text-gray-400">(비우면 "고정 안내")</span></Label>
+            <Input value={guidesTitle} onChange={(e) => setGuidesTitle(e.target.value.slice(0, 20))} className="rounded-xl border-gray-200 bg-white h-11 text-sm sm:max-w-xs" placeholder="예) 목장 안내" />
+          </div>
+          {guides.length === 0 ? (
+            <div className="bg-slate-50/50 rounded-[2rem] p-6 max-sm:p-3 max-sm:rounded-xl border border-dashed border-slate-200 text-center text-gray-400 text-xs font-medium">
+              아직 고정 안내가 없어요. 비워 두면 성도 화면에 안 보여요.
+            </div>
+          ) : (
+            <div className="space-y-3 max-sm:space-y-5">
+              {guides.map((g, index) => (
+                <div key={g.id} className="p-3 sm:p-4 bg-gray-50/50 rounded-2xl sm:rounded-[1.5rem] border border-gray-100 max-sm:p-0 max-sm:pt-3 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none hover:bg-white hover:shadow-lg transition-all">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-1">
+                      <Button variant="ghost" size="icon" disabled={index === 0} onClick={() => setGuides((p) => { const n = [...p]; [n[index - 1], n[index]] = [n[index], n[index - 1]]; return n; })} className="h-7 w-7 rounded-lg bg-white border shadow-sm"><ChevronUp className="w-4 h-4" /></Button>
+                      <Button variant="ghost" size="icon" disabled={index === guides.length - 1} onClick={() => setGuides((p) => { const n = [...p]; [n[index], n[index + 1]] = [n[index + 1], n[index]]; return n; })} className="h-7 w-7 rounded-lg bg-white border shadow-sm"><ChevronDown className="w-4 h-4" /></Button>
+                    </div>
+                    <Button variant="ghost" size="icon" onClick={() => setGuides((p) => p.filter((x) => x.id !== g.id))} className="text-gray-300 hover:text-red-500 rounded-full h-8 w-8"><Trash2 className="w-4 h-4" /></Button>
+                  </div>
+                  <div className="space-y-2.5">
+                    <div>
+                      <Label className="text-xs font-semibold text-gray-600 mb-1.5 block">제목</Label>
+                      <Input value={g.title} onChange={(e) => setGuides((p) => p.map((x) => x.id === g.id ? { ...x, title: e.target.value } : x))} className="rounded-xl border-gray-200 bg-white font-bold h-11 text-sm" placeholder="예) 목장모임 순서" />
+                    </div>
+                    <Textarea value={g.content} onChange={(e) => setGuides((p) => p.map((x) => x.id === g.id ? { ...x, content: e.target.value } : x))} className="rounded-xl border-gray-200 bg-white min-h-[120px] max-sm:min-h-[96px] resize-y shadow-sm max-sm:shadow-none focus:border-violet-200 text-sm" placeholder={"예) 1. 경배와 찬양 [찬양담당]\n2. 시작 기도 [목자]"} />
+                    {/* (2026-12-19) 처음부터 다 펼쳐서 보여 주기. 안 고르면 긴 글은 5줄만 보이고 [펼쳐 보기]로 열어요 */}
+                    <label className="flex items-start gap-2 cursor-pointer select-none rounded-xl bg-violet-50/60 px-3 py-2.5">
+                      <Checkbox checked={!!g.open} onCheckedChange={(v) => setGuides((p) => p.map((x) => x.id === g.id ? { ...x, open: v === true } : x))} className="mt-0.5 shrink-0" />
+                      <span className="text-[13px] leading-snug">
+                        <b className="font-semibold text-gray-800">처음부터 다 펼쳐서 보여 주기</b>
+                        <span className="block text-xs text-gray-500 mt-0.5">체크하면 성도님이 누르지 않아도 글이 다 보여요. 체크 안 하면 긴 글은 조금만 보이고 [펼쳐 보기]를 눌러야 다 보여요.</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          </MFold>
+        </Card>
+
+        {/* <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-green-500/5">
+          <h2 className="text-base sm:text-xl font-bold mb-3 sm:mb-4 flex items-center gap-3 text-gray-800">
+            <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-green-500 rounded-full"></div> <span className="hidden sm:inline">헌금 및 후원 안내</span><span className="sm:hidden">헌금 안내</span>
           </h2>
-          <div className="flex items-center gap-4 bg-green-50/50 p-6 rounded-[2rem] border border-green-100">
+          <div className="flex items-center gap-4 bg-green-50/50 p-6 rounded-[2rem] border border-green-100 max-sm:gap-3 max-sm:p-3 max-sm:rounded-xl">
             <div className="w-12 h-12 bg-white rounded-2xl flex items-center justify-center shadow-sm shrink-0">
               <Wallet className="w-6 h-6 text-green-600" />
             </div>
@@ -4296,21 +4473,22 @@ export function AdminEditor() {
 
         {/* 일정표(2026-11-30): 월간·연간 일정표 사진. 성도 화면 교회 소식 아래에 보임. 새 주보를 만들면 지난 주보 일정표가 이어서 채워짐 */}
         <TierGate ok={hasProOrAbove} tierLabel="프로" compact>
-        <Card id="ed-sec-schedule" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-sky-500/5">
-          <div className="flex justify-between items-center mb-2">
-            <h2 className="text-xl font-bold flex items-center gap-3">
-              <div className="w-2.5 h-8 bg-sky-500 rounded-full"></div> 일정표
-            </h2>
-            <Button onClick={() => scheduleInputRef.current?.click()} disabled={scheduleUploading || scheduleImages.length >= 5} variant="outline" className="rounded-full border-dashed border-2 px-6 border-sky-100 text-sky-600 hover:bg-sky-50">
+        <Card id="ed-sec-schedule" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-sky-500/5">
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:justify-between sm:items-center mb-2">
+            <h2 onClick={() => toggleFold("schedule")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-sky-500 rounded-full"></div> 일정표
+            <FoldChev open={!isFolded("schedule")} /></h2>
+            <Button onClick={() => scheduleInputRef.current?.click()} disabled={scheduleUploading || scheduleImages.length >= 5} variant="outline" className={`${scheduleImages.length === 0 ? "max-sm:hidden " : ""}w-full sm:w-auto rounded-full border-dashed border-2 px-6 border-sky-100 text-sky-600 hover:bg-sky-50 max-sm:w-full max-sm:h-11 max-sm:rounded-xl max-sm:shadow-none max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500`}>
               <Plus className="w-4 h-4 mr-2" /> {scheduleUploading ? "올리는 중…" : "이미지 올리기"}
             </Button>
           </div>
-          <p className="text-xs text-gray-500 mb-4">월간·연간 일정표를 사진(jpg, png)으로 올려 주세요. 5장까지 올릴 수 있고, 성도 화면에서는 교회 소식 아래에 보여요. 새 주보를 만들면 지난 주보의 일정표가 그대로 이어져요.</p>
+          <MFold open={!isFolded("schedule")}>
+          <p className="text-xs text-gray-500 mb-4 max-sm:mb-0"><span className="hidden sm:inline">월간·연간 일정표를 사진(jpg, png)으로 올려 주세요. 5장까지 올릴 수 있고, 성도 화면에서는 교회 소식 아래에 보여요. 새 주보를 만들면 지난 주보의 일정표가 그대로 이어져요.</span><span className="sm:hidden">일정표 사진을 5장까지 올려요. 다음 주보에 이어져요.</span></p>
           <input ref={scheduleInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleScheduleUpload} />
           {scheduleImages.length === 0 ? (
             <button type="button" onClick={() => scheduleInputRef.current?.click()} disabled={scheduleUploading}
-              className="w-full rounded-[1.5rem] border-2 border-dashed border-gray-200 bg-gray-50/50 py-10 text-sm font-semibold text-gray-400 hover:border-sky-200 hover:text-sky-600">
-              {scheduleUploading ? "올리는 중…" : "눌러서 일정표 이미지 올리기"}
+              className="w-full rounded-2xl sm:rounded-[1.5rem] border-2 border-dashed border-gray-200 bg-gray-50/50 py-10 text-sm font-semibold text-gray-400 hover:border-sky-200 hover:text-sky-600 max-sm:rounded-xl max-sm:py-8 max-sm:border-gray-300 max-sm:text-gray-600 max-sm:flex max-sm:flex-col max-sm:items-center max-sm:gap-1.5">
+              <Plus className="sm:hidden w-5 h-5 text-gray-400" />{scheduleUploading ? "올리는 중…" : "눌러서 일정표 이미지 올리기"}
             </button>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -4327,44 +4505,46 @@ export function AdminEditor() {
               ))}
             </div>
           )}
+          </MFold>
         </Card>
         </TierGate>
 
-        <Card id="ed-sec-offering" className="scroll-mt-24 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-green-500/5">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
-              <div className="w-2.5 h-8 bg-green-500 rounded-full"></div> 헌금 및 후원 안내
-            </h2>
+        <Card id="ed-sec-offering" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-green-500/5">
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:justify-between sm:items-center mb-4 max-sm:mb-0">
+            <h2 onClick={() => toggleFold("offering")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-gray-800 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-green-500 rounded-full"></div> <span className="hidden sm:inline">헌금 및 후원 안내</span><span className="sm:hidden">헌금 안내</span>
+            <FoldChev open={!isFolded("offering")} /></h2>
             <Button
               variant="outline"
               onClick={handleCopyAccount}
-              className="rounded-full border-green-200 text-green-700 hover:bg-green-50 font-bold text-xs h-9 px-4"
+              className="max-sm:hidden w-full sm:w-auto rounded-full border-green-200 text-green-700 hover:bg-green-50 font-bold text-xs h-10 sm:h-9 px-4"
             >
               <Copy className="w-3.5 h-3.5 mr-1.5" />
               계좌 정보 복사
             </Button>
           </div>
 
-          <div className="p-6 bg-emerald-50/40 rounded-[2rem] border border-emerald-100/80 space-y-4">
-            <div className="flex items-center gap-3 mb-2">
-              <div className="w-10 h-10 bg-emerald-500 text-white rounded-xl flex items-center justify-center shadow-md shrink-0">
+          <MFold open={!isFolded("offering")}>
+          <div className="p-6 bg-emerald-50/40 rounded-[2rem] border border-emerald-100/80 space-y-4 max-sm:space-y-6 max-sm:p-0 max-sm:bg-transparent max-sm:border-0 max-sm:rounded-none">
+            <div className="flex items-center gap-3 mb-2 max-sm:hidden">
+              <div className="max-sm:hidden w-10 h-10 bg-emerald-500 text-white rounded-xl flex items-center justify-center shadow-md shrink-0">
                 <Wallet className="w-5 h-5" />
               </div>
               <div>
-                <p className="font-bold text-gray-900 text-base">온라인 헌금 계좌 설정</p>
-                <p className="text-xs text-gray-500 font-medium">교인들이 쉽게 헌금할 수 있도록 계좌 정보를 선택/입력해주세요.</p>
+                <p className="font-bold text-gray-900 text-base max-sm:text-[15px]">온라인 헌금 계좌 설정</p>
+                <p className="text-xs text-gray-500 font-medium"><span className="hidden sm:inline">교인들이 쉽게 헌금할 수 있도록 계좌 정보를 선택/입력해주세요.</span><span className="sm:hidden">헌금 계좌를 고르거나 입력해 주세요.</span></p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 max-sm:gap-6">
               {/* 은행 선택 드롭다운 및 기타 직접 입력 필드 */}
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold text-emerald-800">은행명</Label>
+                <Label className="text-xs font-bold text-emerald-800 max-sm:text-gray-600 max-sm:font-semibold">은행명</Label>
                 <Select
                   value={isCustomBank ? "custom" : bulletinData.bankName}
                   onValueChange={handleBankSelect}
                 >
-                  <SelectTrigger className="rounded-2xl border-emerald-200/60 bg-white !h-12 px-4 !py-0 font-medium focus:ring-emerald-500 text-sm w-full flex items-center justify-between">
+                  <SelectTrigger className="rounded-2xl max-sm:rounded-xl border-emerald-200/60 max-sm:border-gray-200 bg-white !h-12 max-sm:!h-11 px-4 !py-0 font-medium focus:ring-emerald-500 text-sm w-full flex items-center justify-between">
                     <SelectValue placeholder="은행 선택" />
                   </SelectTrigger>
                   
@@ -4383,32 +4563,41 @@ export function AdminEditor() {
                     placeholder="은행 이름 입력"
                     value={bulletinData.bankName}
                     onChange={(e) => setBulletinData({ ...bulletinData, bankName: e.target.value })}
-                    className="rounded-2xl border-emerald-200/60 bg-white h-12 font-medium focus-visible:ring-emerald-500 mt-2 text-sm px-3"
+                    className="rounded-2xl max-sm:rounded-xl border-emerald-200/60 max-sm:border-gray-200 bg-white h-12 max-sm:h-11 font-medium focus-visible:ring-emerald-500 mt-2 text-sm px-3"
                   />
                 )}
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold text-emerald-800">계좌번호</Label>
+                <Label className="text-xs font-bold text-emerald-800 max-sm:text-gray-600 max-sm:font-semibold">계좌번호</Label>
                 <Input
                   placeholder="예: 351-0000-0000-00"
                   value={bulletinData.accountNumber}
                   onChange={(e) => setBulletinData({ ...bulletinData, accountNumber: e.target.value })}
-                  className="rounded-2xl border-emerald-200/60 bg-white h-12 font-medium focus-visible:ring-emerald-500 text-sm"
+                  className="rounded-2xl max-sm:rounded-xl border-emerald-200/60 max-sm:border-gray-200 bg-white h-12 max-sm:h-11 font-medium focus-visible:ring-emerald-500 text-sm"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold text-emerald-800">예금주</Label>
+                <Label className="text-xs font-bold text-emerald-800 max-sm:text-gray-600 max-sm:font-semibold">예금주</Label>
                 <Input
                   placeholder="예: 스테이온교회"
                   value={bulletinData.accountHolder}
                   onChange={(e) => setBulletinData({ ...bulletinData, accountHolder: e.target.value })}
-                  className="rounded-2xl border-emerald-200/60 bg-white h-12 font-medium focus-visible:ring-emerald-500 text-sm"
+                  className="rounded-2xl max-sm:rounded-xl border-emerald-200/60 max-sm:border-gray-200 bg-white h-12 max-sm:h-11 font-medium focus-visible:ring-emerald-500 text-sm"
                 />
               </div>
+              <Button
+                type="button"
+                onClick={handleCopyAccount}
+                className="sm:hidden w-full h-12 rounded-xl bg-gray-100 text-gray-800 font-semibold text-[15px] hover:bg-gray-200 active:bg-gray-200 shadow-none"
+              >
+                <Copy className="w-4 h-4 mr-1.5 text-gray-500" />
+                계좌 정보 복사
+              </Button>
             </div>
           </div>
+          </MFold>
         </Card>
 
         {/* 종이 주보(2026-11-25): PDF·사진 올리기 — 올리는 즉시 저장, 홈페이지 편집 "교회 주보"에서도 보임 */}
@@ -4424,19 +4613,19 @@ export function AdminEditor() {
 
       {activeTab === "church" && (
       <TierGate ok={hasStandardOrAbove} tierLabel="스탠다드">
-      <div className="container mx-auto px-4 py-6 max-w-4xl space-y-5">
+      <div className="container mx-auto px-0 py-2 sm:px-4 sm:py-6 max-w-4xl space-y-2 sm:space-y-5">
         {hasSite && sync && <SyncSummary side="bulletin" sync={sync} />}
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
-            <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-              <div className="w-2.5 h-8 bg-teal-500 rounded-full shrink-0" /> 교회 로고
-            {stampB('logo')}</h2>
+            <h2 onClick={() => toggleFold("교회 로고")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-teal-500 rounded-full shrink-0" /> 교회 로고
+            <FoldChev open={!isFolded("교회 로고")} />{stampB('logo')}</h2>
             <label
               htmlFor="churchlogo-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${churchLogoEnabled ? "bg-blue-50/80 shadow-sm border border-blue-100" : "bg-gray-100/70 border border-transparent"}`}
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${churchLogoEnabled ? "bg-blue-50/80 shadow-sm border border-blue-100" : "bg-gray-100/70 border border-transparent"}`}
             >
               <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${churchLogoEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
+                <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${churchLogoEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
                 <span className={`text-xs font-bold transition-colors whitespace-nowrap ${churchLogoEnabled ? "text-blue-700" : "text-gray-500"}`}>
                   {churchLogoEnabled ? "노출 중" : "노출 안 함"}
                 </span>
@@ -4445,19 +4634,20 @@ export function AdminEditor() {
                 id="churchlogo-toggle"
                 checked={churchLogoEnabled}
                 onCheckedChange={setChurchLogoEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
           </div>
+          <MFold open={!isFolded("교회 로고")}>
           <p className="text-xs text-slate-400 font-medium leading-relaxed">
-            성도 화면 맨 위(대표 사진 바로 아래)에 흰색 띠로 표시되는 교회 로고예요.
+            <span className="hidden sm:inline">성도 화면 맨 위(대표 사진 바로 아래)에 흰색 띠로 표시되는 교회 로고예요.</span><span className="sm:hidden">성도 화면 맨 위 흰 띠에 나오는 로고예요.</span>
           </p>
           <p className="text-[11px] text-teal-600 font-bold leading-relaxed flex items-start gap-1">
-            <ImageIcon className="w-3 h-3 shrink-0 mt-0.5" /> 가로형 권장 · 가로 1000px 이상 · 배경 투명 PNG면 가장 깔끔해요. 성도 화면에서는 아래에서 고른 크기로 표시됩니다.
+            <ImageIcon className="w-3 h-3 shrink-0 mt-0.5" /> <span className="hidden sm:inline">가로형 권장 · 가로 1000px 이상 · 배경 투명 PNG면 가장 깔끔해요. 성도 화면에서는 아래에서 고른 크기로 표시됩니다.</span><span className="sm:hidden">가로형 · 1000px 이상 · 투명 PNG 추천</span>
           </p>
           <p className="text-[11px] text-purple-600/90 font-medium mt-3 leading-relaxed flex items-start gap-1.5">
             <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-            지금은 베타 기간이라 무료로 제공돼요. 정식 버전이 출시되면 요금제에 따라 유료로 바뀔 수 있어요.
+            <span className="hidden sm:inline">지금은 베타 기간이라 무료로 제공돼요. 정식 버전이 출시되면 요금제에 따라 유료로 바뀔 수 있어요.</span><span className="sm:hidden">베타 기간 무료 · 이후 유료 전환될 수 있어요.</span>
           </p>
 
           <input
@@ -4515,20 +4705,21 @@ export function AdminEditor() {
               <span className="text-sm font-bold">교회 로고 이미지 업로드</span>
             </button>
           )}
+          </MFold>
         </Card>
 
         {/* 교회 소개 */}
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
-            <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-              <div className="w-2.5 h-8 bg-sky-500 rounded-full shrink-0" /> 교회 소개
-            {stampB('intro')}</h2>
+            <h2 onClick={() => toggleFold("교회 소개")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-sky-500 rounded-full shrink-0" /> 교회 소개
+            <FoldChev open={!isFolded("교회 소개")} />{stampB('intro')}</h2>
             <label
               htmlFor="church-intro-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${churchIntroEnabled ? "bg-blue-50/80 shadow-sm border border-blue-100" : "bg-gray-100/70 border border-transparent"}`}
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${churchIntroEnabled ? "bg-blue-50/80 shadow-sm border border-blue-100" : "bg-gray-100/70 border border-transparent"}`}
             >
               <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${churchIntroEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
+                <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${churchIntroEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
                 <span className={`text-xs font-bold transition-colors whitespace-nowrap ${churchIntroEnabled ? "text-blue-700" : "text-gray-500"}`}>
                   {churchIntroEnabled ? "노출 중" : "노출 안 함"}
                 </span>
@@ -4537,22 +4728,23 @@ export function AdminEditor() {
                 id="church-intro-toggle"
                 checked={churchIntroEnabled}
                 onCheckedChange={setChurchIntroEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
           </div>
+          <MFold open={!isFolded("교회 소개")}>
           <p className="text-xs text-slate-400 font-medium leading-relaxed">
-            성도 화면 우측 상단 <b>메뉴 &gt; 소개</b>에 표시돼요. 한 번 써두면 다음 주보에도 자동으로 이어집니다.
+            <span className="hidden sm:inline">성도 화면 우측 상단 <b>메뉴 &gt; 소개</b>에 표시돼요. 한 번 써두면 다음 주보에도 자동으로 이어집니다.</span><span className="sm:hidden"><b>메뉴 &gt; 소개</b>에 나와요. 다음 주보에도 이어져요.</span>
           </p>
           <p className="text-[11px] text-sky-600 font-bold leading-relaxed flex items-start gap-1 mt-1">
             <Info className="w-3 h-3 shrink-0 mt-0.5" />
-            모바일에서 읽기 좋게 <b>4~5줄 안</b>으로 간단·명료하게. 우리 교회가 지향하는 예배·훈련·섬김의 모습을 한 문단으로.
+            <span className="hidden sm:inline">모바일에서 읽기 좋게 <b>4~5줄 안</b>으로 간단·명료하게. 우리 교회가 지향하는 예배·훈련·섬김의 모습을 한 문단으로.</span><span className="sm:hidden"><b>4~5줄 안</b>으로 짧게 써 주세요.</span>
           </p>
 
           {/* 교회 이미지 - 소개 화면에서 로고 아래에 크게 표시 */}
           <div className="mt-4">
             <p className="text-xs font-bold text-slate-500 mb-1">교회 이미지 <span className="text-slate-400 font-medium">(선택)</span></p>
-            <p className="text-[11px] text-sky-600 font-bold mb-2">📱 모바일 세로 화면에 크게 보여서 <b>세로형 이미지</b>가 잘 어울려요 (예: 3:4, 예배당·성도들 사진)</p>
+            <p className="text-[11px] text-sky-600 font-bold mb-2"><span className="hidden sm:inline">📱 모바일 세로 화면에 크게 보여서 <b>세로형 이미지</b>가 잘 어울려요 (예: 3:4, 예배당·성도들 사진)</span><span className="sm:hidden">📱 <b>세로형 이미지(3:4)</b>가 잘 어울려요</span></p>
             <input
               type="file"
               accept="image/png, image/jpeg, image/jpg, image/webp"
@@ -4605,22 +4797,23 @@ export function AdminEditor() {
             className="rounded-xl border-slate-200 bg-white text-sm font-medium resize-none mt-3 leading-relaxed"
           />
           <p className="text-[11px] text-slate-400 font-medium text-right mt-1">{churchIntro.length} / 300자</p>
+          </MFold>
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
-            <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-              <div className="w-2.5 h-8 bg-indigo-500 rounded-full shrink-0" /> 표어 / 주제 성구
-            {stampB('motto')}</h2>
+            <h2 onClick={() => toggleFold("표어 / 주제")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-indigo-500 rounded-full shrink-0" /> 표어 / 주제 성구
+            <FoldChev open={!isFolded("표어 / 주제")} />{stampB('motto')}</h2>
             <label
               htmlFor="motto-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${mottoEnabled
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${mottoEnabled
                 ? "bg-blue-50/80 shadow-sm border border-blue-100"
                 : "bg-gray-100/70 border border-transparent"
                 }`}
             >
               <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${mottoEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
+                <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${mottoEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
                 <span className={`text-xs font-bold transition-colors whitespace-nowrap ${mottoEnabled ? "text-blue-700" : "text-gray-500"}`}>
                   {mottoEnabled ? "노출 중" : "노출 안 함"}
                 </span>
@@ -4629,15 +4822,16 @@ export function AdminEditor() {
                 id="motto-toggle"
                 checked={mottoEnabled}
                 onCheckedChange={setMottoEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
           </div>
+          <MFold open={!isFolded("표어 / 주제")}>
           <p className="text-xs text-slate-400 mb-4 font-medium leading-relaxed">
-            교회 표어나 이번 주 주제 성구를 입력하면 성도 화면 "섬기는 사람들" 바로 위에 표시돼요. 한 번 입력해두면 다음 주보를 새로 만들 때도 자동으로 이어져요.
+            <span className="hidden sm:inline">교회 표어나 이번 주 주제 성구를 입력하면 성도 화면 "섬기는 사람들" 바로 위에 표시돼요. 한 번 입력해두면 다음 주보를 새로 만들 때도 자동으로 이어져요.</span><span className="sm:hidden">"섬기는 사람들" 위에 나와요. 다음 주보에도 이어져요.</span>
           </p>
 
-          <div className="space-y-4">
+          <div className="space-y-4 max-sm:space-y-6">
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1.5">화면에 표시할 제목</label>
               <div className="flex gap-2">
@@ -4674,7 +4868,7 @@ export function AdminEditor() {
               <Textarea
                 value={mottoText}
                 onChange={(e) => setMottoText(e.target.value)}
-                placeholder="예: 내가 곧 길이요 진리요 생명이니 나로 말미암지 않고는 아버지께로 올 자가 없느니라"
+                placeholder={isMob ? "예: 내가 곧 길이요 진리요 생명이니" : "예: 내가 곧 길이요 진리요 생명이니 나로 말미암지 않고는 아버지께로 올 자가 없느니라"}
                 className="rounded-xl border-slate-200 bg-white text-sm min-h-[80px]"
               />
             </div>
@@ -4689,23 +4883,24 @@ export function AdminEditor() {
               />
             </div>
           </div>
+          </MFold>
         </Card>
 
         {/* 교회 비전 - 선택 입력, 표어와 같은 톤으로 노출 토글 포함 */}
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
-            <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-              <div className="w-2.5 h-8 bg-indigo-500 rounded-full shrink-0" /> 교회 비전
-            {stampB('vision')}</h2>
+            <h2 onClick={() => toggleFold("교회 비전")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-indigo-500 rounded-full shrink-0" /> 교회 비전
+            <FoldChev open={!isFolded("교회 비전")} />{stampB('vision')}</h2>
             <label
               htmlFor="vision-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${churchVisionEnabled
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${churchVisionEnabled
                 ? "bg-blue-50/80 shadow-sm border border-blue-100"
                 : "bg-gray-100/70 border border-transparent"
                 }`}
             >
               <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${churchVisionEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
+                <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${churchVisionEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
                 <span className={`text-xs font-bold transition-colors whitespace-nowrap ${churchVisionEnabled ? "text-blue-700" : "text-gray-500"}`}>
                   {churchVisionEnabled ? "노출 중" : "노출 안 함"}
                 </span>
@@ -4714,12 +4909,13 @@ export function AdminEditor() {
                 id="vision-toggle"
                 checked={churchVisionEnabled}
                 onCheckedChange={setChurchVisionEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
           </div>
+          <MFold open={!isFolded("교회 비전")}>
           <p className="text-xs text-slate-400 mb-4 font-medium leading-relaxed">
-            선택 입력이에요. 성도 화면 <b>메뉴 &gt; 교회 소개</b>에 표시돼요.
+            <span className="hidden sm:inline">선택 입력이에요. 성도 화면 <b>메뉴 &gt; 교회 소개</b>에 표시돼요.</span><span className="sm:hidden">선택 · <b>메뉴 &gt; 교회 소개</b>에 나와요.</span>
           </p>
           <CustomLabelField
             id="vision-label-toggle"
@@ -4736,23 +4932,24 @@ export function AdminEditor() {
             className="rounded-xl border-slate-200 bg-white text-sm min-h-[80px] resize-none"
           />
           <p className="text-[11px] text-slate-400 font-medium text-right mt-1">{churchVision.length} / 300자</p>
+          </MFold>
         </Card>
 
         {/* 교회 사명 - 선택 입력. 비전 바로 다음, 섬기시는분 안내 설정 바로 전 */}
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
-            <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-              <div className="w-2.5 h-8 bg-indigo-500 rounded-full shrink-0" /> 교회 사명
-            {stampB('mission')}</h2>
+            <h2 onClick={() => toggleFold("교회 사명")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-indigo-500 rounded-full shrink-0" /> 교회 사명
+            <FoldChev open={!isFolded("교회 사명")} />{stampB('mission')}</h2>
             <label
               htmlFor="mission-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${churchMissionEnabled
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${churchMissionEnabled
                 ? "bg-blue-50/80 shadow-sm border border-blue-100"
                 : "bg-gray-100/70 border border-transparent"
                 }`}
             >
               <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${churchMissionEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
+                <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${churchMissionEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
                 <span className={`text-xs font-bold transition-colors whitespace-nowrap ${churchMissionEnabled ? "text-blue-700" : "text-gray-500"}`}>
                   {churchMissionEnabled ? "노출 중" : "노출 안 함"}
                 </span>
@@ -4761,12 +4958,13 @@ export function AdminEditor() {
                 id="mission-toggle"
                 checked={churchMissionEnabled}
                 onCheckedChange={setChurchMissionEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
           </div>
+          <MFold open={!isFolded("교회 사명")}>
           <p className="text-xs text-slate-400 mb-4 font-medium leading-relaxed">
-            선택 입력이에요. 성도 화면 <b>메뉴 &gt; 교회 소개</b>에 표시돼요.
+            <span className="hidden sm:inline">선택 입력이에요. 성도 화면 <b>메뉴 &gt; 교회 소개</b>에 표시돼요.</span><span className="sm:hidden">선택 · <b>메뉴 &gt; 교회 소개</b>에 나와요.</span>
           </p>
           <CustomLabelField
             id="mission-label-toggle"
@@ -4783,33 +4981,37 @@ export function AdminEditor() {
             className="rounded-xl border-slate-200 bg-white text-sm min-h-[80px] resize-none"
           />
           <p className="text-[11px] text-slate-400 font-medium text-right mt-1">{churchMission.length} / 300자</p>
+          </MFold>
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-                <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0" /> 섬기시는분 안내 설정
-              {stampB(['pastor','staff'])}</h2>
+              <h2 onClick={() => toggleFold("섬기시는분 안내 설정섬기시는")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0" /> <span className="hidden sm:inline">섬기시는분 안내 설정</span><span className="sm:hidden">섬기시는 분</span>
+              <FoldChev open={!isFolded("섬기시는분 안내 설정섬기시는")} />{stampB(['pastor','staff'])}</h2>
+              <MFold open={!isFolded("섬기시는분 안내 설정섬기시는")} block>
               <p className="text-xs text-slate-400 mt-1.5 font-medium leading-relaxed">
-                성도 화면 우측 상단 <b>메뉴 &gt; 섬기시는 분</b> 화면에 표시돼요. 담임 목사는 맨 위에 크게, 부교역자는 그 아래 리스트로 나옵니다.
+                <span className="hidden sm:inline">성도 화면 우측 상단 <b>메뉴 &gt; 섬기시는 분</b> 화면에 표시돼요. 담임 목사는 맨 위에 크게, 부교역자는 그 아래 리스트로 나옵니다.</span><span className="sm:hidden"><b>메뉴 &gt; 섬기시는 분</b>에 나와요.</span>
               </p>
               <p className="text-[11px] text-blue-500 mt-1 font-bold leading-relaxed flex items-center gap-1">
                 <ImageIcon className="w-3 h-3 shrink-0" /> 사진은 세로형(3:4)이 잘 어울려요 · 최소 600×800px 권장
               </p>
+              </MFold>
             </div>
 
             {/* (2026-12-08) 섬기시는 분 화면을 카톡으로 보낼 때 보이는 이미지 */}
+            <MFold open={!isFolded("섬기시는분 안내 설정섬기시는")}>
             <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3">
               <p className="text-sm font-bold text-slate-700">카카오톡 공유 이미지</p>
               <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                섬기시는 분 화면 링크를 카카오톡으로 보낼 때 맨 위에 크게 보이는 이미지예요.
+                <span className="hidden sm:inline">섬기시는 분 화면 링크를 카카오톡으로 보낼 때 맨 위에 크게 보이는 이미지예요.</span><span className="sm:hidden">카톡으로 공유할 때 크게 보이는 이미지예요.</span>
               </p>
               <ul className="mt-1 text-[11px] text-slate-400 leading-relaxed list-disc pl-4">
-                <li>장년 예배는 <b className="text-slate-500">섬기는 사람들</b>, 교회학교는 <b className="text-slate-500">교사 소개</b>, 청년부·소그룹은 <b className="text-slate-500">리더 소개</b>를 골라 보세요.</li>
-                <li>아무것도 고르지 않으면 <b className="text-slate-500">섬기는 사람들 1번</b>이 나갑니다.</li>
-                <li>직접 만든 이미지는 <b className="text-slate-500">가로 1200 × 세로 630px</b>로 올려 주세요. 크기가 다르면 가운데 기준으로 잘려요.</li>
-                <li>카카오톡은 미리보기를 한동안 기억해서, 바꾼 이미지가 바로 안 보일 수 있어요.</li>
+                <li><span className="hidden sm:inline">장년 예배는 <b className="text-slate-500">섬기는 사람들</b>, 교회학교는 <b className="text-slate-500">교사 소개</b>, 청년부·소그룹은 <b className="text-slate-500">리더 소개</b>를 골라 보세요.</span><span className="sm:hidden">장년 <b className="text-slate-500">섬기는 사람들</b> · 교회학교 <b className="text-slate-500">교사</b> · 청년 <b className="text-slate-500">리더</b></span></li>
+                <li><span className="hidden sm:inline">아무것도 고르지 않으면 <b className="text-slate-500">섬기는 사람들 1번</b>이 나갑니다.</span><span className="sm:hidden">안 고르면 <b className="text-slate-500">섬기는 사람들 1번</b>이 나가요.</span></li>
+                <li><span className="hidden sm:inline">직접 만든 이미지는 <b className="text-slate-500">가로 1200 × 세로 630px</b>로 올려 주세요. 크기가 다르면 가운데 기준으로 잘려요.</span><span className="sm:hidden">직접 만들면 <b className="text-slate-500">1200×630px</b>로 올려 주세요.</span></li>
+                <li><span className="hidden sm:inline">카카오톡은 미리보기를 한동안 기억해서, 바꾼 이미지가 바로 안 보일 수 있어요.</span><span className="sm:hidden">카톡엔 바꾼 이미지가 늦게 보일 수 있어요.</span></li>
               </ul>
               <div className="mt-2.5">
                 <p className="text-[11px] font-bold text-slate-500 mb-1">부서명 (선택)</p>
@@ -4883,14 +5085,14 @@ export function AdminEditor() {
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <label
                 htmlFor="ministers-toggle"
-                className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${ministersEnabled
+                className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${ministersEnabled
                   ? "bg-blue-50/80 shadow-sm border border-blue-100"
                   : "bg-gray-100/70 border border-transparent"
                   }`}
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={`w-2 h-2 rounded-full transition-colors shrink-0 ${ministersEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
+                    className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${ministersEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
                       }`}
                   />
                   <span
@@ -4904,18 +5106,20 @@ export function AdminEditor() {
                   id="ministers-toggle"
                   checked={ministersEnabled}
                   onCheckedChange={setMinistersEnabled}
-                  className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                  className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
                 />
               </label>
 
-              <Button onClick={addMinister} variant="outline" className="rounded-full border-dashed border-2 px-6 border-blue-200 text-blue-600 hover:bg-blue-50 font-bold text-xs h-10 shrink-0">
+              <Button onClick={addMinister} variant="outline" className="max-sm:w-full rounded-full border-dashed border-2 px-6 border-blue-200 text-blue-600 hover:bg-blue-50 font-bold text-xs h-10 shrink-0 max-sm:w-full max-sm:h-11 max-sm:rounded-xl max-sm:shadow-none max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500">
                 <Plus className="w-4 h-4 mr-1.5" /> 부교역자 추가
               </Button>
             </div>
+            </MFold>
           </div>
 
           {/* ── 담임 목사 (별도 자리) ── */}
-          <div className="mb-5 p-4 rounded-[1.5rem] border-2 border-blue-100 bg-blue-50/40">
+          <MFold open={!isFolded("섬기시는분 안내 설정섬기시는")}>
+          <div className="mb-5 p-3 sm:p-4 rounded-2xl sm:rounded-[1.5rem] border-2 border-blue-100 bg-blue-50/40 max-sm:p-0 max-sm:bg-transparent max-sm:border-0 max-sm:rounded-none">
             <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
               <span className="text-sm font-extrabold text-blue-800 flex items-center gap-1.5">
                 <UserCheck className="w-4 h-4" /> 담임 목사
@@ -4928,7 +5132,7 @@ export function AdminEditor() {
                   id="senior-pastor-toggle"
                   checked={seniorPastorEnabled}
                   onCheckedChange={setSeniorPastorEnabled}
-                  className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300"
+                  className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
                 />
               </label>
             </div>
@@ -5017,9 +5221,9 @@ export function AdminEditor() {
           {/* ── 부교역자 · 섬기는 분 리스트 ── */}
           <p className="text-xs font-extrabold text-slate-500 mb-2">부교역자 · 섬기는 분</p>
           {ministersEnabled && (
-          <div className="space-y-3">
+          <div className="space-y-3 max-sm:space-y-5">
             {ministers.map((minister, index) => (
-              <div key={minister.id} className={`p-4 bg-slate-50/80 rounded-[1.5rem] border hover:bg-white hover:shadow-md transition-all ${(minister as any).hidden ? "border-dashed border-slate-300" : "border-slate-100"}`}>
+              <div key={minister.id} className={`p-3 sm:p-4 bg-slate-50/80 rounded-2xl sm:rounded-[1.5rem] border max-sm:p-0 max-sm:pt-3 max-sm:!bg-transparent max-sm:border-0 max-sm:border-t max-sm:!border-gray-100 max-sm:rounded-none max-sm:!shadow-none hover:bg-white hover:shadow-md transition-all ${(minister as any).hidden ? "border-dashed border-slate-300" : "border-slate-100"}`}>
                 <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
                   <h4 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
                     사역자 #{index + 1}
@@ -5148,7 +5352,7 @@ export function AdminEditor() {
                 <Textarea
                   value={(minister as any).description || ""}
                   onChange={(e) => updateMinister(minister.id, 'description', e.target.value)}
-                  placeholder="소개 문구 (선택, 예: 성도들을 섬기는 마음으로 매일을 살아갑니다)"
+                  placeholder={isMob ? "소개 문구 (선택)" : "소개 문구 (선택, 예: 성도들을 섬기는 마음으로 매일을 살아갑니다)"}
                   rows={2}
                   maxLength={80}
                   className="col-span-2 sm:col-span-1 sm:col-start-2 rounded-xl border-slate-200 bg-white text-sm font-medium resize-none"
@@ -5159,30 +5363,34 @@ export function AdminEditor() {
             ))}
           </div>
           )}
+          </MFold>
         </Card>
 
         {/* 담임목사 인사말(스탠다드 요금제 이상). 이름/사진은 위 "담임 목사" 자리를 그대로
             재사용한다 - 여기서는 인사말 문구/내용/연락처/이메일만 별도로 관리. */}
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-                <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0" /> 담임목사 인사말
-              {stampB(['greeting','contact'])}</h2>
+              <h2 onClick={() => toggleFold("담임목사 인사말")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0" /> 담임목사 인사말
+              <FoldChev open={!isFolded("담임목사 인사말")} />{stampB(['greeting','contact'])}</h2>
+              <MFold open={!isFolded("담임목사 인사말")} block>
               <p className="text-xs text-slate-400 mt-1.5 font-medium leading-relaxed">
-                성도 화면 <b>메뉴 &gt; 담임목사 인사말</b>에 표시돼요. 사진·이름은 위 "담임 목사" 정보를 그대로 가져다 써요.
+                <span className="hidden sm:inline">성도 화면 <b>메뉴 &gt; 담임목사 인사말</b>에 표시돼요. 사진·이름은 위 "담임 목사" 정보를 그대로 가져다 써요.</span><span className="sm:hidden"><b>메뉴 &gt; 담임목사 인사말</b>에 나와요.</span>
               </p>
+              </MFold>
             </div>
 
+            <MFold open={!isFolded("담임목사 인사말")}>
             <label
               htmlFor="pastor-greeting-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none self-start ${pastorGreetingEnabled
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none self-start ${pastorGreetingEnabled
                 ? "bg-blue-50/80 shadow-sm border border-blue-100"
                 : "bg-gray-100/70 border border-transparent"
                 }`}
             >
               <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${pastorGreetingEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
+                <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${pastorGreetingEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
                 <span className={`text-xs font-bold transition-colors whitespace-nowrap ${pastorGreetingEnabled ? "text-blue-700" : "text-gray-500"}`}>
                   {pastorGreetingEnabled ? "주보에 표시 중" : "주보에서 숨김"}
                 </span>
@@ -5191,13 +5399,15 @@ export function AdminEditor() {
                 id="pastor-greeting-toggle"
                 checked={pastorGreetingEnabled}
                 onCheckedChange={setPastorGreetingEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
+            </MFold>
           </div>
 
+          <MFold open={!isFolded("담임목사 인사말")}>
           {pastorGreetingEnabled && (
-          <div className="space-y-4">
+          <div className="space-y-4 max-sm:space-y-6">
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1.5">인사말 문구 (볼드체로 표시돼요)</label>
               <Input
@@ -5219,7 +5429,7 @@ export function AdminEditor() {
               <p className="text-[11px] text-slate-400 font-medium text-right mt-1">{pastorGreeting.content.length} / 500자</p>
             </div>
 
-            <div className="p-4 rounded-[1.5rem] border border-slate-100 bg-slate-50/80 space-y-3">
+            <div className="p-3 sm:p-4 rounded-2xl sm:rounded-[1.5rem] border border-slate-100 bg-slate-50/80 space-y-3 max-sm:p-0 max-sm:bg-transparent max-sm:border-0 max-sm:rounded-none">
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <span className="text-xs font-extrabold text-slate-600">연락처 표시</span>
                 <label htmlFor="pastor-phone-toggle" className="flex items-center gap-2 cursor-pointer select-none">
@@ -5230,7 +5440,7 @@ export function AdminEditor() {
                     id="pastor-phone-toggle"
                     checked={pastorGreeting.phoneSectionEnabled}
                     onCheckedChange={(v) => updatePastorGreeting("phoneSectionEnabled", v)}
-                    className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300"
+                    className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
                   />
                 </label>
               </div>
@@ -5259,7 +5469,7 @@ export function AdminEditor() {
                         checked={pastorGreeting.personalPhoneHidden}
                         onCheckedChange={(v) => updatePastorGreeting("personalPhoneHidden", !!v)}
                       />
-                      <span className="text-[11px] font-bold text-slate-400">개인 전화번호 미표시하기 (체크하면 성도 화면에 숨겨져요)</span>
+                      <span className="text-[11px] font-bold text-slate-400"><span className="hidden sm:inline">개인 전화번호 미표시하기 (체크하면 성도 화면에 숨겨져요)</span><span className="sm:hidden">전화번호 성도 화면에서 숨기기</span></span>
                     </label>
                   </div>
                 </div>
@@ -5278,35 +5488,39 @@ export function AdminEditor() {
             </div>
           </div>
           )}
+          </MFold>
         </Card>
 
         {/* 중직자(장로/권사/안수집사 등) 소개 - 부교역자와 별개 리스트. 연락처/소개글 없이
             사진·직위·이름·담당만 관리한다. 메뉴 > 섬기시는 분 > 중직자 화면에 표시. */}
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-                <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0" /> 중직자 소개
-              {stampB('officers')}</h2>
+              <h2 onClick={() => toggleFold("중직자 소개")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0" /> 중직자 소개
+              <FoldChev open={!isFolded("중직자 소개")} />{stampB('officers')}</h2>
+              <MFold open={!isFolded("중직자 소개")} block>
               <p className="text-xs text-slate-400 mt-1.5 font-medium leading-relaxed">
-                성도 화면 우측 상단 <b>메뉴 &gt; 섬기시는 분 &gt; 중직자</b> 화면에 표시돼요. 시무 장로·권사·안수집사 등을 소개할 때 써보세요.
+                <span className="hidden sm:inline">성도 화면 우측 상단 <b>메뉴 &gt; 섬기시는 분 &gt; 중직자</b> 화면에 표시돼요. 시무 장로·권사·안수집사 등을 소개할 때 써보세요.</span><span className="sm:hidden"><b>메뉴 &gt; 섬기시는 분 &gt; 중직자</b>에 나와요.</span>
               </p>
               <p className="text-[11px] text-blue-500 mt-1 font-bold leading-relaxed flex items-center gap-1">
                 <ImageIcon className="w-3 h-3 shrink-0" /> 사진은 세로형(3:4)이 잘 어울려요 · 최소 600×800px 권장
               </p>
+              </MFold>
             </div>
 
+            <MFold open={!isFolded("중직자 소개")}>
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <label
                 htmlFor="officers-toggle"
-                className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${officersEnabled
+                className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${officersEnabled
                   ? "bg-blue-50/80 shadow-sm border border-blue-100"
                   : "bg-gray-100/70 border border-transparent"
                   }`}
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={`w-2 h-2 rounded-full transition-colors shrink-0 ${officersEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
+                    className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${officersEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
                       }`}
                   />
                   <span
@@ -5320,20 +5534,22 @@ export function AdminEditor() {
                   id="officers-toggle"
                   checked={officersEnabled}
                   onCheckedChange={setOfficersEnabled}
-                  className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                  className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
                 />
               </label>
 
-              <Button onClick={addOfficer} variant="outline" className="rounded-full border-dashed border-2 px-6 border-blue-200 text-blue-600 hover:bg-blue-50 font-bold text-xs h-10 shrink-0">
+              <Button onClick={addOfficer} variant="outline" className="max-sm:w-full rounded-full border-dashed border-2 px-6 border-blue-200 text-blue-600 hover:bg-blue-50 font-bold text-xs h-10 shrink-0 max-sm:w-full max-sm:h-11 max-sm:rounded-xl max-sm:shadow-none max-sm:!border-0 max-sm:!bg-gray-100 max-sm:!text-gray-800 max-sm:font-semibold max-sm:active:!bg-gray-200 max-sm:[&_svg]:text-gray-500">
                 <Plus className="w-4 h-4 mr-1.5" /> 중직자 추가
               </Button>
             </div>
+            </MFold>
           </div>
 
+          <MFold open={!isFolded("중직자 소개")}>
           {officersEnabled && (
-          <div className="space-y-3">
+          <div className="space-y-3 max-sm:space-y-5">
             {officers.map((officer, index) => (
-              <div key={officer.id} className="p-4 bg-slate-50/80 rounded-[1.5rem] border border-slate-100 hover:bg-white hover:shadow-md transition-all">
+              <div key={officer.id} className="p-3 sm:p-4 bg-slate-50/80 rounded-2xl sm:rounded-[1.5rem] border border-slate-100 max-sm:p-0 max-sm:pt-3 max-sm:!bg-transparent max-sm:border-0 max-sm:border-t max-sm:!border-gray-100 max-sm:rounded-none max-sm:!shadow-none hover:bg-white hover:shadow-md transition-all">
                 <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
                   <h4 className="font-extrabold text-slate-800 text-sm">중직자 #{index + 1}</h4>
                   <Button
@@ -5404,19 +5620,22 @@ export function AdminEditor() {
             ))}
           </div>
           )}
+          </MFold>
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0 flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-                  <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0" /> 오시는 길
-                {stampB('address')}</h2>
+                <h2 onClick={() => toggleFold("오시는 길")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+                  <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0" /> 오시는 길
+                <FoldChev open={!isFolded("오시는 길")} />{stampB('address')}</h2>
+                <MFold open={!isFolded("오시는 길")} block>
                 <p className="text-xs text-slate-400 mt-1.5 font-medium leading-relaxed">위치 안내 이미지를 올리면 주보에 그대로 표시돼요.</p>
                 <p className="text-[11px] text-blue-500 mt-1 font-bold leading-relaxed flex items-center gap-1">
-                  <ImageIcon className="w-3 h-3 shrink-0" /> 권장 크기: 가로·세로 중 긴 쪽 기준 최소 720px 이상
+                  <ImageIcon className="w-3 h-3 shrink-0" /> <span className="hidden sm:inline">권장 크기: 가로·세로 중 긴 쪽 기준 최소 720px 이상</span><span className="sm:hidden">긴 쪽 720px 이상 권장</span>
                 </p>
+                </MFold>
               </div>
 
               <Popover>
@@ -5436,16 +5655,17 @@ export function AdminEditor() {
               </Popover>
             </div>
 
+            <MFold open={!isFolded("오시는 길")}>
             <label
               htmlFor="address-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none self-start ${addressEnabled
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none self-start ${addressEnabled
                 ? "bg-blue-50/80 shadow-sm border border-blue-100"
                 : "bg-gray-100/70 border border-transparent"
                 }`}
             >
               <div className="flex items-center gap-2">
                 <span
-                  className={`w-2 h-2 rounded-full transition-colors shrink-0 ${addressEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
+                  className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${addressEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
                     }`}
                 />
                 <span
@@ -5459,11 +5679,13 @@ export function AdminEditor() {
                 id="address-toggle"
                 checked={addressEnabled}
                 onCheckedChange={setAddressEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
+            </MFold>
           </div>
 
+          <MFold open={!isFolded("오시는 길")}>
           {addressEnabled && (
             <div className="flex flex-col md:flex-row md:items-start gap-3 md:gap-4">
               {/* 이미지 업로드/미리보기 - 모바일은 하단(기존과 동일), PC는 좌측 4:3 고정폭 */}
@@ -5525,7 +5747,7 @@ export function AdminEditor() {
                   >
                     <ImageIcon className="w-6 h-6" />
                     <span className="text-xs font-bold">위치 안내 이미지 업로드</span>
-                    <span className="text-[10px] text-blue-400 text-center px-2">네이버 지도 캡처, 오시는 길 안내도 등 · 최소 720px 권장</span>
+                    <span className="text-[10px] text-blue-400 text-center px-2"><span className="hidden sm:inline">네이버 지도 캡처, 오시는 길 안내도 등 · 최소 720px 권장</span><span className="sm:hidden">지도 캡처 등 · 720px 이상</span></span>
                   </button>
                 )}
               </div>
@@ -5552,32 +5774,36 @@ export function AdminEditor() {
               </div>
             </div>
           )}
+          </MFold>
         </Card>
 
         {/* 교회 SNS · 유튜브 - 메뉴 > 교회 SNS·유튜브 화면에 쓰인다. 각 링크는 비워두면
             그 항목만 안 보이고, 유튜브는 oEmbed로 채널 썸네일을 못 가져오기 때문에
             썸네일만 관리자가 직접 올리고 채널명은 서버에서 자동으로 가져온다. */}
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 relative overflow-hidden">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5 relative overflow-hidden">
           <div className="flex flex-col gap-3 mb-4">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-                <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0" /> 교회 SNS · 유튜브
-              {stampB('sns')}</h2>
+              <h2 onClick={() => toggleFold("교회 SNS ·")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-y-2 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0" /> 교회 SNS · 유튜브
+              <FoldChev open={!isFolded("교회 SNS ·")} />{stampB('sns')}</h2>
+              <MFold open={!isFolded("교회 SNS ·")} block>
               <p className="text-xs text-slate-400 mt-1.5 font-medium leading-relaxed">
-                성도 화면 우측 상단 <b>메뉴 &gt; 교회 SNS·유튜브</b> 화면에 표시돼요. 비워두면 그 항목만 안 보여요.
+                <span className="hidden sm:inline">성도 화면 우측 상단 <b>메뉴 &gt; 교회 SNS·유튜브</b> 화면에 표시돼요. 비워두면 그 항목만 안 보여요.</span><span className="sm:hidden"><b>메뉴 &gt; 교회 SNS·유튜브</b>에 나와요. 빈 칸은 안 보여요.</span>
               </p>
+              </MFold>
             </div>
 
+            <MFold open={!isFolded("교회 SNS ·")}>
             <label
               htmlFor="sns-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none self-start ${snsEnabled
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none self-start ${snsEnabled
                 ? "bg-blue-50/80 shadow-sm border border-blue-100"
                 : "bg-gray-100/70 border border-transparent"
                 }`}
             >
               <div className="flex items-center gap-2">
                 <span
-                  className={`w-2 h-2 rounded-full transition-colors shrink-0 ${snsEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
+                  className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${snsEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"
                     }`}
                 />
                 <span
@@ -5591,11 +5817,13 @@ export function AdminEditor() {
                 id="sns-toggle"
                 checked={snsEnabled}
                 onCheckedChange={setSnsEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
+            </MFold>
           </div>
 
+          <MFold open={!isFolded("교회 SNS ·")}>
           {snsEnabled && (
             <div className="space-y-5">
               <div className="space-y-2.5">
@@ -5714,7 +5942,7 @@ export function AdminEditor() {
                       <p className="text-[11px] font-medium text-slate-400 leading-relaxed pl-1">
                         {fetchingChannelName
                           ? "채널명 불러오는 중..."
-                          : "링크 입력 후 다른 곳을 누르면 채널명을 자동으로 가져와요. 썸네일은 직접 올려주세요."}
+                          : <><span className="hidden sm:inline">링크 입력 후 다른 곳을 누르면 채널명을 자동으로 가져와요. 썸네일은 직접 올려주세요.</span><span className="sm:hidden">채널명은 자동, 썸네일은 직접 올려요.</span></>}
                       </p>
                     </div>
                   </div>
@@ -5722,27 +5950,28 @@ export function AdminEditor() {
               </div>
             </div>
           )}
+          </MFold>
         </Card>
       </div>
       </TierGate>
       )}
 
       {activeTab === "sharing" && (
-      <div className="container mx-auto px-4 py-6 max-w-4xl space-y-5">
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
+      <div className="container mx-auto px-0 py-2 sm:px-4 sm:py-6 max-w-4xl space-y-2 sm:space-y-5">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
-            <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-              <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0" /> 말씀 적용 질문
-            </h2>
+            <h2 onClick={() => toggleFold("말씀 적용 질문")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0" /> 말씀 적용 질문
+            <FoldChev open={!isFolded("말씀 적용 질문")} /></h2>
             <label
               htmlFor="sharing-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${sharingEnabled
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${sharingEnabled
                 ? "bg-blue-50/80 shadow-sm border border-blue-100"
                 : "bg-gray-100/70 border border-transparent"
                 }`}
             >
               <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${sharingEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
+                <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${sharingEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
                 <span className={`text-xs font-bold transition-colors whitespace-nowrap ${sharingEnabled ? "text-blue-700" : "text-gray-500"}`}>
                   {sharingEnabled ? "노출 중" : "노출 안 함"}
                 </span>
@@ -5751,16 +5980,17 @@ export function AdminEditor() {
                 id="sharing-toggle"
                 checked={sharingEnabled}
                 onCheckedChange={setSharingEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
           </div>
+          <MFold open={!isFolded("말씀 적용 질문")}>
           <p className="text-xs text-slate-400 mb-4 font-medium leading-relaxed">
-            셀모임·구역모임·소그룹 등 나눔 시간에 쓸 말씀 적용 질문이에요. 성도 화면의 "섬기는 사람들" 바로 위에 표시됩니다.
+            <span className="hidden sm:inline">셀모임·구역모임·소그룹 등 나눔 시간에 쓸 말씀 적용 질문이에요. 성도 화면의 "섬기는 사람들" 바로 위에 표시됩니다.</span><span className="sm:hidden">나눔 질문이에요. "섬기는 사람들" 위에 나와요.</span>
           </p>
 
           {/* 새 질문 추가 폼 */}
-          <div className="space-y-3 p-4 bg-slate-50/70 rounded-2xl border border-slate-100">
+          <div className="space-y-3 max-sm:space-y-6 p-4 bg-slate-50/70 rounded-2xl border border-slate-100 max-sm:p-0 max-sm:bg-transparent max-sm:border-0 max-sm:rounded-none">
             <div>
               <Label className="text-xs font-bold text-slate-600 mb-1.5 block">질문 제목</Label>
               <Input
@@ -5899,26 +6129,27 @@ export function AdminEditor() {
               ))}
             </div>
           )}
+          </MFold>
         </Card>
 
         {/* 목회 칼럼(프로 요금제 이상, 이미지는 올인원 이상) - 주보와 무관하게 authorId별로
             누적되는 별도 컬렉션(pastoralColumns). 여기서 추가/수정/삭제는 "저장하기"/"발행하기"
             버튼과 무관하게 즉시 Firestore에 반영된다. */}
         <TierGate ok={hasStandardOrAbove} tierLabel="스탠다드" compact>
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
-            <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-              <div className="w-2.5 h-8 bg-emerald-500 rounded-full shrink-0" /> 목회 칼럼
-            </h2>
+            <h2 onClick={() => toggleFold("목회 칼럼")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-emerald-500 rounded-full shrink-0" /> 목회 칼럼
+            <FoldChev open={!isFolded("목회 칼럼")} /></h2>
             <label
               htmlFor="pastoral-columns-toggle"
-              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none shrink-0 ${pastoralColumnsEnabled
+              className={`flex items-center gap-3 py-2 px-4 rounded-full transition-all duration-300 cursor-pointer select-none max-sm:w-full max-sm:self-stretch max-sm:justify-between max-sm:rounded-xl max-sm:px-3.5 max-sm:py-2.5 max-sm:!bg-gray-50 max-sm:!border-0 max-sm:!shadow-none shrink-0 ${pastoralColumnsEnabled
                 ? "bg-blue-50/80 shadow-sm border border-blue-100"
                 : "bg-gray-100/70 border border-transparent"
                 }`}
             >
               <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full transition-colors shrink-0 ${pastoralColumnsEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
+                <span className={`max-sm:hidden w-2 h-2 rounded-full transition-colors shrink-0 ${pastoralColumnsEnabled ? "bg-blue-600 animate-pulse" : "bg-gray-400"}`} />
                 <span className={`text-xs font-bold transition-colors whitespace-nowrap ${pastoralColumnsEnabled ? "text-blue-700" : "text-gray-500"}`}>
                   {pastoralColumnsEnabled ? "주보에 표시 중" : "주보에서 숨김"}
                 </span>
@@ -5927,22 +6158,23 @@ export function AdminEditor() {
                 id="pastoral-columns-toggle"
                 checked={pastoralColumnsEnabled}
                 onCheckedChange={setPastoralColumnsEnabled}
-                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200"
+                className="data-[state=checked]:bg-blue-600 data-[state=unchecked]:bg-gray-300 transition-colors duration-200 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
               />
             </label>
           </div>
+          <MFold open={!isFolded("목회 칼럼")}>
           <p className="text-xs text-slate-400 mb-1 font-medium leading-relaxed">
-            성도 화면 하단과 <b>메뉴 &gt; 목회 칼럼</b>에 표시돼요. 이번 주보 발행과 무관하게, 등록하는 즉시 저장돼요.
+            <span className="hidden sm:inline">성도 화면 하단과 <b>메뉴 &gt; 목회 칼럼</b>에 표시돼요. 이번 주보 발행과 무관하게, 등록하는 즉시 저장돼요.</span><span className="sm:hidden"><b>메뉴 &gt; 목회 칼럼</b>에 나와요. 등록 즉시 저장돼요.</span>
           </p>
           {!hasAllInOne && (
             <p className="text-[11px] text-indigo-500 font-semibold mt-2 leading-relaxed flex items-start gap-1.5">
               <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              이미지 첨부는 {getPlanTierMeta("allinone").label} 요금제부터 가능해요. 지금은 텍스트만 표시돼요.
+              <span className="hidden sm:inline">이미지 첨부는 {getPlanTierMeta("allinone").label} 요금제부터 가능해요. 지금은 텍스트만 표시돼요.</span><span className="sm:hidden">이미지는 {getPlanTierMeta("allinone").label} 요금제부터예요.</span>
             </p>
           )}
 
           {/* 작성/수정 폼 */}
-          <div className="mt-4 p-4 rounded-[1.5rem] border border-slate-100 bg-slate-50/80 space-y-3">
+          <div className="mt-4 p-3 sm:p-4 rounded-2xl sm:rounded-[1.5rem] border border-slate-100 bg-slate-50/80 space-y-3 max-sm:p-0 max-sm:pt-4 max-sm:bg-transparent max-sm:border-0 max-sm:border-t max-sm:border-gray-100 max-sm:rounded-none">
             <p className="text-xs font-extrabold text-slate-600">{editingColumnId ? "칼럼 수정" : "새 칼럼 작성"}</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <DatePickerField
@@ -6043,20 +6275,21 @@ export function AdminEditor() {
               ))
             )}
           </div>
+          </MFold>
         </Card>
         </TierGate>
       </div>
       )}
 
       {activeTab === "design" && (
-      <div className="container mx-auto px-4 py-6 max-w-5xl">
+      <div className="container mx-auto px-0 py-2 sm:px-4 sm:py-6 max-w-5xl">
         <div className="flex flex-col lg:flex-row gap-5 lg:items-start">
           {/* 왼쪽: 템플릿 선택 */}
-          <Card className="flex-1 min-w-0 p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
+          <Card className="flex-1 min-w-0 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
             <div className="flex items-start justify-between gap-3 flex-wrap">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-slate-800">
-                <div className="w-2.5 h-8 bg-purple-500 rounded-full shrink-0" /> 커스텀 디자인
-              </h2>
+              <h2 onClick={() => toggleFold("커스텀 디자인")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-purple-500 rounded-full shrink-0" /> 커스텀 디자인
+              <FoldChev open={!isFolded("커스텀 디자인")} /></h2>
               <a
                 href="https://bulletin.stayon-platform.com/pricing"
                 target="_blank"
@@ -6066,16 +6299,17 @@ export function AdminEditor() {
                 요금제 보기 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
+            <MFold open={!isFolded("커스텀 디자인")}>
             <p className="text-xs text-slate-400 mt-1.5 mb-4 font-medium leading-relaxed">
-              디자인을 고르면 성도들이 보는 주보 화면 전체 모습이 바뀌어요. 오른쪽 휴대폰 화면에서 예시 주보로 미리 볼 수 있어요.
-              (입력해두신 내용은 그대로, 겉모습만 바뀝니다.)
+              <span className="hidden sm:inline">디자인을 고르면 성도들이 보는 주보 화면 전체 모습이 바뀌어요. 오른쪽 휴대폰 화면에서 예시 주보로 미리 볼 수 있어요.
+              (입력해두신 내용은 그대로, 겉모습만 바뀝니다.)</span><span className="sm:hidden">내용은 그대로, 겉모습만 바뀌어요.</span>
             </p>
 
             <p className="text-[11px] text-purple-600/90 font-medium mt-3 mb-3 leading-relaxed flex items-start gap-1.5">
               <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               {customDesignFreePeriod
-                ? '커스텀 디자인은 원래 프로 요금제 전용이지만, 지금은 오픈 기간이라 모든 디자인을 무료로 쓸 수 있어요. 유료화 이후 프로 요금제가 아니면 성도 화면은 자동으로 "기본" 디자인으로 표시돼요.'
-                : '"기본"은 언제나 무료예요. 그 외 디자인은 프로 요금제 전용이며, 프로 요금제 사용 시 적용할 수 있어요.'}
+                ? <><span className="hidden sm:inline">커스텀 디자인은 원래 프로 요금제 전용이지만, 지금은 오픈 기간이라 모든 디자인을 무료로 쓸 수 있어요. 유료화 이후 프로 요금제가 아니면 성도 화면은 자동으로 "기본" 디자인으로 표시돼요.</span><span className="sm:hidden">지금은 오픈 기간이라 모든 디자인 무료예요.</span></>
+                : <><span className="hidden sm:inline">"기본"은 언제나 무료예요. 그 외 디자인은 프로 요금제 전용이며, 프로 요금제 사용 시 적용할 수 있어요.</span><span className="sm:hidden">"기본" 외 디자인은 프로 요금제 전용이에요.</span></>}
             </p>
 
             <div className="space-y-3">
@@ -6137,9 +6371,10 @@ export function AdminEditor() {
             {!isTemplateUnlocked(bulletinTemplate) && (
               <p className="text-[11px] text-amber-600 font-semibold mt-3 leading-relaxed flex items-start gap-1.5">
                 <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                지금 고른 디자인은 프로 요금제 전용이에요. 이대로 두면 성도 화면은 "기본" 디자인으로 표시됩니다.
+                <span className="hidden sm:inline">지금 고른 디자인은 프로 요금제 전용이에요. 이대로 두면 성도 화면은 "기본" 디자인으로 표시됩니다.</span><span className="sm:hidden">프로 전용이라 성도 화면엔 "기본"으로 나와요.</span>
               </p>
             )}
+            </MFold>
           </Card>
 
           {/* 오른쪽: 아이폰 미리보기 (데스크톱은 스크롤 따라오는 sticky, 모바일은 아래에 표시) */}
@@ -6216,29 +6451,32 @@ export function AdminEditor() {
 
       {activeTab === "cover" && (
       <TierGate ok={hasStandardOrAbove} tierLabel="스탠다드">
-      <div className="container mx-auto px-4 py-6 max-w-4xl">
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5">
+      <div className="container mx-auto px-0 py-2 sm:px-4 sm:py-6 max-w-4xl">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
-                <div className="w-2.5 h-8 bg-emerald-500 rounded-full shrink-0" /> 검색엔진 노출
-              </h2>
+              <h2 onClick={() => toggleFold("검색엔진 노출")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-gray-800 max-sm:cursor-pointer max-sm:select-none">
+                <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-emerald-500 rounded-full shrink-0" /> 검색엔진 노출
+              <FoldChev open={!isFolded("검색엔진 노출")} /></h2>
+              <MFold open={!isFolded("검색엔진 노출")} block>
               <p className="text-xs text-gray-500 mt-1.5 leading-relaxed">
-                켜면 우리 교회 주보 링크가 구글, 네이버 검색결과에 나올 수 있어요. 기본값은 꺼짐이고,
-                꺼져 있으면 링크를 아는 사람만 볼 수 있어요. 주보에 외부 공개를 원치 않는 내용이 들어갈 수 있으니, 신중하게 켜주세요.
+                <span className="hidden sm:inline">켜면 우리 교회 주보 링크가 구글, 네이버 검색결과에 나올 수 있어요. 기본값은 꺼짐이고,
+                꺼져 있으면 링크를 아는 사람만 볼 수 있어요. 주보에 외부 공개를 원치 않는 내용이 들어갈 수 있으니, 신중하게 켜주세요.</span><span className="sm:hidden">켜면 구글·네이버 검색에 나와요. 신중하게 켜 주세요.</span>
               </p>
+              </MFold>
             </div>
             <Switch
               checked={bulletinSearchable}
               onCheckedChange={handleToggleBulletinSearchable}
               disabled={bulletinSearchableSaving}
-              className="shrink-0 mt-1"
+              className="shrink-0 mt-1 max-sm:h-6 max-sm:w-11 max-sm:[&>span]:size-5 max-sm:[&>span]:!bg-white max-sm:[&>span]:shadow max-sm:data-[state=unchecked]:!bg-gray-300"
             />
           </div>
+          <MFold open={!isFolded("검색엔진 노출")}>
           {bulletinSearchable && (
             <p className="text-[11px] text-emerald-600/90 font-medium mt-3 leading-relaxed flex items-start gap-1.5">
               <Search className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              검색엔진에 실제로 반영되기까지는 며칠에서 몇 주가 걸릴 수 있어요.
+              <span className="hidden sm:inline">검색엔진에 실제로 반영되기까지는 며칠에서 몇 주가 걸릴 수 있어요.</span><span className="sm:hidden">검색 반영까지 며칠~몇 주 걸려요.</span>
             </p>
           )}
           {/* 교단 — 검색 결과에서 교회 이름 옆에 나오는 아이콘(파비콘). 운영자 /super에서 정하는 값과 같은 칸 */}
@@ -6250,23 +6488,27 @@ export function AdminEditor() {
               disabled={churchDenominationSaving}
             />
             <p className="text-[11px] text-slate-400 font-medium mt-1.5 leading-relaxed">
-              검색 결과에서 교회 이름 옆에 교단 마크가 아이콘으로 나와요. 선택하지 않으면 스테이온 기본 아이콘이 나와요.
+              <span className="hidden sm:inline">검색 결과에서 교회 이름 옆에 교단 마크가 아이콘으로 나와요. 선택하지 않으면 스테이온 기본 아이콘이 나와요.</span><span className="sm:hidden">검색 결과 교회 이름 옆에 나오는 아이콘이에요.</span>
             </p>
           </div>
+          </MFold>
         </Card>
 
-        <Card className="p-5 rounded-[1.75rem] border border-gray-200 bg-white shadow-xl shadow-blue-500/5 mt-4">
+        <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5 mt-4">
           <div className="mb-4">
-            <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
-              <div className="w-2.5 h-8 bg-blue-600 rounded-full shrink-0" /> 카카오톡 공유 이미지
+            <h2 onClick={() => toggleFold("카카오톡 공유 이미지")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-gray-800 max-sm:cursor-pointer max-sm:select-none">
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0" /> 카카오톡 공유 이미지
               <span className="text-[10px] font-black tracking-widest uppercase text-purple-600 bg-purple-100 px-2 py-0.5 rounded-full">BETA</span>
-            </h2>
+            <FoldChev open={!isFolded("카카오톡 공유 이미지")} /></h2>
+            <MFold open={!isFolded("카카오톡 공유 이미지")} block>
             <p className="text-xs text-gray-500 mt-1.5 leading-relaxed">
-              우리 교회 주보 링크를 카카오톡 등으로 공유했을 때 보이는 대표 이미지예요. 가로형 800×400px 비율로 저장되고,
-              어느 부분을 보여줄지는 이미지를 더블클릭해서 직접 조절할 수 있어요. 특정 주보가 아니라 우리 교회 링크 전체에 적용됩니다.
+              <span className="hidden sm:inline">우리 교회 주보 링크를 카카오톡 등으로 공유했을 때 보이는 대표 이미지예요. 가로형 800×400px 비율로 저장되고,
+              어느 부분을 보여줄지는 이미지를 더블클릭해서 직접 조절할 수 있어요. 특정 주보가 아니라 우리 교회 링크 전체에 적용됩니다.</span><span className="sm:hidden">카톡 공유 대표 이미지예요(800×400).</span>
             </p>
+            </MFold>
           </div>
 
+          <MFold open={!isFolded("카카오톡 공유 이미지")}>
           <input
             type="file"
             accept="image/png, image/jpeg, image/jpg, image/webp"
@@ -6280,7 +6522,7 @@ export function AdminEditor() {
           ) : coverEditorOpen && coverOriginal ? (
             <div className="space-y-4">
               <p className="text-xs font-bold text-blue-600 flex items-center gap-1.5">
-                <Move className="w-3.5 h-3.5" /> 이미지를 드래그해서 보여줄 부분을 조절하세요
+                <Move className="w-3.5 h-3.5" /> <span className="hidden sm:inline">이미지를 드래그해서 보여줄 부분을 조절하세요</span><span className="sm:hidden">드래그해서 위치 조절</span>
               </p>
               <div
                 ref={coverFrameRef}
@@ -6391,12 +6633,13 @@ export function AdminEditor() {
 
           <p className="text-[11px] text-purple-600/90 font-medium mt-3 leading-relaxed flex items-start gap-1.5">
             <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-            지금은 베타 기간이라 무료로 제공돼요. 정식 버전이 출시되면 요금제에 따라 유료로 바뀔 수 있어요.
+            <span className="hidden sm:inline">지금은 베타 기간이라 무료로 제공돼요. 정식 버전이 출시되면 요금제에 따라 유료로 바뀔 수 있어요.</span><span className="sm:hidden">베타 기간 무료 · 이후 유료 전환될 수 있어요.</span>
           </p>
           <p className="text-[11px] text-amber-600/90 font-medium mt-2 leading-relaxed flex items-start gap-1.5">
             <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-            카카오톡은 이미 공유된 적 있는 링크의 미리보기 이미지를 한동안 캐싱해요. 이미지를 바꿔도 예전에 보내둔 링크는 한동안 이전 모습으로 보일 수 있어요.
+            <span className="hidden sm:inline">카카오톡은 이미 공유된 적 있는 링크의 미리보기 이미지를 한동안 캐싱해요. 이미지를 바꿔도 예전에 보내둔 링크는 한동안 이전 모습으로 보일 수 있어요.</span><span className="sm:hidden">카톡엔 바꾼 이미지가 늦게 보일 수 있어요.</span>
           </p>
+          </MFold>
         </Card>
       </div>
       </TierGate>

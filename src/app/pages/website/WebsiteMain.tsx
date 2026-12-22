@@ -575,7 +575,7 @@ export function WebsiteMain() {
                         </div>
                     </div>
 
-                    <nav className="hidden md:flex items-center gap-1">
+                    <nav className="hidden lg:flex items-center gap-1 whitespace-nowrap">{/* (2026-12-19) 아이패드(세로 820px)에선 메뉴가 찌그러져 lg부터만 */}
                         <a href="#process" onClick={scrollToSection('process')} className="px-3.5 py-2.5 text-[14px] font-bold rounded-2xl text-[#4E5968] hover:bg-[#F9FAFB] hover:text-[#3182F6] transition-all">만드는 방법</a>
                         <a href="#features" onClick={scrollToSection('features')} className="px-3.5 py-2.5 text-[14px] font-bold rounded-2xl text-[#4E5968] hover:bg-[#F9FAFB] hover:text-[#3182F6] transition-all">서비스 특징</a>
                         <a href="#why" onClick={scrollToSection('why')} className="px-3.5 py-2.5 text-[14px] font-bold rounded-2xl text-[#4E5968] hover:bg-[#F9FAFB] hover:text-[#3182F6] transition-all">왜 필요한가?</a>
@@ -652,7 +652,7 @@ export function WebsiteMain() {
 
             {/* 모바일 전용 퀵 네비게이션 — PC 메뉴(nav, hidden md:flex)가 모바일에선 아예 안 보여서
                 섹션 이동 수단이 없었음. 같은 앵커 목록을 가로 스크롤 칩으로 노출 */}
-            <nav className="md:hidden sticky top-14 z-40 bg-white/95 backdrop-blur-xl border-b border-gray-100 overflow-x-auto no-scrollbar">
+            <nav className="lg:hidden sticky top-14 sm:top-[72px] z-40 bg-white/95 backdrop-blur-xl border-b border-gray-100 overflow-x-auto no-scrollbar">
                 <div className="flex gap-2 px-4 py-2.5 w-max">
                     {navItems.map((item) => (
                         <a

@@ -1,6 +1,7 @@
 import { HelpCircle, ShieldCheck, FileText, RefreshCcw, X } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
+import { PolicyBody, POLICY_FONT } from "../../pages/PolicyPage"; // (2026-12-18) 약관 본문 같이 씀
 
 export function Footer() {
   const navigate = useNavigate();
@@ -21,6 +22,7 @@ export function Footer() {
             <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-md bg-gray-900 flex items-center justify-center text-white font-black italic text-[10px] sm:text-[11px]">S</div>
             <span className="font-black text-gray-900 tracking-tighter text-[13px] sm:text-sm">STAYON</span>
           </div>
+          {/* (2026-12-18) PC 링크 줄: 버튼마다 12px(공통 버튼 글씨 16px이 먹고 있었음). 색 · 굵기는 그대로 */}
           {/* 휴대폰(2026-12-08): 회색 상자 4개가 투박해서 → 글자 링크 한 줄 + 고객지원 문의만 버튼 */}
           <div className="flex w-full items-center justify-between gap-2 sm:hidden">
             <div className="flex items-center text-[11.5px] font-medium text-gray-500">
@@ -35,16 +37,16 @@ export function Footer() {
             <HelpCircle className="w-3.5 h-3.5 text-blue-600" /> 고객지원 문의
           </button>
           <div className="hidden sm:flex sm:flex-wrap sm:items-center sm:gap-x-3.5 sm:gap-y-1 sm:text-[12px]">
-            <button onClick={() => setIsTermsModalOpen(true)} className="flex items-center gap-1 text-gray-600 font-semibold hover:text-blue-600">
+            <button onClick={() => setIsTermsModalOpen(true)} className="flex items-center gap-1 text-[12px] text-gray-600 font-semibold hover:text-blue-600">
               <FileText className="w-3 h-3" /> 이용약관
             </button>
-            <button onClick={() => setIsPrivacyModalOpen(true)} className="flex items-center gap-1 text-gray-600 font-semibold hover:text-blue-600">
+            <button onClick={() => setIsPrivacyModalOpen(true)} className="flex items-center gap-1 text-[12px] text-gray-600 font-semibold hover:text-blue-600">
               <ShieldCheck className="w-3 h-3" /> 개인정보처리방침
             </button>
-            <button onClick={() => navigate("/pricing#refund")} className="flex items-center gap-1 text-blue-600 font-bold hover:underline">
+            <button onClick={() => navigate("/pricing#refund")} className="flex items-center gap-1 text-[12px] text-blue-600 font-bold hover:underline">
               <RefreshCcw className="w-3 h-3" /> 환불 정책
             </button>
-            <button onClick={() => window.open(KAKAO_CHANNEL_URL, "_blank")} className="flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-blue-700 font-bold hover:bg-blue-100">
+            <button onClick={() => window.open(KAKAO_CHANNEL_URL, "_blank")} className="flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-[12px] text-blue-700 font-bold hover:bg-blue-100">
               <HelpCircle className="w-3 h-3" /> 고객지원 문의
             </button>
           </div>
@@ -104,55 +106,23 @@ function Sep() {
   return <span className="mx-1 sm:mx-1.5 text-gray-300">·</span>;
 }
 
-// 내부 컴포넌트: 이용약관 모달
-function TermsModal({ onClose }: { onClose: () => void }) {
+// (2026-12-18) 이용약관 · 개인정보처리방침 팝업 가독성 정리: 색 상자 없이 /terms · /privacy 화면과 같은 본문(PolicyBody)을 씀
+// → 팝업과 공개 페이지 문구가 늘 같음(예전 팝업엔 "토스페이먼츠"가 남아 있었고 구글 시트 연동 항목이 빠져 있었음)
+function PolicyModal({ title, kind, onClose }: { title: string; kind: "terms" | "privacy"; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-300">
-      <div className="bg-white rounded-[2rem] overflow-hidden max-w-xl w-full max-h-[82vh] shadow-[0_24px_50px_-12px_rgba(0,0,0,0.17)] animate-in zoom-in-95 duration-200 flex flex-col text-left border border-gray-50">
-        {/* 상단 헤더 영역 - 깔끔한 화이트 백그라운드 스티키 헤더 */}
-        <div className="p-7 pb-5 flex justify-between items-center border-b border-gray-100 bg-white">
-          <h3 className="text-xl font-black text-gray-900 tracking-tight">이용약관</h3>
-          <button onClick={onClose} className="p-2 hover:bg-gray-50 active:scale-95 rounded-full transition-all">
-            <X className="w-5 h-5 text-gray-400" />
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200 text-left" onClick={onClose}>
+      <div className="bg-white rounded-3xl overflow-hidden max-w-xl w-full max-h-[85vh] shadow-[0_24px_50px_-12px_rgba(0,0,0,0.2)] animate-in zoom-in-95 duration-200 flex flex-col" style={POLICY_FONT} onClick={(e) => e.stopPropagation()}>
+        <div className="px-6 sm:px-7 pt-5 pb-4 flex justify-between items-center border-b border-gray-100">
+          <h3 className="text-[17px] font-bold text-[#191F28] tracking-[-0.02em]">{title}</h3>
+          <button onClick={onClose} aria-label="닫기" className="p-2 -mr-2 hover:bg-gray-50 active:scale-95 rounded-full transition-all">
+            <X className="w-5 h-5 text-gray-500" />
           </button>
         </div>
-        
-        {/* 본문 스크롤 영역 - 카드형 그리드 배치와 토스 특유의 쾌적한 줄간격(leading-relaxed) 및 가독성 좋은 자모 폰트 세팅 */}
-        <div className="p-7 overflow-y-auto text-[13px] text-gray-600 leading-relaxed space-y-5 bg-white">
-          <section className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100/60">
-            <div className="inline-block px-2.5 py-0.5 bg-gray-200/60 text-gray-800 font-bold text-[10px] rounded-md mb-2">제 1 조</div>
-            <h4 className="font-bold text-gray-900 text-sm mb-1.5">목적</h4>
-            <p className="text-gray-600 font-medium">본 약관은 STAYON(이하 "회사")이 제공하는 스테이온 서비스 및 관련 제반 서비스의 이용과 관련하여 회사와 회원과의 권리, 의무 및 책임사항을 규정함을 목적으로 합니다.</p>
-          </section>
-          
-          <section className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100/60">
-            <div className="inline-block px-2.5 py-0.5 bg-gray-200/60 text-gray-800 font-bold text-[10px] rounded-md mb-2">제 2 조</div>
-            <h4 className="font-bold text-gray-900 text-sm mb-1.5">서비스의 제공 및 변경</h4>
-            <p className="text-gray-600 font-medium">회사는 주보 생성, 관리 및 디지털 콘텐츠 제공 서비스를 운영합니다. 회사는 기술적 사양의 변경 등의 경우에는 장차 체결되는 계약에 의해 제공할 서비스의 내용을 변경할 수 있습니다.</p>
-          </section>
-          
-          <section className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100/60">
-            <div className="inline-block px-2.5 py-0.5 bg-gray-200/60 text-gray-800 font-bold text-[10px] rounded-md mb-2">제 3 조</div>
-            <h4 className="font-bold text-gray-900 text-sm mb-1.5">이용계약의 체결</h4>
-            <p className="text-gray-600 font-medium">이용계약은 회원이 본 약관의 내용에 동의하고 이용신청을 하며, 회사가 이를 승낙함으로써 체결됩니다. 유료 서비스의 경우 결제가 완료된 시점부터 서비스 이용 권한이 부여됩니다.</p>
-          </section>
-          
-          <section className="bg-blue-50/60 p-4 rounded-2xl border border-blue-100/40">
-            <div className="inline-block px-2.5 py-0.5 bg-blue-100 text-blue-700 font-bold text-[10px] rounded-md mb-2">제 4 조</div>
-            <h4 className="font-bold text-blue-900 text-sm mb-1.5">청약철회 및 환불</h4>
-            <p className="text-gray-600 font-medium">회원은 전자상거래법 등 관련 법령에 따라 결제 후 7일 이내에 청약철회를 할 수 있습니다. 단, 디지털 콘텐츠 특성상 서비스를 이용(주보 생성 등)한 경우에는 청약철회가 제한될 수 있으며 자세한 사항은 별도의 '환불 정책'에 따릅니다.</p>
-          </section>
-
-          <section className="bg-emerald-50/60 p-4 rounded-2xl border border-emerald-100/40">
-            <div className="inline-block px-2.5 py-0.5 bg-emerald-100 text-emerald-700 font-bold text-[10px] rounded-md mb-2">제 5 조</div>
-            <h4 className="font-bold text-emerald-900 text-sm mb-1.5">정기결제</h4>
-            <p className="text-gray-600 font-medium">회원이 정기결제(월 자동결제) 플랜을 신청한 경우, 최초 결제일을 기준으로 매월 동일한 날짜에 등록된 결제수단으로 자동 결제됩니다. 해당 일자가 없는 달에는 말일에 결제됩니다. 회사는 결제 예정일 3일 전까지 결제 금액과 일자를 회원에게 안내합니다. 회원은 마이페이지에서 언제든지 정기결제를 해지할 수 있으며, 해지 시 다음 결제일부터 청구가 중단되고 이미 결제된 이용 기간은 만료일까지 정상적으로 이용할 수 있습니다. 결제 실패 시 회사는 일정 기간 재결제를 시도하며, 최종적으로 결제에 실패한 경우 서비스 이용이 일시 정지될 수 있습니다. 그 밖의 세부 사항은 별도의 '환불 정책'에 따릅니다.</p>
-          </section>
+        <div className="px-6 sm:px-7 py-5 overflow-y-auto">
+          <PolicyBody kind={kind} />
         </div>
-        
-        {/* 하단 버튼 영역 - 가볍고 세련된 토스 스타일의 밝은 회색 확인 버튼 탑재 */}
-        <div className="p-5 bg-white border-t border-gray-100 flex gap-2">
-          <button onClick={onClose} className="w-full py-4 bg-blue-600 hover:bg-gray-200 text-white font-bold text-sm rounded-2xl active:scale-[0.99] transition-all">
+        <div className="p-4 sm:p-5 border-t border-gray-100">
+          <button onClick={onClose} className="w-full h-11 bg-[#3182F6] hover:bg-[#1B64DA] text-white font-semibold text-[14px] rounded-2xl active:scale-[0.99] transition-colors">
             확인
           </button>
         </div>
@@ -161,57 +131,10 @@ function TermsModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-// 내부 컴포넌트: 개인정보처리방침 모달 (전체 UI 디자인 수정 완료)
+function TermsModal({ onClose }: { onClose: () => void }) {
+  return <PolicyModal title="이용약관" kind="terms" onClose={onClose} />;
+}
+
 function PrivacyModal({ onClose }: { onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-300 text-left">
-      <div className="bg-white rounded-[2rem] overflow-hidden max-w-xl w-full max-h-[82vh] shadow-[0_24px_50px_-12px_rgba(0,0,0,0.17)] animate-in zoom-in-95 duration-200 flex flex-col border border-gray-50">
-        {/* 상단 헤더 영역 */}
-        <div className="p-7 pb-5 flex justify-between items-center border-b border-gray-100 bg-white">
-          <h3 className="text-xl font-black text-gray-900 tracking-tight">개인정보처리방침</h3>
-          <button onClick={onClose} className="p-2 hover:bg-gray-50 active:scale-95 rounded-full transition-all">
-            <X className="w-5 h-5 text-gray-400" />
-          </button>
-        </div>
-        
-        {/* 본문 스크롤 영역 - 불필요한 밑줄 제거 및 은은한 인덱스 포인터 디자인 구현 */}
-        <div className="p-7 overflow-y-auto text-[13px] text-gray-600 leading-relaxed space-y-5 bg-white">
-          <section className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100/60">
-            <h4 className="font-bold text-gray-900 text-sm mb-2 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 bg-gray-400 rounded-full"></span> 1. 개인정보 수집항목
-            </h4>
-            <p className="text-gray-600 font-medium pl-3.5">회사는 회원가입 및 서비스 제공을 위해 이메일, 이름, 연락처, 결제정보 등을 수집할 수 있습니다.</p>
-          </section>
-          
-          <section className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100/60">
-            <h4 className="font-bold text-gray-900 text-sm mb-2 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 bg-gray-400 rounded-full"></span> 2. 개인정보 수집 목적
-            </h4>
-            <p className="text-gray-600 font-medium pl-3.5">수집된 정보는 회원 식별, 서비스 제공, 고객 문의 응대, 결제 처리 및 부정 이용 방지를 위해 사용됩니다.</p>
-          </section>
-          
-          <section className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100/60">
-            <h4 className="font-bold text-gray-900 text-sm mb-2 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 bg-gray-400 rounded-full"></span> 3. 개인정보의 보유 및 이용기간
-            </h4>
-            <p className="text-gray-600 font-medium pl-3.5">회사는 원칙적으로 개인정보 수집 및 이용목적이 달성된 후에는 해당 정보를 지체 없이 파기합니다. 단, 관계법령에 의해 보존할 필요가 있는 경우 해당 기간 동안 보관합니다.</p>
-          </section>
-          
-          <section className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100/60">
-            <h4 className="font-bold text-blue-600 text-sm mb-2 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 bg-blue-500 rounded-full"></span> 4. 개인정보의 제3자 제공
-            </h4>
-            <p className="text-gray-600 font-medium pl-3.5">회사는 회원의 동의 없이 개인정보를 외부에 제공하지 않습니다. 단, 결제 처리를 위해 PG사(토스페이먼츠 등)에 필요한 정보를 제공할 수 있습니다.</p>
-          </section>
-        </div>
-        
-        {/* 하단 버튼 영역 */}
-        <div className="p-5 bg-white border-t border-gray-100 flex gap-2">
-          <button onClick={onClose} className="w-full py-4 bg-blue-600 hover:bg-gray-200 text-white font-bold text-sm rounded-2xl active:scale-[0.99] transition-all">
-            닫기
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+  return <PolicyModal title="개인정보처리방침" kind="privacy" onClose={onClose} />;
 }

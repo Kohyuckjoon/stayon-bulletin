@@ -12,6 +12,7 @@ import { auth } from "../../firebase";
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
 import { clearLoginReturnTo, consumeLoginReturnTo } from "../../utils/loginReturn";
 import { isRemovedEmail, REMOVED_MSG } from "../../utils/removedAccount";
+import { applyKeepLogin, defaultKeepLogin, saveKeepLogin } from "../../utils/keepLogin";
 
 export function Login() {
   const navigate = useNavigate();
@@ -30,7 +31,7 @@ export function Login() {
   const [shown, setShown] = useState(false); // 들어올 때: 첫 그림 다음에 켜서 서서히 나타나게
   useEffect(() => { const r = requestAnimationFrame(() => setShown(true)); return () => cancelAnimationFrame(r); }, []);
   const leaveTo = (to: string) => { setLeaving(true); setTimeout(() => { navigate(to); window.scrollTo(0, 0); }, 380); };
-  const [keepLogin, setKeepLogin] = useState(false); // "로그인 상태 유지" 체크(화면 표시용 — 기존과 같이 동작은 연결 안 됨)
+  const [keepLogin, setKeepLogin] = useState(defaultKeepLogin); // "로그인 상태 유지" (2026-12-17 실제 연결): 처음 값은 휴대폰 켬 / PC 끔, 고른 적 있으면 그 값
   const [loginError, setLoginError] = useState("");
   const [resetMsg, setResetMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -42,6 +43,9 @@ export function Login() {
     setLoading(true);
     setLoginError("");
     try {
+      // (2026-12-17) 체크하면 브라우저를 닫아도 로그인 유지, 안 하면 탭을 닫으면 로그아웃
+      saveKeepLogin(keepLogin);
+      await applyKeepLogin().catch(() => {});
       const userCredential = await signInWithEmailAndPassword(
         auth, 
         formData.email.trim(), 

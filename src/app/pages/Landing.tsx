@@ -5,7 +5,8 @@ import { useNavigate } from "react-router";
 import { PromoPopup } from "../components/PromoPopup";
 import { auth, db } from "../../firebase";
 import { collection, query, orderBy, getDocs, doc, getDoc } from "firebase/firestore";
-import { signOut, onAuthStateChanged, setPersistence, browserSessionPersistence } from "firebase/auth";
+import { signOut, onAuthStateChanged } from "firebase/auth";
+import { applyKeepLogin } from "../../utils/keepLogin";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { AlertCircle } from 'lucide-react';
@@ -18,8 +19,9 @@ import { QuickMenu } from "../components/QuickMenu";
 import {
   Smartphone, TrendingDown, Clock, Edit, Sparkles, ChevronRight, ChevronLeft, MousePointerClick,
   QrCode, UserPlus, Rocket, HelpCircle, Plus, Minus, Monitor, BellRing, CreditCard, Building, MapPin,
-  Users, Lock, MessageCircle, Volume2, Megaphone, Briefcase, ExternalLink, X, BookOpen, ChevronDown, LogOut
+  Users, Lock, MessageCircle, Volume2, Megaphone, Briefcase, ExternalLink, X, BookOpen, ChevronDown, LogOut, Music
 } from "lucide-react";
+import { WORSHIP_ORIGIN } from "../../utils/worshipHost"; // 콘티온 소개 주소(2026-12-21 오픈)
 import {
   Dialog,
   DialogContent,
@@ -268,7 +270,7 @@ export function Landing() {
 
     const initAuthPersistence = async () => {
       try {
-        await setPersistence(auth, browserSessionPersistence);
+        await applyKeepLogin(); // (2026-12-17) "로그인 상태 유지" 선택대로(고른 적 없으면 기존처럼 탭 단위)
       } catch (error) {
         console.error("세션 유지 설정 에러:", error);
       }
@@ -492,7 +494,7 @@ export function Landing() {
   useEffect(() => {
     const initAuthPersistence = async () => {
       try {
-        await setPersistence(auth, browserSessionPersistence);
+        await applyKeepLogin(); // (2026-12-17) "로그인 상태 유지" 선택대로(고른 적 없으면 기존처럼 탭 단위)
       } catch (error) {
         console.error("세션 유지 설정 에러:", error);
       }
@@ -722,6 +724,15 @@ export function Landing() {
                 <Building className="w-4 h-4 text-slate-500" />
                 교회 홈페이지 제작
               </Button>
+              {/* 콘티온(찬양팀 악보 앱): 준비 중 해제(2026-12-21) — 누르면 콘티온 소개(worship 주소)를 새 탭으로. 넓은 화면(1536~)에서만 보임 */}
+              <Button
+                variant="ghost"
+                onClick={() => window.open(WORSHIP_ORIGIN, "_blank", "noopener")}
+                className="text-slate-700 font-bold hover:text-slate-900 hover:bg-transparent rounded-md px-3 hidden 2xl:flex items-center gap-1.5"
+              >
+                <Music className="w-4 h-4 text-slate-500" />
+                콘티온
+              </Button>
               {/* 준비 중일 때 쓰던 비활성(자물쇠) 버전
               <Button
                 variant="ghost"
@@ -766,6 +777,8 @@ export function Landing() {
                       { label: "블로그", icon: <span className="w-4 h-4 rounded-[4px] bg-[#03C75A] text-white text-[10px] font-black leading-none flex items-center justify-center">N</span>, tone: "dark" as const, onSelect: () => window.open(NAVER_BLOG_URL, "_blank", "noopener") },
                     ] : []),
                     { label: "공지사항", icon: <Megaphone className="w-4 h-4" />, tone: "dark" as const, onSelect: scrollToNotice },
+                    // 콘티온: 준비 중 해제(2026-12-21) — 콘티온 소개를 새 탭으로(넓은 화면 상단 메뉴와 같음)
+                    { label: "콘티온", icon: <Music className="w-4 h-4" />, tone: "dark" as const, onSelect: () => window.open(WORSHIP_ORIGIN, "_blank", "noopener") },
                   ]}
                 />
               )}
@@ -871,6 +884,13 @@ export function Landing() {
           >
             <Users className="w-4 h-4 text-indigo-600" /> 외부사역팀 섭외
           </button>
+          {/* 콘티온: 준비 중 해제(2026-12-21) — 콘티온 소개를 새 탭으로 */}
+          <button
+            onClick={() => window.open(WORSHIP_ORIGIN, "_blank", "noopener")}
+            className="flex items-center gap-1.5 shrink-0 bg-white border border-gray-100 px-4 py-2.5 rounded-full shadow-sm active:scale-95 transition-all text-sm font-black text-violet-600"
+          >
+            <Music className="w-4 h-4 text-violet-600" /> 콘티온
+          </button>
           {/* 사역자 청빙 메뉴 임시 비활성화 (요청에 따라 숨김)
           {jobBoardEnabled ? (
             <button
@@ -966,7 +986,7 @@ export function Landing() {
                   <img
                     src="/background_cover.jpg"
                     alt=""
-                    className="h-full w-auto max-w-none object-contain"
+                    className="h-full w-auto max-w-none object-contain max-sm:opacity-30" /* 모바일만 배경 연하게 (2026-12-17) */
                     style={{
                       maskImage: "linear-gradient(to right, transparent, black 12%, black 88%, transparent)",
                       WebkitMaskImage: "linear-gradient(to right, transparent, black 12%, black 88%, transparent)",
@@ -991,20 +1011,20 @@ export function Landing() {
                       인쇄비용과 수고는 줄이고,<br /> 성도들과의 소통은 더 편리하게 만듭니다.
                     </p>
 
-                    <div className="flex flex-col sm:flex-row items-center lg:items-start justify-center lg:justify-start gap-3">
+                    <div className="flex flex-col sm:flex-row items-center lg:items-start justify-center lg:justify-start gap-3 max-sm:flex-row max-sm:items-stretch max-sm:gap-2">
                       <button
                         onClick={() => window.open("https://bulletin.stayon-platform.com/view/8PmIDuDQXKfYp2zUj6sLX3uzMVt2", "_blank", "noopener,noreferrer")}
-                        className="group inline-flex items-center justify-center gap-2.5 bg-blue-600 hover:bg-blue-700 text-white font-black px-6 sm:px-7 py-2.5 sm:py-3 rounded-full shadow-[0_0_25px_rgba(37,99,235,0.4)] hover:shadow-[0_0_35px_rgba(37,99,235,0.55)] active:scale-95 transition-all text-sm sm:text-base w-full sm:w-auto"
+                        className="group inline-flex items-center justify-center gap-2.5 bg-blue-600 hover:bg-blue-700 text-white font-black px-6 sm:px-7 py-2.5 sm:py-3 rounded-full shadow-[0_0_25px_rgba(37,99,235,0.4)] hover:shadow-[0_0_35px_rgba(37,99,235,0.55)] active:scale-95 transition-all text-sm sm:text-base w-full sm:w-auto max-sm:flex-1 max-sm:min-w-0 max-sm:gap-1.5 max-sm:px-3 max-sm:h-12 max-sm:py-0"
                       >
-                        <Smartphone className="w-5 h-5 shrink-0 animate-bounce" />
-                        실제 주보 화면 지금 확인하기
-                        <ExternalLink className="w-4 h-4 shrink-0 opacity-90 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                        <Smartphone className="w-5 h-5 shrink-0 animate-bounce max-sm:w-4 max-sm:h-4" />
+                        <span className="hidden sm:inline">실제 주보 화면 지금 확인하기</span><span className="sm:hidden">샘플 주보 보기</span>
+                        <ExternalLink className="max-sm:hidden w-4 h-4 shrink-0 opacity-90 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
                       </button>
                       <button
                         onClick={() => goSoft("/signup")}
-                        className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 font-black px-6 sm:px-7 py-2.5 sm:py-3 rounded-full shadow-md border border-slate-200 active:scale-95 transition-all text-sm sm:text-base w-full sm:w-auto"
+                        className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 font-black px-6 sm:px-7 py-2.5 sm:py-3 rounded-full shadow-md border border-slate-200 active:scale-95 transition-all text-sm sm:text-base w-full sm:w-auto max-sm:flex-1 max-sm:min-w-0 max-sm:px-3 max-sm:h-12 max-sm:py-0"
                       >
-                        무료로 시작하기
+                        <span className="hidden sm:inline">무료로 시작하기</span><span className="sm:hidden">무료 체험</span>
                       </button>
                     </div>
                   </div>
@@ -1028,7 +1048,7 @@ export function Landing() {
                       <p className="hidden sm:block mt-3 text-sm sm:text-base text-slate-600 font-medium leading-relaxed break-keep">
                         수백만 원짜리 교회 홈페이지, 이제 커피값이면 됩니다.<br className="hidden sm:block" /> 빈칸만 채우면 우리 교회 홈페이지가 바로 완성돼요.
                       </p>
-                      <div className="mt-3.5 sm:mt-4 flex flex-col sm:flex-row items-center lg:items-start justify-center lg:justify-start gap-2.5">
+                      <div className="max-sm:hidden mt-3.5 sm:mt-4 flex flex-col sm:flex-row items-center lg:items-start justify-center lg:justify-start gap-2.5">
                         <button type="button" onClick={goWebsite} tabIndex={heroIdx === 1 ? 0 : -1}
                           className="inline-flex items-center justify-center gap-2 bg-gray-900 hover:bg-black text-white font-black px-6 sm:px-7 py-2.5 sm:py-3 rounded-full shadow-lg active:scale-95 transition-all text-sm sm:text-base w-full sm:w-auto">
                           <Building className="w-4 h-4" /> 교회 홈페이지 보러 가기 <ChevronRight className="w-4 h-4" />
@@ -1069,6 +1089,13 @@ export function Landing() {
                           스테이온으로 만든 실제 교회 홈페이지 보러 가기 <ExternalLink className="w-3.5 h-3.5" />
                         </div>
                       </a>
+                    </div>
+                    {/* 모바일: 홈페이지 미리보기 아래에 버튼 (2026-12-17) */}
+                    <div className="sm:hidden">
+                      <button type="button" onClick={goWebsite} tabIndex={heroIdx === 1 ? 0 : -1}
+                        className="inline-flex w-full items-center justify-center gap-2 bg-gray-900 hover:bg-black text-white font-black px-6 h-12 rounded-full shadow-lg active:scale-95 transition-all text-sm">
+                        <Building className="w-4 h-4" /> 교회 홈페이지 보러 가기 <ChevronRight className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
                 </div>

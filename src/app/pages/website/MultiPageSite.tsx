@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SiteOfferingAccounts } from "../../components/SiteOfferingAccounts"; // 헌금 계좌 footer(2026-12-21)
 import { GraceBoard } from "./GraceBoard"; // 은혜나눔 게시판(2026-11-24)
 import { useNavigate } from "react-router";
 import { QRCodeSVG } from "qrcode.react";
@@ -469,6 +470,8 @@ export function MultiPageSite({ site, pathname, preview, previewTo, previewNonce
             <p className="text-white font-bold text-base">{c.churchName}</p>
             {c.address && <p>{c.address} {c.addressDetail}</p>}
             {(c.phone || c.email) && <p>{[c.phone, c.email].filter(Boolean).join(" · ")}</p>}
+            {/* 헌금 계좌(2026-12-21) — 빌더에 넣은 교회만 */}
+            <SiteOfferingAccounts accounts={c.offeringAccounts} />
           </div>
           {/* 오른쪽: SNS 아이콘 버튼(2026-11-21, 글자 "유튜브" 대신) + 저작권 */}
           <div className="flex flex-col gap-4 sm:items-end">

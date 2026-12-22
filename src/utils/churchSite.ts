@@ -2,6 +2,9 @@ import { doc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp, collection,
 
 import { db } from "../firebase";
 
+// 헌금 계좌 한 줄(2026-12-21) — label: 헌금 이름(예: 헌금, 건축헌금), bank: 은행, number: 계좌번호, holder: 예금주
+export interface OfferingAccount { label: string; bank: string; number: string; holder: string }
+
 export interface ChurchSite {
   slug: string;
   churchName: string;
@@ -74,6 +77,7 @@ export interface ChurchSite {
   instagramLink?: string;
   bandLink?: string; // 네이버 밴드(2026-11-30)
   snsFloating?: boolean; // SNS 플로팅 버튼(2026-12-08): 켜면 홈페이지 모든 화면 오른쪽 아래에 SNS 버튼이 따라다님
+  offeringAccounts?: OfferingAccount[]; // 헌금 계좌(2026-12-21): 최대 3개, 홈페이지 맨 아래(footer)에 표시. 비면 안 나옴
   metaTitle?: string;
   metaDesc?: string;
 

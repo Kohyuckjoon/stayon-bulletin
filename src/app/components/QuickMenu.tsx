@@ -11,6 +11,9 @@ export type QuickMenuItem = {
   icon?: ReactNode;
   tone?: "blue" | "dark" | "red";
   onSelect: () => void;
+  // (2026-12-19) 준비 중 항목: 회색 · 누를 수 없음 · 옆에 작은 표시(예: "준비중"). 안 쓰면 지금과 똑같음
+  disabled?: boolean;
+  badge?: string;
 };
 
 const TONE = {
@@ -121,28 +124,33 @@ export function QuickMenu({ trigger = "hover", button, items, width = 248, align
                 key={it.label}
                 type="button"
                 role="menuitem"
-                tabIndex={open ? 0 : -1}
-                onPointerDown={ripple}
-                onClick={() => { setOpen(false); it.onSelect(); }}
-                className="group relative flex w-full items-center gap-3 overflow-hidden px-3.5 py-2.5 text-left transition-colors hover:bg-[#F7F8FA] focus:bg-[#F7F8FA] focus:outline-none"
+                tabIndex={open && !it.disabled ? 0 : -1}
+                disabled={it.disabled}
+                aria-disabled={it.disabled || undefined}
+                onPointerDown={it.disabled ? undefined : ripple}
+                onClick={() => { if (it.disabled) return; setOpen(false); it.onSelect(); }}
+                className={`group relative flex w-full items-center gap-3 overflow-hidden px-3.5 py-2.5 text-left transition-colors focus:outline-none ${it.disabled ? "cursor-not-allowed" : "hover:bg-[#F7F8FA] focus:bg-[#F7F8FA]"}`}
                 style={{
-                  color: tone.fg,
-                  opacity: open ? 1 : 0,
+                  color: it.disabled ? "#B0B8C1" : tone.fg,
+                  opacity: open ? (it.disabled ? 0.6 : 1) : 0,
                   transform: open ? "translateY(0)" : "translateY(-6px)",
                   transition: `opacity 200ms ${EASE} ${open ? 60 + i * 45 : 0}ms, transform 260ms ${EASE} ${open ? 60 + i * 45 : 0}ms, background-color 150ms`,
                 }}
               >
                 {it.icon && (
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-110"
-                    style={{ background: tone.bg, color: tone.fg }}>
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 ${it.disabled ? "" : "group-hover:scale-110"}`}
+                    style={it.disabled ? { background: "#F2F4F6", color: "#B0B8C1" } : { background: tone.bg, color: tone.fg }}>
                     {it.icon}
                   </span>
                 )}
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[14px] font-bold text-[#191F28]" style={it.tone === "red" ? { color: tone.fg } : undefined}>{it.label}</span>
+                  <span className="flex items-center gap-1.5 text-[14px] font-bold text-[#191F28]" style={it.disabled ? { color: "#8B95A1" } : it.tone === "red" ? { color: tone.fg } : undefined}>
+                    {it.label}
+                    {it.badge && <span className="rounded-full bg-[#F2F4F6] px-1.5 py-0.5 text-[10px] font-black text-[#8B95A1]">{it.badge}</span>}
+                  </span>
                   {it.desc && <span className="mt-0.5 block truncate text-[12px] text-[#8B95A1]">{it.desc}</span>}
                 </span>
-                <span className="text-[#B0B8C1] opacity-0 -translate-x-1 transition-all duration-200 group-hover:opacity-100 group-hover:translate-x-0">›</span>
+                {!it.disabled && <span className="text-[#B0B8C1] opacity-0 -translate-x-1 transition-all duration-200 group-hover:opacity-100 group-hover:translate-x-0">›</span>}
               </button>
             );
           })}

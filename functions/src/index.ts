@@ -1240,7 +1240,7 @@ const SHELL_HTML_PATH = fs.existsSync(distFile("app.html")) ?
 const WEBSITE_HTML_PATH = fs.existsSync(distFile("website.html")) ?
   distFile("website.html") :
   SHELL_HTML_PATH;
-// 찬양팀 앱 워십레디 소개(worship.stayon-platform.com 첫 화면, 2026-12-04)
+// 찬양팀 앱 콘티온 소개(worship.stayon-platform.com 첫 화면, 2026-12-04)
 const WORSHIP_HTML_PATH = fs.existsSync(distFile("worship.html")) ?
   distFile("worship.html") :
   SHELL_HTML_PATH;
@@ -1535,7 +1535,7 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
 });
 
 // website: 교회 홈페이지 제작 소개 페이지 전용 주소(2026-11-12) — 교회 주소로 보지 않음
-// worship: 찬양팀 앱 "워십레디" 소개 페이지 전용 주소(2026-12-04)
+// worship: 찬양팀 앱 "콘티온" 소개 페이지 전용 주소(2026-12-04)
 const KNOWN_SUBDOMAINS = [
   "www", "bulletin", "place", "stayonsbplatform", "website", "worship",
 ];
@@ -1988,7 +1988,7 @@ export const siteOG = functions.https.onRequest(async (req, res) => {
     }
   }
 
-  // (2026-12-04) worship.stayon-platform.com — 찬양팀 앱 워십레디 소개 페이지.
+  // (2026-12-04) worship.stayon-platform.com — 찬양팀 앱 콘티온 소개 페이지.
   // website 주소와 같은 방식: 첫 화면은 미리 그린 worship.html(누구에게나),
   // 전용 robots.txt·sitemap.xml, 그 밖의 경로는 주보 플랫폼 화면이라 noindex
   const isWorshipHost =
@@ -2011,7 +2011,7 @@ export const siteOG = functions.https.onRequest(async (req, res) => {
         "</urlset>\n");
       return;
     }
-    // ── 워십레디 앱 초대 링크(2026-12-04) 시작 ──
+    // ── 콘티온 앱 초대 링크(2026-12-04) 시작 ──
     // Worker가 worship 주소를 이 함수로 보내므로 Hosting rewrite(/team-invite/**)와
     // 같은 내용을 여기서도 내려줌. 주보 기능과는 무관
     if (worshipPath === "/.well-known/apple-app-site-association") {
@@ -2032,14 +2032,38 @@ export const siteOG = functions.https.onRequest(async (req, res) => {
         fs.readFileSync(distFile("worship-invite.html"), "utf8"));
       return;
     }
-    // ── 워십레디 앱 초대 링크 끝 ──
+    // ── 콘티온 앱 초대 링크 끝 ──
     if (worshipPath === "/" && fs.existsSync(WORSHIP_HTML_PATH)) {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.status(200).send(fs.readFileSync(WORSHIP_HTML_PATH, "utf8"));
       return;
     }
     if (fs.existsSync(SHELL_HTML_PATH)) {
-      const shellHtml = fs.readFileSync(SHELL_HTML_PATH, "utf8");
+      // (2026-12-19) worship 주소의 콘티온 화면(/app, /login 등)을 카톡에 보내면
+      // 주보 커버·문구가 아니라 콘티온 커버·문구가 나오게 공유 정보만 바꿈(worship 주소 전용)
+      const kTitle = "STAYON 콘티온 | 찬양팀 악보 공유 · 코드 변환";
+      const kDesc = "악보만 올리면 원하는 키로 자동 코드 변환, " +
+        "팀원과 함께 넘기는 찬양팀 악보 앱. 콘티·연습 일정·알림까지 한 곳에서.";
+      const kImg =
+        "https://bulletin.stayon-platform.com/kontion_kakao_cover.png";
+      const shellHtml = fs.readFileSync(SHELL_HTML_PATH, "utf8")
+        .replace(/<title>[^<]*<\/title>/, `<title>${kTitle}</title>`)
+        .replace(/(<meta name="description" content=")[^"]*(")/,
+          `$1${kDesc}$2`)
+        .replace(/(<meta property="og:title" content=")[^"]*(")/,
+          `$1${kTitle}$2`)
+        .replace(/(<meta property="og:description" content=")[^"]*(")/,
+          `$1${kDesc}$2`)
+        .replace(/(<meta property="og:url" content=")[^"]*(")/,
+          "$1https://worship.stayon-platform.com/$2")
+        .replace(/(<meta property="og:image" content=")[^"]*(")/,
+          `$1${kImg}$2`)
+        .replace(/(<meta name="twitter:title" content=")[^"]*(")/,
+          `$1${kTitle}$2`)
+        .replace(/(<meta name="twitter:description" content=")[^"]*(")/,
+          `$1${kDesc}$2`)
+        .replace(/(<meta name="twitter:image" content=")[^"]*(")/,
+          `$1${kImg}$2`);
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.status(200).send(shellHtml.replace("</head>",
         "  <meta name=\"robots\" content=\"noindex\" />\n  </head>"));
@@ -2878,6 +2902,14 @@ export {shareEmailStatus} from "./shareStatus";
 export {onEditorJoin} from "./editorJoinNotify";
 // /super 회원 탈퇴 현황: 로그인 계정은 있는데 회원 정보가 없는 계정(운영자만, 읽기 전용)(2026-12-03)
 export {withdrawnMembers} from "./withdrawnMembers";
+// /super 콘티온 가입자: 주보 회원 정보 없이 앱·웹으로 가입한 계정(운영자만, 읽기 전용)(2026-12-18)
+// (2026-12-21) 팀 이름 바꾸기 추가
+export {
+  worshipMembers, worshipTeamRename, worshipSetTempPassword,
+  worshipTeamDelete,
+} from "./worshipMembers"; // 임시 비밀번호 · 팀 삭제(2026-12-21)
+// 콘티온 웹 카카오 로그인: 카카오 확인 코드 → 카카오 표(2026-12-21)
+export {worshipKakaoWeb} from "./worshipKakaoWeb";
 // 운영자 강제 탈퇴 · 탈퇴 이메일 확인 · 재가입 차단(2026-12-15)
 export {removeMember, checkRemoved, onRemovedRejoin} from "./removeMember";
 // 요금제 등급 공개 사본: users.status → planTiers/{uid}(성도 화면 기능 잠금용)(2026-12-04)

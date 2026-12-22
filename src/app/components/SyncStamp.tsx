@@ -2,6 +2,12 @@ import { useState } from "react";
 import { RefreshCw, Check, ChevronDown } from "lucide-react";
 import { SHARED_KEYS, SIDE_LABEL, stampText, type SharedKey, type SyncDoc, type SyncSide } from "../../utils/infoSync";
 
+// (2026-12-17) 모바일용 짧은 시각: 12/2 9:45
+const shortAt = (at: { toDate?: () => Date }) => {
+  const d = at?.toDate?.(); if (!d) return "";
+  return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
 // 연결 항목 옆 작은 표시(2026-12-01) — "어디서 언제 고쳤는지"
 //  여기서 고침: ✓ 여기(온라인 주보)에서 12월 1일 오후 2:32에 고쳤어요
 //  반대쪽이 고침: 🔄 교회 홈페이지에서 12월 1일 오후 2:32에 고친 내용이 더 최근이에요
@@ -15,7 +21,9 @@ export function SyncStamp({ side, k, sync, className = "" }: { side: SyncSide; k
   return (
     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${mine ? "bg-slate-100 text-slate-500" : "bg-amber-50 text-amber-700"} ${className}`}>
       {mine ? <Check className="h-3 w-3" /> : <RefreshCw className="h-3 w-3" />}
-      {mine ? `여기(${SIDE_LABEL[side]})에서 ${stampText(latest.at)}에 고쳤어요` : `${SIDE_LABEL[latest.by]}에서 ${stampText(latest.at)}에 고친 내용이 더 최근이에요`}
+      {/* (2026-12-17) 모바일은 짧게: "홈페이지에서 12/2 9:45 수정 · 최신" */}
+      <span className="hidden sm:inline">{mine ? `여기(${SIDE_LABEL[side]})에서 ${stampText(latest.at)}에 고쳤어요` : `${SIDE_LABEL[latest.by]}에서 ${stampText(latest.at)}에 고친 내용이 더 최근이에요`}</span>
+      <span className="sm:hidden">{mine ? `여기서 ${shortAt(latest.at)} 수정` : `${SIDE_LABEL[latest.by].replace(/^교회\s*/, "")}에서 ${shortAt(latest.at)} 수정 · 최신`}</span>
     </span>
   );
 }

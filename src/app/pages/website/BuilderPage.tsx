@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router'
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { auth, storage, db } from '../../../firebase'
 import { getExpiryInfo, getPlanTierMeta, type ExpiryInfo } from '../../../utils/subscriptionTier'
-import { getChurchSite, getChurchSitesByOwner, createChurchSite, updateChurchSite, publishChurchSite, extendChurchSiteAccess, extractYoutubeId, MENU_ITEMS as menuItems, ChurchSite } from '../../../utils/churchSite'
+import { getChurchSite, getChurchSitesByOwner, createChurchSite, updateChurchSite, publishChurchSite, extendChurchSiteAccess, extractYoutubeId, MENU_ITEMS as menuItems, ChurchSite, OfferingAccount } from '../../../utils/churchSite'
 import { checkSlugFormat, isSlugTaken, confirmPermanentAddress } from '../../../utils/slugValidation'
 import { downloadImage } from '../../../utils/downloadImage' // 사진 칸 [다운로드](2026-12-11)
 import { DEFAULT_DENOMINATION, NO_DENOMINATION, resolveDenomination, hasDenominationBranch } from '../../../utils/denominations'
@@ -748,6 +748,7 @@ const emptyForm = {
   metaTitle: '', metaDesc: '',
   kakaoLink: '', youtubeLink: '', sermonPlaylistUrl: '', instagramLink: '', bandLink: '',
   snsFloating: false as boolean, // SNS 플로팅 버튼(2026-12-08)
+  offeringAccounts: [] as OfferingAccount[], // 헌금 계좌(2026-12-21) 최대 3개 → 홈페이지 footer
   youtubeVideoId: '', latestSermonTitle: '', latestSermonSpeaker: '', sermonExcerpt: '',
 }
 
@@ -834,6 +835,33 @@ async function replaceInlineImages<T>(value: T, uid: string): Promise<T> {
     return Object.fromEntries(entries) as T
   }
   return value
+}
+
+// (2026-12-19) 저장 덮어쓰기 경고용 ─────────────────────────────
+// 서버가 자동으로 바꾸는 칸(유튜브 목록 등)·시각은 비교하지 않음
+const SAVE_CHECK_SKIP = new Set(['updatedAt', 'createdAt', 'ytVideos', 'ytPlaylist', 'ytShorts', 'published', 'firstDeployedAt', 'accessExpiresAt', 'seo'])
+// 경고 창에 보여 줄 칸 이름(없는 칸은 "그 밖의 칸")
+const SAVE_FIELD_LABELS: Record<string, string> = {
+  churchName: '교회 이름', pastor: '담임목사 이름', pastorRole: '담임목사 직분', pastorMessage: '담임목사 인사말', pastorTagline: '인사말 제목',
+  pastorPhotoUrl: '담임목사 사진', phone: '전화번호', email: '이메일', offeringAccounts: '헌금 계좌', address: '주소', locationDetail: '오시는 길', shuttleInfo: '차량 운행',
+  worshipServices: '예배 시간표', worshipGroupPhotos: '예배 사진', visionItems: '비전', newsItems: '교회 소식', staffMembers: '섬기는 분들',
+  layLeaders: '섬기는 분들(장로·권사)', eduDepartments: '교육부서', albums: '앨범', youtubeLink: '유튜브 채널', sermonPlaylistUrl: '지난 예배 재생목록',
+  youtubeVideoId: '대표 영상', sermons: '설교 영상', weeklySermon: '이번 주 말씀', onlineWorshipEnabled: '온라인 예배', primaryColor: '대표 색',
+  activeMenus: '메뉴 구성', bannerPhotos: '배너 사진', instagramLink: '인스타그램', kakaoLink: '카카오톡 채널', bandLink: '네이버 밴드',
+}
+// 키 순서와 상관없이 같은 값이면 같은 글자가 나오게(Firestore가 돌려주는 키 순서가 달라도 같다고 봄)
+function stableJson(v: unknown): string {
+  const norm = (x: unknown): unknown => {
+    if (x === undefined || x === null) return null
+    if (Array.isArray(x)) return x.map(norm)
+    if (typeof x === 'object') {
+      const o = x as Record<string, unknown>
+      if (typeof (o as { toMillis?: unknown }).toMillis === 'function') return (o as unknown as { toMillis: () => number }).toMillis()
+      return Object.fromEntries(Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => [k, norm(o[k])]))
+    }
+    return x
+  }
+  return JSON.stringify(norm(v))
 }
 
 export default function BuilderPage({ onBack }: Props) {
@@ -1055,6 +1083,7 @@ export default function BuilderPage({ onBack }: Props) {
   const [bulletinDefaults, setBulletinDefaults] = useState<BuilderDefaults | null>(null)
   // 가장 최근 주보 설교(2026-12-04): "주보와 연동"인데 이번 주 말씀 칸이 그보다 옛날이면 이걸 칸에 보여 줌(홈페이지에 실제로 나가는 내용)
   const [bulletinSermon, setBulletinSermon] = useState<WeeklySermon | null>(null)
+  const [bulletinAccount, setBulletinAccount] = useState<OfferingAccount | null>(null) // 최근 주보의 헌금 계좌(2026-12-21) — [주보에서 불러오기]
   const [bulletinNews, setBulletinNews] = useState<BulletinNewsRow[]>([]) // 주보에서 가져온 교회 소식(목록 표시용)
   // 주보 편집 "종이 주보"에서 올린 파일(2026-12-08): 홈페이지 "교회 주보"에 자동으로 같이 나옴 → 매주 업데이트 목록에도 [주보 편집] 표시로 보여 줌
   const [adminPaperFiles, setAdminPaperFiles] = useState<{ id: string; date: string; title: string; fileUrl: string; fileType: string; images: string[] }[]>([])
@@ -1072,6 +1101,7 @@ export default function BuilderPage({ onBack }: Props) {
     setBulletinDefaultsOwner(null)
     setBulletinNews([])
     setBulletinSermon(null)
+    setBulletinAccount(null)
     setAdminPaperFiles([])
     if (currentPending) return
     fetchOwnerData(currentOwnerId).then(o => {
@@ -1079,6 +1109,12 @@ export default function BuilderPage({ onBack }: Props) {
       setAdminPaperFiles(o.paperFiles || [])
       setBulletinDefaults(builderDefaultsFromBulletin(o))
       setBulletinSermon(latestBulletinSermon(o))
+      // 헌금 계좌(2026-12-21): 최근 주보부터 계좌가 적힌 첫 주보(목록은 날짜 최신순)
+      const accB = o.list.find(x => String(x.data.accountNumber || x.data.offeringAccount || '').trim())
+      setBulletinAccount(accB ? {
+        label: '헌금', bank: String(accB.data.bankName || '').trim(),
+        number: String(accB.data.accountNumber || accB.data.offeringAccount || '').trim(), holder: String(accB.data.accountHolder || '').trim(),
+      } : null)
       setBulletinNews(o.list.map(x => {
         const ann = (Array.isArray(x.data.announcements) ? x.data.announcements : [])
           .filter((a: { title?: string; content?: string }) => String(a?.title || '').trim() || String(a?.content || '').trim())
@@ -1819,6 +1855,7 @@ export default function BuilderPage({ onBack }: Props) {
       instagramLink: site.instagramLink || '',
       bandLink: site.bandLink || '',
       snsFloating: site.snsFloating === true,
+      offeringAccounts: Array.isArray(site.offeringAccounts) ? site.offeringAccounts.slice(0, 3).map(a => ({ label: a?.label || '', bank: a?.bank || '', number: a?.number || '', holder: a?.holder || '' })) : [],
       youtubeVideoId: site.youtubeVideoId || '',
       latestSermonTitle: site.latestSermonTitle || '',
       latestSermonSpeaker: site.latestSermonSpeaker || '',
@@ -2018,6 +2055,8 @@ export default function BuilderPage({ onBack }: Props) {
     instagramLink: form.instagramLink,
     bandLink: form.bandLink,
     snsFloating: form.snsFloating,
+    // 헌금 계좌(2026-12-21): 계좌번호가 있는 줄만 저장
+    offeringAccounts: form.offeringAccounts.map(a => ({ label: a.label.trim(), bank: a.bank.trim(), number: a.number.trim(), holder: a.holder.trim() })).filter(a => a.number).slice(0, 3),
     youtubeVideoId: form.youtubeVideoId ? extractYoutubeId(form.youtubeVideoId) : '',
     introVideoEnabled,
     sermonDisplayMode,
@@ -2090,6 +2129,32 @@ export default function BuilderPage({ onBack }: Props) {
         // 기존 프로젝트 수정
         const prevSite = projects.find(p => p.slug === selectedProject)
         const patch = await replaceInlineImages(buildSitePatch(), uid)
+        // (2026-12-19) 덮어쓰기 경고: 이 화면을 연 뒤 다른 사람(운영자·다른 편집자·다른 탭)이 먼저 저장한 칸이 있으면 물어봄.
+        //  예전에 열어 둔 화면으로 저장해서 운영자가 고친 유튜브 채널·재생목록이 옛 값으로 돌아간 일(시냇가에심은교회 11/30) 때문.
+        //  확인이 실패하면(인터넷 등) 예전처럼 그냥 저장
+        if (prevSite) {
+          let others: string[] = []
+          try {
+            const server = await getChurchSite(selectedProject)
+            if (server) {
+              const sv = server as unknown as Record<string, unknown>, pv = prevSite as unknown as Record<string, unknown>
+              const nv = patch as unknown as Record<string, unknown>
+              // 화면을 연 뒤 서버 값이 바뀌었고, 지금 저장할 값과도 다를 때만(같은 값이면 잃을 게 없음)
+              others = Object.keys(patch).filter(k => !SAVE_CHECK_SKIP.has(k) && stableJson(sv[k]) !== stableJson(pv[k]) && stableJson(sv[k]) !== stableJson(nv[k]))
+            }
+          } catch { others = [] }
+          if (others.length) {
+            const names = Array.from(new Set(others.map(k => SAVE_FIELD_LABELS[k] || '그 밖의 칸')))
+            const ok = window.confirm(
+              `이 화면을 연 뒤에 다른 곳에서 먼저 고친 내용이 있어요.\n\n` +
+              `· 고친 곳: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${names.length - 5}곳` : ''}\n\n` +
+              `지금 저장하면 그 내용이 이 화면 내용으로 바뀌어요(먼저 고친 내용이 사라져요).\n\n` +
+              `[확인] 그래도 이 화면 내용으로 저장\n` +
+              `[취소] 저장하지 않기 → 새로고침하면 최신 내용을 볼 수 있어요`
+            )
+            if (!ok) { setSaving(false); return }
+          }
+        }
         await updateChurchSite(selectedProject, patch)
         // 저장한 사람 기록(2026-12-08): churchSiteSaves/{주소}/logs/{자동} = 누가(로그인한 아이디) · 언제 · 바꾼 칸 이름.
         // 이메일은 남기지 않음(아무나 읽을 수 있는 칸이라). 배포 알림 메일이 아이디로 이름·이메일을 찾아 "지난 배포 이후 저장한 사람"에 적음. 실패해도 저장엔 영향 없음
@@ -2108,6 +2173,8 @@ export default function BuilderPage({ onBack }: Props) {
           }
         })
         setProjects(prev => prev.map(p => (p.slug === selectedProject ? { ...p, ...patch } : p)))
+        // (2026-12-19) 저장된 그대로를 다시 읽어 다음 저장 때 비교 기준으로(실패하면 위 값 그대로)
+        getChurchSite(selectedProject).then(fresh => { if (fresh) setProjects(prev => prev.map(p => (p.slug === selectedProject ? fresh : p))) }).catch(() => {})
       } else {
         // 새 프로젝트 생성 — 로그인 계정 1개당 사이트 1개 정책(주보 플랫폼과 동일).
         // "새로 만들기" 카드는 이미 숨겨두지만, 혹시 모를 우회 경로에 대비한 안전장치
@@ -3146,6 +3213,47 @@ export default function BuilderPage({ onBack }: Props) {
                       )}
                       <Field label="대표 전화" placeholder="ex. 02-1234-5678" value={form.phone} onChange={v => update('phone', v)} hint={bulletinHint('phone')} action={bulletinLoad('phone')} />
                       <Field label="이메일" placeholder="ex. church@example.com" value={form.email} onChange={v => update('email', v)} hint={bulletinHint('email')} action={bulletinLoad('email')} />
+                    </div>
+                  </div>
+
+                  {/* 헌금 계좌(2026-12-21): 최대 3개 → 홈페이지 맨 아래(footer)에 [복사] 버튼과 함께 나옴. 비워 두면 안 나옴 */}
+                  <div style={{ background: 'white', borderRadius: 16, border: `1px solid ${THEME.border}`, padding: '28px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                      <h3 style={{ fontWeight: 700, color: THEME.navy, fontSize: 16 }}>헌금 계좌</h3>
+                      {bulletinAccount && !(form.offeringAccounts[0] && form.offeringAccounts[0].number.trim() === bulletinAccount.number && form.offeringAccounts[0].bank.trim() === bulletinAccount.bank && form.offeringAccounts[0].holder.trim() === bulletinAccount.holder) && (
+                        <button type="button"
+                          onClick={() => {
+                            const first = form.offeringAccounts[0]
+                            if (first && first.number.trim() && !window.confirm(`첫 번째 계좌를 주보 계좌로 바꿀까요?\n\n${[bulletinAccount.bank, bulletinAccount.number, bulletinAccount.holder && `(예금주 ${bulletinAccount.holder})`].filter(Boolean).join(' ')}`)) return
+                            setForm(p => ({ ...p, offeringAccounts: [{ ...bulletinAccount, label: p.offeringAccounts[0]?.label || bulletinAccount.label }, ...p.offeringAccounts.slice(1)].slice(0, 3) }))
+                          }}
+                          style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 4, background: '#EFF6FF', color: '#2563EB', border: 'none', borderRadius: 999, padding: '4px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                          ↓ 주보 계좌 불러오기
+                        </button>
+                      )}
+                    </div>
+                    <p style={{ color: THEME.muted, fontSize: 13, marginBottom: 16 }}>홈페이지 모든 화면 맨 아래에 나와요. 성도님이 [복사]를 누르면 계좌번호가 바로 복사돼요. 최대 3개까지 넣을 수 있고, 비워 두면 안 나와요.</p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {form.offeringAccounts.map((a, i) => {
+                        const set = (k: keyof OfferingAccount, v: string) => setForm(p => ({ ...p, offeringAccounts: p.offeringAccounts.map((x, j) => j === i ? { ...x, [k]: v } : x) }))
+                        const inp = { border: '1px solid #D1D5DB', borderRadius: 8, padding: '9px 12px', fontSize: 14, fontFamily: 'inherit', outline: 'none', minWidth: 0, width: '100%', boxSizing: 'border-box' as const }
+                        return (
+                          <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.6fr 1fr auto', gap: 8, alignItems: 'center' }}>
+                            <input value={a.label} onChange={e => set('label', e.target.value)} placeholder="예) 헌금, 건축헌금" style={inp} />
+                            <input value={a.bank} onChange={e => set('bank', e.target.value)} placeholder="은행" style={inp} />
+                            <input value={a.number} onChange={e => set('number', e.target.value)} placeholder="계좌번호" inputMode="numeric" style={inp} />
+                            <input value={a.holder} onChange={e => set('holder', e.target.value)} placeholder="예금주" style={inp} />
+                            <button type="button" onClick={() => setForm(p => ({ ...p, offeringAccounts: p.offeringAccounts.filter((_, j) => j !== i) }))}
+                              style={{ border: '1px solid #FECACA', background: 'white', color: '#DC2626', borderRadius: 8, padding: '8px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>삭제</button>
+                          </div>
+                        )
+                      })}
+                      {form.offeringAccounts.length < 3 && (
+                        <button type="button" onClick={() => setForm(p => ({ ...p, offeringAccounts: [...p.offeringAccounts, { label: p.offeringAccounts.length ? '' : '헌금', bank: '', number: '', holder: '' }] }))}
+                          style={{ alignSelf: 'flex-start', border: `1px dashed ${THEME.border}`, background: '#F8FAFC', color: '#374151', borderRadius: 8, padding: '9px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+                          + 계좌 추가 ({form.offeringAccounts.length}/3)
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

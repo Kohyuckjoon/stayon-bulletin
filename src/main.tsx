@@ -2,7 +2,7 @@
   import { createRoot } from "react-dom/client";
   import App from "./app/App.tsx";
   import "./styles/index.css";
-  import { browserSessionPersistence, setPersistence } from "firebase/auth";
+  import { applyKeepLogin } from "./utils/keepLogin";
   import { auth } from "./firebase";
   import { captureWebsiteHandoff, applyWebsiteHandoff, isHandoffPending, WEBSITE_PATHS } from "./utils/websiteHost";
 
@@ -33,7 +33,7 @@
   let movingAway = false;
   if (sub === "website") {
     // bulletin 메인과 같게: 탭을 닫으면 로그아웃
-    void setPersistence(auth, browserSessionPersistence).catch(() => {});
+    void applyKeepLogin().catch(() => {}); // (2026-12-17) "로그인 상태 유지" 선택대로
   }
   if (sub === "website" && WEBSITE_PATHS.includes(location.pathname)) {
     captureWebsiteHandoff(); // bulletin에서 로그인한 채 넘어왔으면 일회용 로그인 열쇠를 받아 둠(아래에서 로그인)
@@ -42,7 +42,9 @@
     location.replace(location.pathname === "/website"
       ? `/${location.search}${location.hash}`
       : `https://bulletin.stayon-platform.com${location.pathname}${location.search}${location.hash}`);
-  } else if (sub === "worship" && location.pathname !== "/") {
+  } else if (sub === "worship" && location.pathname !== "/" && !/^\/(app|download|guide)(\/|$)/.test(location.pathname)) {
+    // (2026-12-19) /download(앱 내려받기 QR 화면)도 worship 주소에 그대로 둠
+    // (2026-12-16) /app 으로 시작하는 주소는 콘티온 웹 화면 — worship 주소에 그대로 둠
     // 찬양팀 앱 소개 주소(2026-12-04): 첫 화면만 이 주소, 그 밖은 bulletin 주소로
     movingAway = true;
     location.replace(location.pathname === "/worship"

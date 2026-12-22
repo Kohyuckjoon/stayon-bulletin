@@ -101,12 +101,20 @@ export interface SiteContent {
   email: string;
   sns: { label: string; url: string }[];
   snsFloating: boolean; // SNS 플로팅 버튼 표시(2026-12-08)
+  offeringAccounts: { label: string; bank: string; number: string; holder: string }[]; // 헌금 계좌(2026-12-21) — footer
   // 앨범(홈페이지 편집 화면 > 소개·소식). 최신 날짜가 먼저
   albums: { id: string; title: string; date: string; photos: string[] }[];
   columnPosts: { id: string; title: string; date: string; photos: string[]; content: string }[]; // 목회 칼럼(홈페이지 편집 화면, 2026-12-01)
 }
 
 const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+// 헌금 계좌(2026-12-21): 계좌번호가 있는 것만, 최대 3개
+export function cleanOfferingAccounts(v: unknown): { label: string; bank: string; number: string; holder: string }[] {
+  return (Array.isArray(v) ? v : [])
+    .map((a) => ({ label: s(a?.label), bank: s(a?.bank), number: s(a?.number), holder: s(a?.holder) }))
+    .filter((a) => a.number)
+    .slice(0, 3);
+}
 // "www.youtube.com/@교회"처럼 https:// 없이 넣은 주소 → 앞에 붙여 줌(없으면 우리 사이트 안 주소로 읽혀 404, 2026-11-30)
 const withScheme = (v: unknown) => { const t = s(v); return !t || /^https?:\/\//i.test(t) ? t : /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(t) ? `https://${t}` : ""; };
 // 날짜만 뽑아 YYYY-MM-DD로("2026.07.23 ~ 25" → "2026-07-23"). 날짜가 없으면 ""
@@ -581,6 +589,7 @@ export function buildSiteContent(site: ChurchSite, owner: OwnerData): SiteConten
     email: s(site.email) || s(b.pastorGreeting?.email),
     sns,
     snsFloating: site.snsFloating === true,
+    offeringAccounts: cleanOfferingAccounts(site.offeringAccounts),
     albums: arr(site.albums)
       .filter((a) => s(a?.title) || arr(a?.photos).some(isImage))
       .map((a, i) => ({ id: s(a.id) || String(i), title: s(a.title) || "앨범", date: s(a.date), photos: arr(a.photos).filter(isImage) }))

@@ -40,6 +40,8 @@ import {
   Quote,
   Instagram
 } from "lucide-react";
+import { Pin } from "lucide-react"; // (2026-12-19) 고정 안내
+import { FixedGuideBody, cleanGuides } from "../components/FixedGuideBody"; // (2026-12-19)
 import { Button } from "../components/ui/button";
 import { toast } from "sonner";
 import { applyChurchFavicon } from "../../utils/churchFavicon";
@@ -269,6 +271,7 @@ export function BulletinView() {
   const shortcutItems = [
     bulletin?.sections && bulletin.sections.length > 0 && { id: "section-worship", label: "주일 예배" },
     (bulletin?.announcementsIntro || (bulletin?.announcements && bulletin.announcements.length > 0)) && { id: "section-news", label: "교회 소식" },
+    cleanGuides(bulletin?.guides).length > 0 && { id: "section-guide", label: String(bulletin?.guidesTitle || "").trim() || "고정 안내" }, // (2026-12-19)
     Array.isArray(bulletin?.scheduleImages) && bulletin.scheduleImages.length > 0 && { id: "section-schedule", label: "일정표" },
   ].filter(Boolean) as { id: string; label: string }[];
   const SEGMENT_WIDTH = 78;
@@ -788,6 +791,33 @@ export function BulletinView() {
               </div>
             )}
 
+            {/* (2026-12-19) 고정 안내: 목장모임 순서·새가족 명단 등. 교회 소식 아래 따로 */}
+            {cleanGuides(bulletin.guides).length > 0 && (
+              <div data-pv="guide" id="section-guide">
+                <div className="flex items-center gap-4 mb-4">
+                  <div className="h-[1px] flex-1 bg-gray-100"></div>
+                  <div className="flex items-center gap-2">
+                    <Pin className="w-3.5 h-3.5 text-violet-500" />
+                    <h3 className="font-bold text-gray-400 text-[10px] tracking-[0.2em]">{String(bulletin.guidesTitle || "").trim() || "고정 안내"}</h3>
+                  </div>
+                  <div className="h-[1px] flex-1 bg-gray-100"></div>
+                </div>
+                <div className="space-y-2.5">
+                  {cleanGuides(bulletin.guides).map((g, i) => (
+                    <div key={i} className="bg-violet-50/40 rounded-[1.5rem] p-4 border border-violet-100/70">
+                      {g.title && (
+                        <div className="flex items-center gap-2 mb-1.5">
+                          <div className="w-1.5 h-1.5 bg-violet-400 rounded-full shrink-0"></div>
+                          <h4 className="font-black text-gray-900 text-base tracking-tight leading-snug">{g.title}</h4>
+                        </div>
+                      )}
+                      {g.content && <FixedGuideBody text={g.content} defaultOpen={g.open} color="#4b5563" btnColor="#7c3aed" className={g.title ? "pl-3.5" : ""} />}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 일정표 이미지(2026-11-30) — 누르면 크게(새 창) */}
             {Array.isArray(bulletin.scheduleImages) && bulletin.scheduleImages.length > 0 && (
               <div data-pv="schedule" id="section-schedule">
@@ -1171,9 +1201,11 @@ export function BulletinView() {
                         <span className="text-[11px] font-black text-blue-600 uppercase tracking-wider">{index + 1}번째 질문</span>
                         <p className="font-extrabold text-slate-900 text-base mt-1 leading-snug break-keep">{q?.title || "제목 없음"}</p>
                       </div>
-                      <ChevronDown className={`w-5 h-5 text-slate-400 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`} />
+                      <ChevronDown className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-300 ${isOpen ? "rotate-180" : ""}`} />
                     </button>
-                    {isOpen && (
+                    {/* 펼치기·접기 애니메이션 (2026-12-17) */}
+                    <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`} aria-hidden={!isOpen}>
+                      <div className="min-h-0 overflow-hidden">
                       <div className="pt-3.5 space-y-3.5">
                         {q?.quote && (
                           <div className="flex gap-2.5 p-3.5 bg-blue-50/60 rounded-xl border border-blue-100/70">
@@ -1185,7 +1217,8 @@ export function BulletinView() {
                           <p className="text-[15px] text-slate-700 leading-[1.75] whitespace-pre-line break-keep">{q.content}</p>
                         )}
                       </div>
-                    )}
+                      </div>
+                    </div>
                   </div>
                 );
               })}

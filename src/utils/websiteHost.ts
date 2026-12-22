@@ -2,7 +2,8 @@
 // website 주소에선 첫 화면(/, 소개 페이지)과 로그인·회원가입만 보여 주고,
 // 그 밖의 주소(빌더·주보 관리자 등)는 bulletin 주소로 넘김(로그인은 양쪽으로 이어 줌)
 import { getFunctions, httpsCallable } from "firebase/functions";
-import { browserSessionPersistence, setPersistence, signInWithCustomToken } from "firebase/auth";
+import { signInWithCustomToken } from "firebase/auth";
+import { applyKeepLogin } from "./keepLogin";
 import { auth } from "../firebase";
 
 export const WEBSITE_HOST = "website.stayon-platform.com";
@@ -117,7 +118,7 @@ export function applyWebsiteHandoff(): Promise<void> {
     try {
       if (token === "out") { await auth.signOut(); return; }
       // bulletin 메인과 같게: 탭을 닫으면 로그아웃
-      await setPersistence(auth, browserSessionPersistence);
+      await applyKeepLogin(); // (2026-12-17) "로그인 상태 유지" 선택대로
       await signInWithCustomToken(auth, token);
     } catch (e) {
       console.error("로그인 이어받기 실패:", e);

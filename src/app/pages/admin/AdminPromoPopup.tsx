@@ -193,6 +193,10 @@ export const AdminPromoPopup = () => {
                     <button type="button" onClick={() => set({ imageUrl: "" })} className="rounded-xl px-3 py-2.5 text-sm font-bold text-red-500 hover:bg-red-50">사진 빼기</button>
                   )}
                 </div>
+                {/* 사진 크기 안내(2026-12-21): 팝업에서 가로 16:9로 잘라 보여 줌(위쪽 기준) · 올릴 때 긴 쪽 1000px로 줄임 */}
+                <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400 break-keep">
+                  권장 크기 <b className="text-gray-600">1600 × 900px (가로 16:9)</b>. 팝업에서 가로 16:9로 잘라서 보여 줘요. 비율이 다르면 <b className="text-gray-600">아래쪽이 잘리니</b> 중요한 글자·얼굴은 위쪽·가운데에 두세요. 올리면 자동으로 줄여서 저장돼요.
+                </p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>

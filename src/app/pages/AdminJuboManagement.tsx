@@ -111,6 +111,7 @@ import { collection, getDocs, query, orderBy, Timestamp, doc, deleteDoc, updateD
 import { auth, db } from "../../firebase";
 import { CONGREGATION_SIZES } from "../../utils/congregationSizes";
 import { PLAN_TIERS, getExpiryInfo, toDateSafe } from "../../utils/subscriptionTier";
+import { getChurchSitesByOwner } from "../../utils/churchSite"; // (2026-12-17) 만료일 수정 시 홈페이지 기간도 맞춤
 import { ChevronDown, Pencil, Check, X } from "lucide-react";
 import { removeMember } from "../../utils/removedAccount"; // 운영자 강제 탈퇴(2026-12-15)
 
@@ -348,7 +349,27 @@ export const AdminJuboManagement = () => {
         )
       );
 
-      alert("만료일이 성공적으로 연장(수정)되었습니다.");
+      // (2026-12-17) 홈페이지도 쓰는 교회면 홈페이지 이용 기간(churchSites.accessExpiresAt)도 같은 날로 맞춤.
+      // 주보만 쓰는 교회(홈페이지 없음)는 아무것도 안 함. 홈페이지 기간이 이미 더 길면 줄이지 않음
+      let siteMsg = "";
+      try {
+        const sites = await getChurchSitesByOwner(userId);
+        const synced: string[] = [];
+        const kept: string[] = [];
+        for (const site of sites) {
+          const cur = toDateSafe(site.accessExpiresAt);
+          if (cur && cur.getTime() >= newDate.getTime()) { kept.push(site.churchName || site.slug); continue; }
+          await setDoc(doc(db, "churchSites", site.slug), { accessExpiresAt: timestampValue }, { merge: true });
+          synced.push(site.churchName || site.slug);
+        }
+        if (synced.length) siteMsg += `\n홈페이지 이용 기간도 같은 날로 맞췄습니다. (${synced.join(", ")})`;
+        if (kept.length) siteMsg += `\n홈페이지 기간이 이미 더 길어서 그대로 두었습니다. (${kept.join(", ")})`;
+      } catch (siteErr) {
+        console.error("홈페이지 기간 맞추기 실패:", siteErr);
+        siteMsg = "\n※ 홈페이지 기간은 맞추지 못했습니다. 사이트 발행 관리에서 직접 조정해 주세요.";
+      }
+
+      alert(`만료일이 성공적으로 연장(수정)되었습니다.${siteMsg}`);
     } catch (error) {
       console.error("만료일 수정 중 오류 발생:", error);
       alert("만료일 수정에 실패했습니다.");

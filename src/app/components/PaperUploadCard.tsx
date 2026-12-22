@@ -61,25 +61,25 @@ export function PaperUploadCard({ id, bulletinId, date }: { id?: string; bulleti
   };
 
   return (
-    <div id={id} className="scroll-mt-24 p-5 rounded-[1.75rem] bg-white shadow-xl shadow-sky-500/5">
-      <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
-        <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800">
-          <div className="w-2.5 h-8 bg-sky-500 rounded-full" /> 종이 주보
+    <div id={id} className="scroll-mt-24 p-5 rounded-[1.75rem] bg-white shadow-xl shadow-sky-500/5 max-sm:p-4 max-sm:rounded-none max-sm:shadow-none max-sm:border-y max-sm:border-gray-200">
+      <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap max-sm:flex-nowrap">
+        <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800 max-sm:text-base whitespace-nowrap">
+          <div className="w-2.5 h-8 bg-sky-500 rounded-full max-sm:w-1.5 max-sm:h-5" /> 종이 주보
         </h2>
         <a href="/admin/paper-files" target="_blank" rel="opener"
-          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3.5 h-9 text-xs font-bold text-slate-600 hover:bg-slate-50">
-          <LayoutGrid className="w-3.5 h-3.5" /> 올린 주보 전체 보기
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3.5 h-9 text-xs font-bold text-slate-600 hover:bg-slate-50 max-sm:border-0 max-sm:bg-gray-100 max-sm:rounded-lg max-sm:h-8 max-sm:px-3 max-sm:text-gray-700">
+          <LayoutGrid className="w-3.5 h-3.5" /> <span className="hidden sm:inline">올린 주보 </span>전체 보기
         </a>
       </div>
-      <p className="text-[13px] text-slate-500 mb-4 leading-relaxed break-keep">
-        인쇄하는 종이 주보를 <b className="text-slate-700">PDF나 사진</b>으로 올려 주세요. 올리면 바로 저장되고, 교회 홈페이지 편집 화면의 ‘교회 주보’에서도 볼 수 있어요.
+      <p className="text-[13px] text-slate-500 mb-4 leading-relaxed break-keep max-sm:text-xs max-sm:mb-3">
+        <span className="hidden sm:inline">인쇄하는 종이 주보를 <b className="text-slate-700">PDF나 사진</b>으로 올려 주세요. 올리면 바로 저장되고, 교회 홈페이지 편집 화면의 ‘교회 주보’에서도 볼 수 있어요.</span><span className="sm:hidden">종이 주보를 <b className="text-slate-700">PDF나 사진</b>으로 올려요. 바로 저장돼요.</span>
       </p>
 
       <button type="button" onClick={() => inputRef.current?.click()} disabled={!!uploading || !uid}
-        className="w-full rounded-2xl border-2 border-dashed border-sky-200 bg-sky-50/50 hover:bg-sky-50 transition-colors px-4 py-6 flex flex-col items-center gap-1.5 disabled:opacity-60">
+        className="w-full rounded-2xl border-2 border-dashed border-sky-200 bg-sky-50/50 hover:bg-sky-50 transition-colors px-4 py-6 flex flex-col items-center gap-1.5 disabled:opacity-60 max-sm:py-5 max-sm:rounded-xl">
         {uploading ? <Loader2 className="w-6 h-6 text-sky-500 animate-spin" /> : <Upload className="w-6 h-6 text-sky-500" />}
         <span className="text-[15px] font-bold text-sky-700">{uploading || `${formatPaperDate(date)} 종이 주보 올리기`}</span>
-        <span className="text-xs text-slate-500">PDF · JPG · PNG, 한 파일 {PAPER_UPLOAD_MAX_MB}MB까지 · 여러 장도 한 번에 올릴 수 있어요</span>
+        <span className="text-xs text-slate-500"><span className="hidden sm:inline">PDF · JPG · PNG, 한 파일 {PAPER_UPLOAD_MAX_MB}MB까지 · 여러 장도 한 번에 올릴 수 있어요</span><span className="sm:hidden">PDF·사진 · {PAPER_UPLOAD_MAX_MB}MB까지 · 여러 장 가능</span></span>
       </button>
       <input ref={inputRef} type="file" accept={PAPER_UPLOAD_ACCEPT} multiple onChange={onFiles} className="hidden" />
 

@@ -26,3 +26,47 @@
   ::view-transition-old(root),
   ::view-transition-new(root) { animation: none; }
 }
+
+
+/* (2026-12-17) 주보 편집 화면(모바일)만: 보라·남색 섞인 색을 스테이온 색(네이비·파랑)으로 통일, 토글은 깔끔한 머티리얼 스위치.
+   AdminEditor가 열려 있는 동안 body에 ed-m 클래스가 붙음. PC(640px 이상)는 그대로 */
+@media (max-width: 639.98px) {
+  /* 섹션 제목 왼쪽 막대 → 네이비 하나로 */
+  body.ed-m h2 > div.rounded-full:first-child,
+  body.ed-m h3 > div.rounded-full:first-child,
+  body.ed-m h2 > span.rounded-full:first-child { background: #1B3A6B !important; }
+
+  /* 위쪽 안내 띠·발행 버튼의 파랑→보라 그라데이션 → 단색 */
+  body.ed-m .bg-gradient-to-r.from-blue-600.to-indigo-700 { background: #1B3A6B !important; }
+  body.ed-m header .bg-gradient-to-r.from-blue-600.to-indigo-700,
+  body.ed-m button.bg-gradient-to-r.from-blue-600.to-indigo-700 { background: #3182F6 !important; }
+
+  /* 보라·남색 글자/바탕/테두리 → 파랑 */
+  body.ed-m .text-purple-500, body.ed-m .text-purple-600, body.ed-m .text-purple-700,
+  body.ed-m .text-indigo-400, body.ed-m .text-indigo-500, body.ed-m .text-indigo-600, body.ed-m .text-indigo-700 { color: #1B64DA !important; }
+  body.ed-m .bg-purple-50, body.ed-m .bg-purple-100, body.ed-m .bg-indigo-50\/80 { background-color: #E8F3FF !important; }
+  body.ed-m .border-purple-100, body.ed-m .border-purple-200, body.ed-m .border-purple-300,
+  body.ed-m .border-indigo-100, body.ed-m .border-indigo-200 { border-color: #D6E6FF !important; }
+  body.ed-m input:focus, body.ed-m textarea:focus { border-color: #3182F6 !important; }
+
+  /* 토글: 머티리얼 스위치(켜짐 파랑, 꺼짐 회색, 흰 손잡이에 얕은 그림자) */
+  body.ed-m button[role="switch"] {
+    width: 46px !important; height: 28px !important; padding: 3px !important;
+    border: 0 !important; border-radius: 9999px !important; box-shadow: none !important;
+    transition: background-color .2s ease !important;
+  }
+  body.ed-m button[role="switch"][data-state="checked"] { background: #3182F6 !important; }
+  body.ed-m button[role="switch"][data-state="unchecked"] { background: #D1D6DB !important; }
+  body.ed-m button[role="switch"] > span {
+    width: 22px !important; height: 22px !important; background: #fff !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,.18) !important; transition: transform .2s ease !important;
+    translate: none !important; /* Tailwind v4 translate-x(별도 속성)와 겹쳐 손잡이가 밖으로 나가던 문제 */
+  }
+  body.ed-m button[role="switch"][data-state="checked"] > span { transform: translateX(18px) !important; }
+  body.ed-m button[role="switch"][data-state="unchecked"] > span { transform: translateX(0) !important; }
+  /* 토글 줄 글자("사용 중" 등)는 색 없이 차분하게 — 켜짐/꺼짐은 스위치 색으로만 */
+  body.ed-m label.rounded-full:has(button[role="switch"]) { background: #F2F4F6 !important; border-color: transparent !important; box-shadow: none !important; }
+  body.ed-m label:has(button[role="switch"]) span.text-xs { color: #333D4B !important; font-weight: 600 !important; font-size: 13.5px !important; }
+  /* (2026-12-17) 섹션을 접으면 제목 줄 아래 여백도 없앰(제목 쪽 mb-*) */
+  body.ed-m *:has(+ [data-mfold="closed"]) { margin-bottom: 0 !important; transition: margin .3s ease-out; }
+}

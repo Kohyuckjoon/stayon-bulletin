@@ -33,7 +33,7 @@ import { WebsiteRenderer } from "./pages/website/WebsiteRenderer";
 import { JobsGate } from "./pages/JobsGate"; // /jobs 전체를 관리자 화면 관리 설정에 따라 잠그는 공통 게이트 임포트
 import { lazyPage } from "./lazyPage";
 import { isWebsiteHost, BULLETIN_ORIGIN, WEBSITE_ORIGIN, prefetchWebsiteUrl, websiteUrlWithLogin, bulletinUrlWithLogin, WEBSITE_PATHS } from "../utils/websiteHost";
-import { isWorshipHost, WORSHIP_ORIGIN } from "../utils/worshipHost"; // 찬양팀 앱 워십레디 소개 주소(2026-12-04)
+import { isWorshipHost, WORSHIP_ORIGIN } from "../utils/worshipHost"; // 찬양팀 앱 콘티온 소개 주소(2026-12-04)
 import { WorshipMain } from "./pages/worship/WorshipMain";
 
 // ── 따로 떼어 내 필요할 때만 불러오는 화면(관리자·편집·청빙 등). lazyPage.tsx 참고
@@ -53,6 +53,7 @@ const AdminShares = lazyPage(() => import("./pages/admin/AdminShares"), "AdminSh
 const AdminDashUi = lazyPage(() => import("./pages/admin/AdminDashUi"), "AdminDashUi"); // /super 대시보드 구/새 버전 현황(2026-12-11)
 const AdminInstaEvents = lazyPage(() => import("./pages/admin/AdminInstaEvents"), "AdminInstaEvents"); // /super 인스타 이미지 기록·저장본(2026-12-05)
 const AdminWithdrawn = lazyPage(() => import("./pages/admin/AdminWithdrawn"), "AdminWithdrawn"); // /super 회원 탈퇴 현황(2026-12-03)
+const AdminWorshipMembers = lazyPage(() => import("./pages/admin/AdminWorshipMembers"), "AdminWorshipMembers"); // /super 콘티온 가입자(2026-12-18)
 const AdminPrivacy = lazyPage(() => import("./pages/admin/AdminPrivacy"), "AdminPrivacy"); // /super 개인정보 점검(2026-12-01)
 const AdminFundraisers = lazyPage(() => import("./pages/admin/AdminFundraisers"), "AdminFundraisers"); // 모금 프로젝트(러브링 등) 운영자 화면
 // 모금 프로젝트 교회 관리자 화면(필요할 때만 불러옴). 기존 /admin 묶음(대시보드·결제 등)과 따로 둠
@@ -67,6 +68,10 @@ const PaperFilesPage = lazyPage(() => import("./pages/PaperFilesPage"), "PaperFi
 const ShortsPage = lazyPage(() => import("./pages/shorts/ShortsPage"), "ShortsPage"); // 설교 쇼츠 만들기(2026-11-29, 준비중)
 const InstaStudio = lazyPage(() => import("./pages/insta/InstaStudio"), "InstaStudio"); // 인스타 이미지 만들기(2026-12-02)
 // "함께한 이야기"(/story) 공개 카드 화면 · 운영자 관리 화면 — 필요할 때만 불러옴
+// 콘티온 웹(2026-12-16) — worship.stayon-platform.com/app/... 에서만 씀. 따로 떼어 내 주보 화면엔 안 실림
+const WorshipApp = lazyPage(() => import("./pages/worship/app/WorshipApp"), "WorshipApp");
+const WorshipDownload = lazyPage(() => import("./pages/worship/WorshipDownload"), "WorshipDownload"); // (2026-12-19)
+const WorshipGuide = lazyPage(() => import("./pages/worship/WorshipGuide"), "WorshipGuide"); // 콘티온 사용법(2026-12-22)
 const StoryPage = lazyPage(() => import("./pages/story/StoryPage"), "StoryPage");
 const StoryDetail = lazyPage(() => import("./pages/story/StoryDetail"), "StoryDetail"); // 함께한 이야기 상세 글(블로그, 2026-12-14)
 const AdminStories = lazyPage(() => import("./pages/admin/AdminStories"), "AdminStories");
@@ -111,7 +116,7 @@ const SEOManager = () => {
     let ogTitle = "온라인 주보 제작 스테이온(STAYON) | 월 990원 우리 교회 모바일 주보";
 
     if (isWorshipIntro) {
-      title = "찬양팀 악보 공유 · 코드 변환 앱 | STAYON 워십레디";
+      title = "찬양팀 악보 공유 · 코드 변환 앱 | STAYON 콘티온";
       description =
         "악보만 올리면 원하는 키로 자동 코드 변환, 팀원과 함께 넘기는 찬양팀 악보 앱. 콘티·연습 일정·알림까지 한 곳에서. 오픈 기념 팀 플랜 모든 기능 무료.";
       ogTitle = title;
@@ -155,6 +160,14 @@ const SEOManager = () => {
     setMetaContent('meta[name="description"]', description);
     setMetaContent('meta[property="og:title"]', ogTitle);
     setMetaContent('meta[property="og:description"]', description);
+    // (2026-12-19) 콘티온 소개 화면만 카톡 공유 커버를 콘티온 이미지로. 그 밖의 화면은 index.html 기본값(주보 커버) 그대로
+    const ogImage = isWorshipIntro ? "https://bulletin.stayon-platform.com/kontion_kakao_cover.png" : "https://bulletin.stayon-platform.com/stayon_jubo_kakao_cover.png";
+    setMetaContent('meta[property="og:image"]', ogImage);
+    setMetaContent('meta[name="twitter:image"]', ogImage);
+    if (isWorshipIntro) {
+      setMetaContent('meta[name="twitter:title"]', ogTitle);
+      setMetaContent('meta[name="twitter:description"]', description);
+    }
 
     // canonical/og:url도 경로별로 갱신 — index.html 정적 기본값은 "/" 기준이라
     // /pricing, /website 등 다른 라우트는 지금까지 canonical이 아예 없는 것과 같았음.
@@ -275,6 +288,8 @@ const scrollKey = (loc: { key: string }) => {
 const RootLayout = () => {
   const location = useLocation();
   const isBulletinRoute = location.pathname === "/bulletin" || location.pathname.startsWith("/view/");
+  // (2026-12-18) 콘티온 소개(worship 주소 첫 화면 · bulletin.../worship)는 자기 footer에 사업자 정보 · 콘티온 약관을 둠 → 주보 공통 footer 숨김
+  const isWorshipIntro = (isWorshipHost() && location.pathname === "/") || location.pathname === "/worship" || location.pathname === "/guide"; // (2026-12-22) 사용법도 주보 footer 숨김
   return (
     <div className="flex flex-col min-h-screen font-sans">
       <SEOManager />
@@ -283,7 +298,7 @@ const RootLayout = () => {
       <div className="flex-grow">
         <Outlet />
       </div>
-      {!getChurchSubdomain() && !isBulletinRoute && <Footer />}
+      {!getChurchSubdomain() && !isBulletinRoute && !isWorshipIntro && <Footer />}
     </div>
   );
 };
@@ -320,7 +335,7 @@ const getChurchSubdomain = (): string | null => {
 const churchSectionRoute = (section: "home" | "worship" | "community" | "news" | "location" | "online-worship") => () => {
   const subdomain = getChurchSubdomain();
   const location = useLocation(); // 페이지 전환형 교회 사이트가 지금 주소(/about 등)를 알아야 함
-  // 교회 주소가 아닐 때 /worship = 찬양팀 앱 워십레디 소개(2026-12-04, 예전엔 주보 메인)
+  // 교회 주소가 아닐 때 /worship = 찬양팀 앱 콘티온 소개(2026-12-04, 예전엔 주보 메인)
   return subdomain ? <WebsiteRenderer slug={subdomain} section={section} pathname={location.pathname} /> : section === "worship" ? <WorshipMain /> : <Landing />;
 };
 
@@ -437,6 +452,7 @@ export const router = createBrowserRouter([
           { path: "shares", Component: AdminShares }, // 주보 편집 공유 현황 · 해제
           { path: "dash-ui", Component: AdminDashUi }, // 대시보드 구/새 버전 현황(2026-12-11)
           { path: "insta", Component: AdminInstaEvents }, // 인스타 이미지 만들기 기록 · 저장본(2026-12-05)
+          { path: "worship-members", Component: AdminWorshipMembers }, // 콘티온 가입자(앱·웹, 주보 회원 정보 없음)(2026-12-18)
           { path: "withdrawn", Component: AdminWithdrawn }, // 회원 탈퇴 현황(로그인 계정은 있는데 회원 정보 없는 계정)
           { path: "privacy", Component: AdminPrivacy }, // 개인정보 점검(수련회 주민번호 암호화)
           { path: "requests", Component: AdminRequests }, // 신청 관리(1년 결제 신청 · 환급 요청 · 1개월 무료 쿠폰, 2026-11-25)
@@ -498,6 +514,9 @@ export const router = createBrowserRouter([
   { path: "/give/:projectId/display", Component: GiveDisplay },
   { path: "/retreat/:id", Component: RetreatPage },
   // 메인 화면 상단 "함께한 이야기" — STAYON과 함께한 프로젝트 카드 목록
+  { path: "/app/*", Component: WorshipApp }, // 콘티온 웹(2026-12-16)
+  { path: "/download", Component: WorshipDownload }, // 콘티온 앱 내려받기 QR 화면(worship 주소, 2026-12-19)
+  { path: "/guide", Component: WorshipGuide }, // 콘티온 사용법(worship 주소, 2026-12-22)
   { path: "/story", Component: StoryPage },
   { path: "/story/:id", Component: StoryDetail }, // 상세 글(2026-12-14)
   {
@@ -528,6 +547,8 @@ if (isWorshipHost()) {
   router.subscribe((state) => {
     const { pathname, search } = state.location;
     if (pathname === "/") return;
+    if (/^\/app(\/|$)/.test(pathname)) return; // 콘티온 웹 화면(2026-12-16)은 worship 주소에 그대로
+    if (pathname === "/guide" || pathname === "/download") return; // (2026-12-22) 사용법 · 앱 받기도 worship 주소에 그대로
     if (pathname === "/worship") { void router.navigate("/", { replace: true }); return; }
     window.location.replace(`${BULLETIN_ORIGIN}${pathname}${search}`);
   });

@@ -19,7 +19,7 @@ const PAGES = [
   { route: "/", file: "index.html" },
   { route: "/pricing", file: "pricing.html" },
   { route: "/website", file: "website.html" },
-  { route: "/worship", file: "worship.html" }, // 찬양팀 앱 워십레디 소개(2026-12-04, siteOG가 worship 주소에 내려줌)
+  { route: "/worship", file: "worship.html" }, // 찬양팀 앱 콘티온 소개(2026-12-04, siteOG가 worship 주소에 내려줌)
 ];
 // 메인 페이지 교회 링크 목록 — 로컬 서버에는 없으니 실제 서버에서 받아온다
 const CHURCH_LIST_SOURCES = [

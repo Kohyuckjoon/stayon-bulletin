@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SiteOfferingAccounts } from "../../components/SiteOfferingAccounts"; // 헌금 계좌 footer(2026-12-21)
 import { getChurchSite, ChurchSite, MENU_ITEMS } from "../../../utils/churchSite";
 import { applySiteFavicon } from "../../../utils/churchFavicon";
 import { readSiteCache, writeSiteCache, removeSiteCache } from "../../../utils/siteLocalCache";
@@ -300,6 +301,8 @@ export function WebsiteRenderer({ slug, site: liveSite, section, pathname, previ
                         <p className="text-white font-bold text-base mb-1">{site.churchName}</p>
                         {site.address && <p className="text-white/60 text-xs mb-0.5 break-keep">{site.address}</p>}
                         {site.phone && <p className="text-white/60 text-xs">{site.phone}{site.email ? ` · ${site.email}` : ""}</p>}
+                        {/* 헌금 계좌(2026-12-21) — 빌더에 넣은 교회만 */}
+                        <SiteOfferingAccounts accounts={site.offeringAccounts} align="center" />
                     </div>
                     <p className="text-white/50 text-xs">© {new Date().getFullYear()} {site.churchName} · Powered by STAYON</p>
                 </div>
