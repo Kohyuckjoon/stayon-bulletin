@@ -35,9 +35,27 @@ export const worshipMembers = onCall({region: REGION, timeoutSeconds: 120, memor
 
   const db = admin.firestore();
 
+  // (2026-12-22) 빠르게: 서로 기다릴 필요 없는 읽기 4가지를 한꺼번에 시작(예전엔 하나씩 차례로 → 그만큼 느렸음)
+  const usersP = db.collection("users").select("status", "managedVariant", "churchName").get();
+  const worshipP = db.collection("worship_users").select(
+    "nickname", "teamId", "teamIds", "signupMethod", "termsAgreedAt", "churchName", "seniorPastorName", "department",
+    "churchAskSkipped", "kakaoId", "kakaoNickname", "fcmTokens", "points", "signupPoints", "signupExpiresAt", "monthlyPoints", "pointsMonth",
+  ).get();
+  const teamsP = db.collection("worship_teams").select("name", "church", "leaderUid", "inviteCode", "createdAt").get();
+  const authP = (async () => {
+    const all: admin.auth.UserRecord[] = [];
+    let token: string | undefined;
+    do {
+      const r = await admin.auth().listUsers(1000, token);
+      all.push(...r.users);
+      token = r.pageToken;
+    } while (token);
+    return all;
+  })();
+
   // 주보 회원: 요금제 · 교회 이름만
   const bulletin = new Map<string, {plan: string; church: string}>();
-  (await db.collection("users").select("status", "managedVariant", "churchName").get()).docs.forEach((d) => {
+  (await usersP).docs.forEach((d) => {
     const x = d.data();
     bulletin.set(d.id, {plan: planLabel(str(x.status), str(x.managedVariant)), church: str(x.churchName)});
   });
@@ -64,10 +82,7 @@ export const worshipMembers = onCall({region: REGION, timeoutSeconds: 120, memor
     points: number | null; // (2026-12-22) 개인 포인트(worship_users.points) — 아직 안 받았으면 null
   };
   const worship = new Map<string, W>();
-  (await db.collection("worship_users").select(
-    "nickname", "teamId", "teamIds", "signupMethod", "termsAgreedAt", "churchName", "seniorPastorName", "department",
-    "churchAskSkipped", "kakaoId", "kakaoNickname", "fcmTokens", "points", "signupPoints", "signupExpiresAt", "monthlyPoints", "pointsMonth",
-  ).get()).docs.forEach((d) => {
+  (await worshipP).docs.forEach((d) => {
     const x = d.data();
     const tokens = x.fcmTokens;
     worship.set(d.id, {
@@ -87,7 +102,7 @@ export const worshipMembers = onCall({region: REGION, timeoutSeconds: 120, memor
   });
 
   // 팀: 팀원 · 활동량(개수만 셈)
-  const teamDocs = (await db.collection("worship_teams").select("name", "church", "leaderUid", "inviteCode", "createdAt").get()).docs;
+  const teamDocs = (await teamsP).docs;
   const teams = await Promise.all(teamDocs.map(async (d) => {
     const x = d.data();
     // (2026-12-22) 팀 포인트: worship_teams/{팀}/meta/points.points (앱·서버가 쓰는 자리, 읽기만)
@@ -100,7 +115,9 @@ export const worshipMembers = onCall({region: REGION, timeoutSeconds: 120, memor
     ]);
     const members = ms.docs.map((m) => {
       const y = m.data();
-      return {uid: m.id, name: str(y.name), part: str(y.part), leader: y.leader === true || m.id === x.leaderUid, joinedAt: iso(y.joinedAt)};
+      return {uid: m.id, name: str(y.name), part: str(y.part), leader: y.leader === true || m.id === x.leaderUid, joinedAt: iso(y.joinedAt),
+        // (2026-12-22) 팀원 권한(앱 team.dart 권한 화면과 같은 칸)
+        canPost: y.canPost === true, canEditSetlist: y.canEditSetlist === true, canDeleteSetlist: y.canDeleteSetlist === true, canDraw: y.canDraw === true};
     }).sort((a, b) => Number(b.leader) - Number(a.leader) || a.joinedAt.localeCompare(b.joinedAt));
     return {
       id: d.id,
@@ -129,10 +146,8 @@ export const worshipMembers = onCall({region: REGION, timeoutSeconds: 120, memor
 
   const rows: Array<Record<string, unknown>> = [];
   let total = 0;
-  let pageToken: string | undefined;
-  do {
-    const res = await admin.auth().listUsers(1000, pageToken);
-    res.users.forEach((u) => {
+  {
+    (await authP).forEach((u) => {
       total++;
       const b = bulletin.get(u.uid);
       const w = worship.get(u.uid);
@@ -179,8 +194,7 @@ export const worshipMembers = onCall({region: REGION, timeoutSeconds: 120, memor
         teams: tlist,
       });
     });
-    pageToken = res.pageToken;
-  } while (pageToken);
+  }
 
   rows.sort((a, b) => Date.parse(String(b.createdAt)) - Date.parse(String(a.createdAt)));
   return {total, rows, teams};
@@ -216,6 +230,52 @@ export const worshipTeamRename = onCall({region: REGION}, async (req) => {
   }
   await batch.commit();
   return {field, value, name: field === "name" ? value : undefined};
+});
+
+// /super > 콘티온 가입자: 팀원 권한 켜기·끄기(2026-12-22, 운영자만)
+// 앱 인도자 화면(cloud.dart setMemberLeader · setMemberCanPost · setMemberPerm)과 같은 자리(worship_teams/{팀}/members/{uid})에 같은 칸만 씀
+// 팀을 만든 사람(leaderUid)의 인도자는 못 뺌 — 팀장 바꾸기는 "팀 넘기기"
+const PERM_FIELDS = ["leader", "canPost", "canEditSetlist", "canDeleteSetlist", "canDraw"];
+export const worshipSetMemberPerm = onCall({region: REGION}, async (req) => {
+  const myEmail = String(req.auth?.token?.email || "").toLowerCase();
+  if (!req.auth?.uid) throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
+  if (!OPERATORS.includes(myEmail)) throw new HttpsError("permission-denied", "운영자만 바꿀 수 있어요.");
+  const teamId = String(req.data?.teamId || "");
+  const uid = String(req.data?.uid || "");
+  const field = String(req.data?.field || "");
+  const on = req.data?.on === true;
+  if (!teamId || !uid) throw new HttpsError("invalid-argument", "팀원을 찾을 수 없어요.");
+  if (!PERM_FIELDS.includes(field)) throw new HttpsError("invalid-argument", "바꿀 수 없는 권한이에요.");
+
+  const db = admin.firestore();
+  const team = await db.collection("worship_teams").doc(teamId).get();
+  if (!team.exists) throw new HttpsError("not-found", "팀을 찾을 수 없어요.");
+  if (field === "leader" && uid === team.get("leaderUid")) throw new HttpsError("failed-precondition", "팀장의 인도자 권한은 뺄 수 없어요.");
+  const mRef = team.ref.collection("members").doc(uid);
+  if (!(await mRef.get()).exists) throw new HttpsError("not-found", "이 팀의 팀원이 아니에요.");
+  await mRef.set({[field]: on}, {merge: true});
+  return {field, on};
+});
+
+// /super > 콘티온 가입자: 팀원 내보내기(2026-12-22, 운영자만)
+// 앱 cloud.dart removeMember 와 같음 — worship_teams/{팀}/members/{uid} 문서만 지움(계정 · 올린 악보 · 콘티는 그대로)
+// 팀장(leaderUid)은 못 내보냄
+export const worshipRemoveTeamMember = onCall({region: REGION}, async (req) => {
+  const myEmail = String(req.auth?.token?.email || "").toLowerCase();
+  if (!req.auth?.uid) throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
+  if (!OPERATORS.includes(myEmail)) throw new HttpsError("permission-denied", "운영자만 할 수 있어요.");
+  const teamId = String(req.data?.teamId || "");
+  const uid = String(req.data?.uid || "");
+  if (!teamId || !uid) throw new HttpsError("invalid-argument", "팀원을 찾을 수 없어요.");
+
+  const db = admin.firestore();
+  const team = await db.collection("worship_teams").doc(teamId).get();
+  if (!team.exists) throw new HttpsError("not-found", "팀을 찾을 수 없어요.");
+  if (uid === team.get("leaderUid")) throw new HttpsError("failed-precondition", "팀장은 내보낼 수 없어요.");
+  const mRef = team.ref.collection("members").doc(uid);
+  if (!(await mRef.get()).exists) throw new HttpsError("not-found", "이 팀의 팀원이 아니에요.");
+  await mRef.delete();
+  return {ok: true};
 });
 
 // /super > 콘티온 가입자: 임시 비밀번호로 바꾸기(2026-12-21, 운영자만)
@@ -292,4 +352,92 @@ export const worshipTeamDelete = onCall({region: REGION, timeoutSeconds: 300, me
   }));
   console.log(`[팀 삭제] 운영자가 지움: ${teamId} (팀원 ${memberIds.length}명)`);
   return {members: memberIds.length};
+});
+
+// /super > 콘티온 가입자: 포인트 넣기 · 빼기(2026-12-22, 운영자만)
+// 앱 서버(stayon_worship/functions)와 같은 자리의 "기본 포인트(points)"에만 더함 — 기한 없음. 가입 포인트·이번 달 무료 칸은 안 건드림
+//  - 개인: worship_users/{uid}.points / 팀: worship_teams/{팀}/meta/points.points
+//  - 아직 포인트를 한 번도 안 받은 곳(points 칸 없음)은 막음: 먼저 넣으면 앱 서버가 "이미 받음"으로 보고 가입 포인트를 안 줌
+//  - 넣은 뒤 앱 서버가 문서 바뀜을 보고 "남은 포인트" 표시 칸(팀 points · 개인 pointsLeft)을 알아서 다시 적음
+//  - 빼기는 기본 포인트가 0 밑으로 내려가지 않게만
+//  - 누가 · 언제 · 어디에 · 얼마 · 왜를 worship_point_grants에 남김(서버만 씀)
+export const worshipGrantPoints = onCall({region: REGION}, async (req) => {
+  const myEmail = String(req.auth?.token?.email || "").toLowerCase();
+  if (!req.auth?.uid) throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
+  if (!OPERATORS.includes(myEmail)) throw new HttpsError("permission-denied", "운영자만 할 수 있어요.");
+  const kind = req.data?.kind === "team" ? "team" : req.data?.kind === "user" ? "user" : "";
+  const id = String(req.data?.id || "");
+  const amount = Number(req.data?.amount);
+  const reason = String(req.data?.reason || "").replace(/\s+/g, " ").trim().slice(0, 100);
+  if (!kind || !id) throw new HttpsError("invalid-argument", "어디에 넣을지 찾을 수 없어요.");
+  if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 100000) throw new HttpsError("invalid-argument", "포인트는 1~100,000 사이 정수로 써 주세요(빼려면 앞에 -).");
+
+  const db = admin.firestore();
+  if (kind === "team" && !(await db.collection("worship_teams").doc(id).get()).exists) throw new HttpsError("not-found", "팀을 찾을 수 없어요.");
+  const ref = kind === "team" ? db.doc(`worship_teams/${id}/meta/points`) : db.doc(`worship_users/${id}`);
+
+  // 남은 포인트(앱 서버와 같은 계산: 기본 + 기한 안 지난 가입 포인트 + 이번 달 무료)
+  const kst = new Date(Date.now() + 9 * 3600 * 1000);
+  const today = kst.toISOString().slice(0, 10);
+  const month = today.slice(0, 7);
+  const left = (d: FirebaseFirestore.DocumentData) => {
+    const base = typeof d.points === "number" ? Math.floor(d.points) : 0;
+    let signup = typeof d.signupPoints === "number" ? Math.floor(d.signupPoints) : 0;
+    if (signup < 0 || (typeof d.signupExpiresAt === "string" && today > d.signupExpiresAt)) signup = 0;
+    const monthly = d.pointsMonth === month && typeof d.monthlyPoints === "number" && d.monthlyPoints > 0 ? Math.floor(d.monthlyPoints) : 0;
+    return base + signup + monthly;
+  };
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const d = snap.data() || {};
+    if (!snap.exists || typeof d.points !== "number") {
+      throw new HttpsError("failed-precondition", "아직 포인트를 한 번도 받지 않았어요. 앱을 한 번 열거나 15분쯤 지나면 처음 포인트가 들어가요. 그 뒤에 넣어 주세요.");
+    }
+    const before = Math.floor(d.points);
+    const after = before + amount;
+    if (after < 0) throw new HttpsError("failed-precondition", `기본 포인트가 ${before.toLocaleString()}P라 그만큼 뺄 수 없어요(가입 포인트·이번 달 무료는 여기서 안 빼요).`);
+    tx.set(ref, {points: after, pointsGrantedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
+    tx.set(db.collection("worship_point_grants").doc(), {
+      kind, id, amount, reason, before, after,
+      leftBefore: left(d), leftAfter: left({...d, points: after}),
+      by: myEmail, at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return {points: left({...d, points: after})};
+  });
+});
+
+// /super > 콘티온 가입자: 팀·개인 악보 목록(2026-12-22, 운영자만, 읽기만)
+// 앱이 쓰는 자리 그대로: 팀 worship_teams/{팀}/sheets · 개인 worship_users/{uid}/sheets (web data.ts toSheet와 같은 칸)
+// 악보마다: 제목 · 올린 사람(by) · 원래 키 → 바꾼 키 · 장 수 · 인식된 코드 수 · 첫 장 사진 · 바꾼 시각
+export const worshipSheets = onCall({region: REGION}, async (req) => {
+  const myEmail = String(req.auth?.token?.email || "").toLowerCase();
+  if (!req.auth?.uid) throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
+  if (!OPERATORS.includes(myEmail)) throw new HttpsError("permission-denied", "운영자만 볼 수 있어요.");
+  const kind = req.data?.kind === "user" ? "user" : "team";
+  const id = String(req.data?.id || "");
+  if (!id) throw new HttpsError("invalid-argument", "어디 악보인지 찾을 수 없어요.");
+  const db = admin.firestore();
+  const col = kind === "team" ? db.collection(`worship_teams/${id}/sheets`) : db.collection(`worship_users/${id}/sheets`);
+  const snap = await col.orderBy("updatedAt", "desc").limit(300).get().catch(() => col.limit(300).get());
+  const sheets = snap.docs.map((d) => {
+    const x = d.data();
+    const pages = Array.isArray(x.pages) ? (x.pages as Array<Record<string, unknown>>) : [];
+    const chords = pages.reduce((n, p) => n + (Array.isArray(p.chords) ? (p.chords as unknown[]).length : 0), 0);
+    const origKey = str(x.origKey) || "C";
+    return {
+      id: d.id,
+      title: str(x.title),
+      by: str(x.by),
+      origKey,
+      key: str(x.key) || origKey,
+      pages: pages.length,
+      chords,
+      analyzedPages: pages.filter((p) => p.analyzed !== false && Array.isArray(p.chords) && (p.chords as unknown[]).length > 0).length,
+      thumb: pages[0] && typeof pages[0].url === "string" ? pages[0].url : "",
+      updatedAt: iso(x.updatedAt),
+      createdAt: iso(x.createdAt),
+    };
+  });
+  return {sheets};
 });

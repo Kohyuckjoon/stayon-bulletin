@@ -9,7 +9,7 @@ import { hasTierOrAbove } from "./subscriptionTier";
 //  베이직(그 아래):   예배 정보·예배 순서·찬양(1곡)·말씀·교회 소식·지난 주보·헌금·나눔 질문
 //  스탠다드부터:      교회 소개(로고·소개·표어·비전·사명)·섬기시는 분·중직자·담임목사 인사말·목회 칼럼
 //                     오시는 길·SNS·찬양 더보기·반/셀 모임·수련회 배너
-//  프로부터:          일정표
+//                     일정표(2026-12-31 프로 → 스탠다드)
 // 무료체험(active)·관리형(allinone)은 전부(hasTierOrAbove 기준)
 
 const cache = new Map<string, Promise<string | undefined>>();
@@ -64,10 +64,9 @@ export function gateBulletin<T extends Record<string, any> | null>(b: T, status:
       // 찬양 더보기 · 반/셀 모임
       extraHymnsEnabled: false, extraHymns: [],
       cellPlanId: "",
+      // 일정표(2026-12-31 프로 → 스탠다드)
+      scheduleImages: [],
     });
-  }
-  if (!planAllows(status, "pro")) {
-    out.scheduleImages = [];
   }
   return out as T;
 }

@@ -84,7 +84,7 @@ export function ChordFlow() {
     if (!pic) return;
     setStep(2); setErr(""); setAi(0);
     try {
-      const r = await readChords(pic, setAi);
+      const r = await readChords(pic, setAi, s.teamId); // (2026-12-23) 팀 화면이면 팀 포인트
       setChords(r.chords); setOrig(r.key); setTarget(r.key);
       if (!title.trim() && r.title) setTitle(r.title);
       setAi(4);

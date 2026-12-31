@@ -1,18 +1,21 @@
 // 콘티온 웹(2026-12-16) — 보관함 · 예배 일정 · 예배 일정 정하기 · 내 정보 · 팀원·권한 관리 · 악보 한 곡 보기 (흐름도 4줄)
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router";
-import { ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Search, Minus, Plus, Upload } from "lucide-react";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import { ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Search, Minus, Plus, Upload, Check } from "lucide-react";
 import { auth } from "../../../../firebase";
 import { Page } from "./Screens";
 import { useSpace } from "./Space";
 import { useWr } from "./authCtx";
-import { FLIP_LABELS } from "./Account"; // 함께 넘기기 설정 이름(2026-12-21)
+import { FLIP_LABELS, useAsk } from "./Account"; // 함께 넘기기 설정 이름(2026-12-21) · 확인 창(2026-12-26)
+import { useReport } from "./Report"; // (2026-12-26) 신고하기
+import { toast } from "sonner";
 import { Field, PrimaryBtn, Spinner, W } from "./ui";
 import {
   saveSchedule, newScheduleId, setMemberLeader, setMemberCanPost, removeMember, saveStart, loadMyTeams, switchTeam,
+  setMemberPerm, transferOwner, leaveTeam, deleteTeam, deleteSheets, memberTitle, type PermField, type Member, // (2026-12-26) 팀원 권한 · 팀 넘기기 · 팀 나가기
   type Service, type Schedule, type MyTeam, type Sheet, type Setlist,
 } from "./data";
-import { dayKey, eventsOn, repeatLabel, KO_WEEK, mdLabel } from "./schedule";
+import { dayKey, eventsOn, occursOn, repeatLabel, KO_WEEK, mdLabel } from "./schedule";
 import { SheetPageView, useSheetInk, useChordView, ChordModeToggle, useChordSize, ChordSizeStepper } from "./SheetView";
 import { keyAfter, semitoneBetween } from "./transpose";
 import { ExportDialog } from "./ExportDialog";
@@ -24,9 +27,13 @@ const ko = (s: string) => s.replace(/\s+/g, "");
 export function Library() {
   const s = useSpace();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<"abc" | "date">("abc");
+  const [params] = useSearchParams(); // (2026-12-26) 개인 홈 "지난 콘티" → ?tab=date
+  const [tab, setTab] = useState<"abc" | "date">(() => (params.get("tab") === "date" ? "date" : "abc"));
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false); // (2026-12-26) 골라서 지우기
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const ask = useAsk();
   // 곡마다 몇 번 불렀는지 · 마지막으로 부른 날 (콘티에서 sheetId 또는 같은 제목)
   const usage = useMemo(() => {
     const m = new Map<string, { n: number; last?: Date }>();
@@ -47,6 +54,16 @@ export function Library() {
   // (2026-12-21) 앱 지난 콘티(history.dart)처럼 "다가오는 예배"도 위에 — 첫 번째가 7일 안이면 "이번 주"
   const upcoming = s.setlists.filter((x) => x.when >= today0 && hit(x)).sort((a, b) => a.when.getTime() - b.when.getTime());
   const cur = s.sheets.find((x) => x.id === sel) || list[0] || null;
+  // (2026-12-26) 앱 history.dart: 골라서 지우기(인도자 · 개인용만) — "N곡을 지울까요?"
+  const canDelete = s.leader;
+  const delSelected = async () => {
+    const ids = list.filter((x) => picked.has(x.id)).map((x) => x.id);
+    if (!ids.length) return;
+    const ok = await ask.confirm({ title: `${ids.length}곡을 지울까요?`, body: `보관함에서 지워져요.${s.teamId ? " 팀 곡이라 팀원 보관함에서도 지워져요." : ""}\n지난 콘티 기록은 그대로 남아요.`, ok: "지우기", danger: true });
+    if (!ok) return;
+    try { await deleteSheets(s.space, ids, s.user.uid); toast(`${ids.length}곡을 지웠어요`); setPicking(false); setPicked(new Set()); }
+    catch (e) { console.error("[보관함] 지우기 실패", e); toast("지우지 못했어요. 다시 해 주세요"); }
+  };
   return (
     <Page>
       {/* (2026-12-18) PC: 보관함 전체가 한 화면에 — 바깥 화면은 안 내려가고, 목록 · 악보 칸 안에서만 스크롤 */}
@@ -58,15 +75,28 @@ export function Library() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="곡 이름으로 찾기" className="min-w-0 flex-1 bg-transparent text-[15px] outline-none" />
         </label>
       </div>
-      <Seg value={tab} onChange={setTab} options={[["abc", "가나다순"], ["date", "날짜별 (지난 콘티)"]]} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Seg value={tab} onChange={setTab} options={[["abc", "가나다순"], ["date", "날짜별 (지난 콘티)"]]} />
+        {tab === "abc" && canDelete && list.length > 0 && (picking ? (
+          <div className="mt-5 flex items-center gap-2">
+            <button type="button" onClick={() => setPicked(picked.size === list.length ? new Set() : new Set(list.map((x) => x.id)))} className="h-10 rounded-xl bg-white px-4 text-[14px] font-bold">{picked.size === list.length ? "전체 풀기" : "전체 선택"}</button>
+            <button type="button" disabled={!picked.size} onClick={() => void delSelected()} className="h-10 rounded-xl px-4 text-[14px] font-bold text-white disabled:opacity-40" style={{ background: "#F04452" }}>{picked.size}곡 지우기</button>
+            <button type="button" onClick={() => { setPicking(false); setPicked(new Set()); }} className="h-10 rounded-xl px-3 text-[14px] font-bold" style={{ color: W.sub }}>취소</button>
+          </div>
+        ) : (
+          <button type="button" onClick={() => setPicking(true)} className="mt-5 h-10 rounded-xl bg-white px-4 text-[14px] font-bold" style={{ color: W.sub }}>골라서 지우기</button>
+        ))}
+      </div>
+      {ask.ui}
       <div className="mt-4 grid grid-cols-1 gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
         <div className="overflow-hidden rounded-3xl bg-white lg:overflow-y-auto">
           {tab === "abc" ? (
             list.length === 0 ? <Empty text={q ? `"${q}" 악보가 없어요` : "아직 올린 악보가 없어요"} /> : list.map((x) => {
               const u = usage.get(x.id);
               return (
-                <button key={x.id} type="button" onClick={() => (window.innerWidth < 1024 ? navigate(`/app/sheet/${x.id}`) : setSel(x.id))} className="flex w-full items-center gap-3 border-b px-4 py-3.5 text-left lg:px-5 lg:py-3 transition last:border-0 hover:bg-[#FAFBFC]"
-                  style={{ borderColor: W.line, background: cur?.id === x.id ? "#F7F8FA" : undefined }}>
+                <button key={x.id} type="button" onClick={() => (picking ? setPicked((p) => { const n = new Set(p); if (!n.delete(x.id)) n.add(x.id); return n; }) : window.innerWidth < 1024 ? navigate(`/app/sheet/${x.id}`) : setSel(x.id))} className="flex w-full items-center gap-3 border-b px-4 py-3.5 text-left lg:px-5 lg:py-3 transition last:border-0 hover:bg-[#FAFBFC]"
+                  style={{ borderColor: W.line, background: cur?.id === x.id && !picking ? "#F7F8FA" : undefined }}>
+                  {picking && <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2" style={picked.has(x.id) ? { background: W.blue, borderColor: W.blue } : { borderColor: "#D1D6DB" }}>{picked.has(x.id) && <Check className="h-3.5 w-3.5 text-white" />}</span>}
                   <Thumb sheet={x} />
                   <span className="min-w-0 flex-1 truncate text-[16px] font-bold">{x.title}</span>
                   <span className="w-11 shrink-0 text-right text-[15px] font-extrabold lg:w-12 lg:text-left" style={{ color: W.blue }}>{x.key || x.origKey}키</span>
@@ -270,6 +300,29 @@ export function SchedulePage() {
                   <button type="button" disabled={!pickEvents.some((e) => e.serviceId)} onClick={() => offToday(pick)} className="h-12 rounded-xl text-[14px] font-bold disabled:opacity-40" style={{ background: W.bg }}>이날 쉬기</button>
                 </div>
               )}
+              {/* (2026-12-26) 앱 일정 하루 창: 쉬는 예배 [다시 하기] · 특별 예배 [지우기] */}
+              {s.leader && s.team && (() => {
+                const k = dayKey(pick);
+                const offList = sc.services.filter((v) => occursOn(v, pick) && sc.offs.includes(`${k}|${v.id}`));
+                const extraList = sc.extras.filter((x) => x.date === k);
+                if (!offList.length && !extraList.length) return null;
+                return (
+                  <div className="mt-3 grid gap-1.5">
+                    {offList.map((v) => (
+                      <div key={v.id} className="flex items-center gap-2 rounded-xl px-4 py-2.5" style={{ background: W.bg }}>
+                        <span className="min-w-0 flex-1 text-[14px]" style={{ color: W.sub }}>{v.name} · 이날 쉬어요</span>
+                        <button type="button" onClick={() => void save({ ...sc, offs: sc.offs.filter((o) => o !== `${k}|${v.id}`) })} className="text-[14px] font-bold" style={{ color: W.blue }}>다시 하기</button>
+                      </div>
+                    ))}
+                    {extraList.map((x) => (
+                      <div key={x.id} className="flex items-center gap-2 rounded-xl px-4 py-2.5" style={{ background: W.bg }}>
+                        <span className="min-w-0 flex-1 text-[14px]" style={{ color: W.sub }}>특별 예배 · {x.name} · {ampm(x.hour, x.minute)}</span>
+                        <button type="button" onClick={() => void save({ ...sc, extras: sc.extras.filter((e) => e.id !== x.id) })} className="text-[14px] font-bold" style={{ color: "#F04452" }}>지우기</button>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               {showExtra && (
                 <div className="mt-3 flex gap-2 animate-in fade-in">
                   <input value={extraName} onChange={(e) => setExtraName(e.target.value)} placeholder="예: 성탄 전야 예배" className="h-11 min-w-0 flex-1 rounded-xl px-3 text-[14px] outline-none" style={{ background: W.field }} />
@@ -443,9 +496,17 @@ export function MePage() {
               <Row label="팀원 · 권한 관리" value={`${s.members.length}명`} onClick={() => navigate("/app/members")} />
             </div>
           )}
+          {/* (2026-12-26) 앱 team.dart:745 — 팀원은 "우리 팀"(보기만 · 팀 나가기) */}
+          {s.team && !s.leader && (
+            <div className="rounded-3xl bg-white px-5 py-4 lg:px-7 lg:py-5">
+              <p className="text-[14px] font-bold" style={{ color: W.muted }}>팀</p>
+              <Row label="우리 팀" value={`${s.members.length}명`} onClick={() => navigate("/app/members")} />
+            </div>
+          )}
           <div className="rounded-3xl bg-white px-5 py-4 lg:px-7 lg:py-5">
             <p className="text-[14px] font-bold" style={{ color: W.muted }}>앱 설정</p>
             <Row label="앱 첫 화면" value={startLabel} onClick={() => void cycleStart()} />
+            <Row label="알림" onClick={() => navigate("/app/notify/settings")} /> {/* (2026-12-26) 앱 team.dart:758 알림 줄 */}
             <div className="border-b py-4" style={{ borderColor: W.line }}>
               <p className="text-[16px]">코드 보는 방법</p>
               <p className="mt-0.5 text-[13px]" style={{ color: W.muted }}>키를 바꾼 악보에서 코드를 어떻게 보여 줄지 골라요</p>
@@ -473,28 +534,152 @@ export function MePage() {
 }
 
 // ── 팀원 · 권한 관리 (/app/members) ─────────────────────
+// (2026-12-26) 앱 team.dart MembersScreen과 같게:
+//  - 인도자: 팀원마다 공지 쓰기 · 콘티 수정 · 콘티 삭제 · 악보에 필기 스위치, 인도자 지정 · 내보내기, 맨 아래 팀 넘기기(팀 주인)
+//  - 팀원: "우리 팀" 목록(보기만)
+//  - 맨 아래 팀 나가기(팀 주인은 먼저 팀 넘기기)
+const PERMS: { field: "canPost" | PermField; label: string; desc: string; what: string }[] = [
+  { field: "canPost", label: "공지 쓰기", desc: "켜면 공지를 쓸 수 있어요", what: "공지를 쓸" },
+  { field: "canEditSetlist", label: "콘티 수정", desc: "켜면 콘티를 만들고 고칠 수 있어요", what: "콘티를 고칠" },
+  { field: "canDeleteSetlist", label: "콘티 삭제", desc: "켜면 콘티를 지울 수 있어요 · 지운 콘티는 되돌릴 수 없어요", what: "콘티를 지울" },
+  { field: "canDraw", label: "악보에 필기", desc: "켜면 팀 악보에 펜으로 쓸 수 있어요", what: "악보에 필기할" },
+];
+function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)} className="relative h-7 w-12 shrink-0 rounded-full transition-colors" style={{ background: on ? W.blue : "#D1D6DB" }}>
+      <span className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${on ? "translate-x-5" : ""}`} />
+    </button>
+  );
+}
 export function MembersPage() {
   const s = useSpace();
+  const navigate = useNavigate();
+  const { reloadMe } = useWr();
+  const { confirm, ui } = useAsk();
+  const report = useReport(s.teamId, s.user.uid); // (2026-12-26) 앱 팀원 목록 [이 사람 신고하기]
+  const [pickOpen, setPickOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   if (!s.ready) return <Spinner />;
-  if (!s.team || !s.leader || !s.teamId) return <Page><Empty text="팀 인도자만 볼 수 있어요" /></Page>;
-  const t = s.teamId; const owner = s.team.leaderUid;
-  const sorted = [...s.members].sort((a, b) => Number(b.uid === owner) - Number(a.uid === owner) || Number(b.leader) - Number(a.leader) || a.name.localeCompare(b.name, "ko"));
+  if (!s.team || !s.teamId) return <Page><Empty text="설정된 팀이 없어요" /></Page>;
+  const t = s.teamId; const owner = s.team.leaderUid; const me = s.user.uid;
+  const isLead = (m: Member) => m.leader || m.uid === owner;
+  const sorted = [...s.members].sort((a, b) => Number(b.uid === owner) - Number(a.uid === owner) || Number(isLead(b)) - Number(isLead(a)) || a.name.localeCompare(b.name, "ko"));
+  const amOwner = owner === me;
+  const setPerm = async (m: Member, field: "canPost" | PermField, label: string, v: boolean) => {
+    try {
+      if (field === "canPost") await setMemberCanPost(t, m.uid, v); else await setMemberPerm(t, m.uid, field, v);
+      toast(v ? `${m.name}님도 ${label} 수 있어요` : `${m.name}님은 이제 ${label} 수 없어요`);
+    } catch (e) { console.error("[팀원 권한] 바꾸기 실패", e); toast("바꾸지 못했어요. 다시 해 주세요"); }
+  };
+  const others = s.members.filter((m) => m.uid !== me);
+  const pickList = others.some(isLead) ? others.filter(isLead) : others;
+  const transfer = async (m: Member) => {
+    setPickOpen(false);
+    const ok = await confirm({ title: `${m.name}님에게\n팀을 넘길까요?`, body: `${m.name}님이 팀 주인이 돼요. 나는 인도자로 남고, 그다음에 팀을 나갈 수 있어요.`, ok: "넘기기" });
+    if (!ok) return;
+    setBusy(true);
+    try { await transferOwner(t, me, m.uid); toast(`${m.name}님에게 팀을 넘겼어요`); }
+    catch (e) { console.error("[팀 넘기기] 실패", e); toast(`넘기지 못했어요 · ${(e as Error).message || "다시 해 주세요"}`); }
+    finally { setBusy(false); }
+  };
+  // (2026-12-26) 앱 팀 삭제: 만든 사람이 혼자 있을 때만
+  const removeTeam = async () => {
+    const name = s.team!.name;
+    const ok = await confirm({ title: `'${name}' 팀을 지울까요?`, body: "팀 콘티 · 악보 · 필기 · 공지가 모두 지워지고 되돌릴 수 없어요.", ok: "팀 지우기", danger: true });
+    if (!ok) return;
+    setBusy(true);
+    try { await deleteTeam(t, me); await reloadMe(); toast(`'${name}' 팀을 지웠어요`); navigate("/app"); }
+    catch (e) { console.error("[팀 삭제] 실패", e); toast(`지우지 못했어요 · ${(e as Error).message || "다시 해 주세요"}`); }
+    finally { setBusy(false); }
+  };
+  const leave = async () => {
+    const name = s.team!.name;
+    if (amOwner) {
+      if (others.length === 0) { void removeTeam(); return; }
+      const go = await confirm({ title: "먼저 팀을 넘겨주세요", body: "팀을 만든 사람은 다른 인도자에게 팀을 넘긴 뒤 나갈 수 있어요.", ok: "팀 넘기기" });
+      if (go) setPickOpen(true);
+      return;
+    }
+    const leaders = s.members.filter(isLead);
+    if (leaders.some((m) => m.uid === me) && leaders.length <= 1 && s.members.length > 1) { toast("먼저 다른 팀원에게 인도자를 넘겨주세요"); return; }
+    const ok = await confirm({ title: `'${name}' 팀에서 나갈까요?`, body: "내 필기는 지워지고 팀 악보·콘티는 남아요. 다시 초대받으면 들어올 수 있어요.", ok: "나가기", danger: true });
+    if (!ok) return;
+    setBusy(true);
+    try { await leaveTeam(t, me); await reloadMe(); toast(`'${name}' 팀에서 나왔어요`); navigate("/app"); }
+    catch (e) { console.error("[팀 나가기] 실패", e); toast(`나가지 못했어요 · ${(e as Error).message || "다시 해 주세요"}`); }
+    finally { setBusy(false); }
+  };
   const Chip = ({ on, label, onClick, disabled }: { on: boolean; label: string; onClick: () => void; disabled?: boolean }) => (
     <button type="button" disabled={disabled} onClick={onClick} className="rounded-full px-3 py-1.5 text-[13px] font-bold transition disabled:opacity-40" style={on ? { background: W.ink, color: "#fff" } : { background: W.bg, color: W.sub }}>{label}</button>
   );
+  const MenuRow = ({ label, sub, onClick, danger }: { label: string; sub?: string; onClick: () => void; danger?: boolean }) => (
+    <button type="button" disabled={busy} onClick={onClick} className="mt-3 flex w-full max-w-[760px] items-center gap-2 rounded-3xl bg-white px-6 py-5 text-left disabled:opacity-50">
+      <span className="text-[16px] font-bold" style={{ color: danger ? "#F04452" : W.ink }}>{label}</span>
+      {sub && <span className="flex-1 text-[13px]" style={{ color: W.muted }}>{sub}</span>}
+      <ChevronRight className="ml-auto h-4 w-4" style={{ color: W.muted }} />
+    </button>
+  );
   return (
     <Page>
-      <h1 className="text-[24px] lg:text-[28px] font-extrabold tracking-[-0.02em]">팀원 · 권한 관리</h1>
-      <div className="mt-6 max-w-[760px] rounded-3xl bg-white px-5 py-3 lg:px-7">
-        {sorted.map((m) => (
-          <div key={m.uid} className="flex items-center gap-3 border-b py-4 last:border-0" style={{ borderColor: W.line }}>
-            <span className="min-w-0 flex-1"><span className="text-[16px] font-bold">{m.name}</span><span className="ml-2 text-[13px]" style={{ color: W.muted }}>{m.part}{m.uid === owner ? " · 팀 주인" : ""}{m.uid === s.user.uid ? " · 나" : ""}</span></span>
-            <Chip on={m.leader || m.uid === owner} label="인도자" disabled={m.uid === owner || m.uid === s.user.uid} onClick={() => void setMemberLeader(t, m.uid, !m.leader)} />
-            <Chip on={!!m.canPost || m.leader || m.uid === owner} label="공지 쓰기" disabled={m.leader || m.uid === owner} onClick={() => void setMemberCanPost(t, m.uid, !m.canPost)} />
-            {m.uid !== owner && m.uid !== s.user.uid && <button type="button" onClick={() => { if (confirm(`${m.name}님을 팀에서 내보낼까요?`)) void removeMember(t, m.uid); }} className="ml-1 text-[13px]" style={{ color: "#F04452" }}>내보내기</button>}
+      <h1 className="text-[24px] lg:text-[28px] font-extrabold tracking-[-0.02em]">{s.leader ? "팀원 · 권한 관리" : "우리 팀"}</h1>
+      <p className="mt-2 text-[14px]" style={{ color: W.muted }}>{s.leader ? "인도자는 여러 명 둘 수 있어요 · 스위치를 켜면 바로 바뀌어요" : `${[s.team.church, s.team.name].filter(Boolean).join(" ")} · 팀원 ${s.members.length}명`}</p>
+      {s.leader ? (
+        <div className="mt-6 max-w-[760px] space-y-3">
+          {sorted.map((m) => (
+            <div key={m.uid} className="rounded-3xl bg-white px-5 py-4 lg:px-6">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1"><span className="text-[17px] font-bold">{memberTitle(m)}{(m.realName || "").trim() && m.realName!.trim() !== m.name ? <span className="ml-1 text-[13px] font-normal" style={{ color: W.muted }}>({m.name})</span> : null}</span><span className="ml-2 text-[13px]" style={{ color: W.muted }}>{m.part}{m.uid === owner ? " · 팀 주인" : ""}{m.uid === me ? " · 나" : ""}</span></span>
+                <Chip on={isLead(m)} label="인도자" disabled={m.uid === owner || m.uid === me} onClick={() => void setMemberLeader(t, m.uid, !m.leader)} />
+                {m.uid !== owner && m.uid !== me && <button type="button" onClick={async () => { if (await confirm({ title: `${m.name}님을 팀에서 내보낼까요?`, ok: "내보내기", danger: true })) { await removeMember(t, m.uid).catch(() => toast("내보내지 못했어요")); toast(`${m.name}님을 내보냈어요`); } }} className="ml-1 text-[13px] font-bold" style={{ color: "#F04452" }}>내보내기</button>}
+              </div>
+              {!isLead(m) && (
+                <div className="mt-2 border-t pt-1" style={{ borderColor: W.line }}>
+                  {PERMS.map((p) => (
+                    <div key={p.field} className="flex items-center gap-3 py-2">
+                      <span className="min-w-0 flex-1"><span className="block text-[14px] font-bold">{p.label}</span><span className="block text-[13px]" style={{ color: W.muted }}>{p.desc}</span></span>
+                      <Toggle on={!!m[p.field]} onChange={(v) => void setPerm(m, p.field, p.what, v)} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-6 max-w-[760px] rounded-3xl bg-white px-5 py-2 lg:px-7">
+          {sorted.map((m) => (
+            <div key={m.uid} className="flex items-center gap-3 border-b py-4 last:border-0" style={{ borderColor: W.line }}>
+              <span className="min-w-0 flex-1"><span className="text-[16px] font-bold">{memberTitle(m)}{(m.realName || "").trim() && m.realName!.trim() !== m.name ? <span className="ml-1 text-[13px] font-normal" style={{ color: W.muted }}>({m.name})</span> : null}</span><span className="ml-2 text-[13px]" style={{ color: W.muted }}>{m.part}{m.uid === me ? " · 나" : ""}</span></span>
+              {isLead(m) && <span className="rounded-md px-2 py-0.5 text-[12px] font-bold" style={{ background: W.blueBg, color: W.blue }}>인도자</span>}
+              {m.uid !== me && <button type="button" onClick={() => report.open({ kind: "팀원", label: memberTitle(m), authorName: memberTitle(m), authorUid: m.uid, path: `worship_teams/${t}/members/${m.uid}` })} className="text-[13px] font-bold" style={{ color: "#F04452" }}>신고</button>}
+            </div>
+          ))}
+        </div>
+      )}
+      {report.ui}
+      {amOwner && others.length > 0 && <MenuRow label="팀 넘기기" sub="다른 인도자에게 팀을 맡겨요" onClick={() => setPickOpen(true)} />}
+      {!(amOwner && others.length === 0) && <MenuRow label="팀 나가기" danger onClick={() => void leave()} />}
+      {amOwner && others.length === 0 && <MenuRow label="팀 삭제" sub="팀에 나만 있을 때 지울 수 있어요" danger onClick={() => void removeTeam()} />}
+      {/* 팀 넘기기: 받을 사람 고르기 */}
+      {pickOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setPickOpen(false)}>
+          <div className="w-full max-w-[440px] rounded-3xl bg-white p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-[19px] font-extrabold">누구에게 팀을 넘길까요?</h3>
+            <p className="mt-1 text-[14px]" style={{ color: W.muted }}>{others.some(isLead) ? "팀을 받은 인도자가 팀 주인이 돼요" : "다른 인도자가 없어서, 고른 팀원이 인도자가 되면서 팀을 받아요"}</p>
+            <div className="mt-4 max-h-[50vh] overflow-y-auto">
+              {pickList.map((m) => (
+                <button key={m.uid} type="button" onClick={() => void transfer(m)} className="flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left hover:bg-[#F2F4F6]">
+                  <span className="min-w-0 flex-1"><span className="block text-[16px] font-bold">{memberTitle(m)}{(m.realName || "").trim() && m.realName!.trim() !== m.name ? <span className="ml-1 text-[13px] font-normal" style={{ color: W.muted }}>({m.name})</span> : null}</span><span className="text-[13px]" style={{ color: W.muted }}>{m.part}</span></span>
+                  {isLead(m) && <span className="rounded-md px-2 py-0.5 text-[12px] font-bold" style={{ background: W.blueBg, color: W.blue }}>인도자</span>}
+                  <ChevronRight className="h-4 w-4" style={{ color: W.muted }} />
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => setPickOpen(false)} className="mt-3 h-12 w-full rounded-xl text-[15px] font-bold" style={{ background: W.bg, color: W.sub }}>취소</button>
           </div>
-        ))}
-      </div>
+        </div>
+      )}
+      {ui}
     </Page>
   );
 }

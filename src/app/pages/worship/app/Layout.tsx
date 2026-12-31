@@ -28,7 +28,8 @@ export function Layout({ team, onTeamClick, children, tip }: { team: SideTeam; o
           {team && <span className="mt-0.5 block text-[12px]" style={{ color: W.muted }}>{[team.church, team.role].filter(Boolean).join(" · ")}</span>}
         </button>
         <nav className="mt-4 space-y-1">
-          {MENU.map(({ to, label, icon: Icon, end }) => (
+          {/* (2026-12-26) 앱처럼 팀원 초대는 인도자만(팀원에게는 안 보임) */}
+          {MENU.filter((m) => m.to !== "/app/invite" || !team || team.role === "인도자").map(({ to, label, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end}
               className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3.5 py-3 text-[15px] transition ${isActive ? "font-bold" : "hover:bg-[#F7F8FA]"}`}
               style={({ isActive }) => ({ background: isActive ? W.bg : undefined, color: isActive ? W.ink : W.sub })}>
@@ -67,7 +68,7 @@ export function Layout({ team, onTeamClick, children, tip }: { team: SideTeam; o
         <main className="min-w-0 flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:py-8">{children}</main>
       </div>
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" style={{ borderColor: W.line }}>
-        {MENU.filter((m) => !m.wide).map(({ to, label, icon: Icon, end }) => (
+        {MENU.filter((m) => !m.wide && (m.to !== "/app/invite" || !team || team.role === "인도자")).map(({ to, label, icon: Icon, end }) => (
           <NavLink key={to} to={to} end={end}
             className="flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors active:scale-95"
             style={({ isActive }) => ({ color: isActive ? W.ink : W.muted })}>

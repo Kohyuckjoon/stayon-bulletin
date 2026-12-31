@@ -14,6 +14,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { setLoginReturnTo } from '../../../utils/loginReturn';
 import { WEBSITE_PATHS, bulletinUrlWithLogin, prefetchLoginToken, isWebsiteHost, readWebsiteHostName, saveWebsiteHostName, isHandoffPending, whenHandoffDone } from '../../../utils/websiteHost';
 import { getPublishedChurchSites, ChurchSite } from '../../../utils/churchSite';
+import { getPartnerChurches, hostOf, type PartnerChurch } from '../../../utils/partnerChurches'; // (2026-12-29) 직접 넣은 교회
 import { resolveDenomination, denominationLogoSrc, denominationDisplayName } from '../../../utils/denominations';
 import { MANAGED_PLANS } from '../../../utils/pricingMatrix'; // 관리형 라이트·맥스 가격·환급(/pricing과 같은 값)
 
@@ -300,7 +301,8 @@ function HeroSlider() {
 
 // 스테이온과 함께 하는 교회 카드 슬라이드(2026-11-30)
 // 한 화면 3개(태블릿·휴대폰 2개, 2026-12-03 휴대폰 1개 → 2개), 5초마다 한 칸씩 이동, 끝나면 처음으로 자연스럽게 이어짐. 마우스를 올리면 멈춤
-function PartnerCarousel({ sites }: { sites: { slug: string; churchName: string }[] }) {
+type PartnerCard = { slug: string; churchName: string; url?: string; denomination?: unknown; denominationFullName?: unknown }; // url: 직접 넣은 교회(2026-12-29)
+function PartnerCarousel({ sites }: { sites: PartnerCard[] }) {
     const [perView, setPerView] = useState(3);
     const [idx, setIdx] = useState(0);
     const [anim, setAnim] = useState(true);
@@ -324,12 +326,14 @@ function PartnerCarousel({ sites }: { sites: { slug: string; churchName: string 
         return () => clearTimeout(t);
     }, [idx, sites.length]);
     useEffect(() => { setIdx(0); }, [perView]);
-    const card = (site: { slug: string; churchName: string }, key: string) => {
+    const card = (site: PartnerCard, key: string) => {
         const denom = resolveDenomination((site as { denomination?: unknown }).denomination);
         return (
             <div key={key} className="shrink-0 px-1.5 sm:px-2" style={{ width: `${100 / perView}%` }}>
-                <a href={`https://${site.slug}.stayon-platform.com`} target="_blank" rel="noopener noreferrer"
-                    className="group flex h-full flex-col items-center rounded-2xl border border-gray-200 bg-white px-3 py-5 text-center sm:px-5 sm:py-6 transition hover:-translate-y-0.5 hover:border-[#3182F6] hover:shadow-lg hover:shadow-blue-500/10">
+                <a href={site.url || `https://${site.slug}.stayon-platform.com`} target="_blank" rel="noopener noreferrer"
+                    className="group relative flex h-full flex-col items-center rounded-2xl border border-gray-200 bg-white px-3 py-5 text-center sm:px-5 sm:py-6 transition hover:-translate-y-0.5 hover:border-[#3182F6] hover:shadow-lg hover:shadow-blue-500/10">
+                    {/* (2026-12-29) 운영자가 직접 넣은 교회(맞춤 제작)는 오른쪽 위에 뱃지 */}
+                    {site.url && <span className="absolute right-2.5 top-2.5 rounded-full bg-[#EBF3FE] px-2 py-0.5 text-[10px] font-bold text-[#1B64DA] sm:right-3 sm:top-3 sm:text-[11px]">맞춤형 홈페이지</span>}
                     <span className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-gray-50 sm:h-16 sm:w-16">
                         {denom ? (
                             <img src={denominationLogoSrc(denom.id)} alt={denom.name} className="h-10 w-10 object-contain sm:h-12 sm:w-12" loading="lazy"
@@ -347,7 +351,7 @@ function PartnerCarousel({ sites }: { sites: { slug: string; churchName: string 
     };
     return (
         <div onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
-            <div className="-mx-1.5 overflow-hidden sm:-mx-2">
+            <div className="-mx-1.5 -my-3 overflow-hidden py-3 sm:-mx-2">{/* (2026-12-29) 위아래 여유: 마우스를 올리면 카드가 살짝 뜨는데 위 테두리 · 그림자가 잘리던 문제 */}
                 <div className="flex" style={{ transform: `translateX(-${(idx * 100) / perView}%)`, transition: anim ? "transform 0.6s cubic-bezier(0.22, 1, 0.36, 1)" : "none" }}>
                     {list.map((site, i) => card(site, `${site.slug}-${i}`))}
                 </div>
@@ -390,7 +394,7 @@ export function WebsiteMain() {
     const [isScrolled, setIsScrolled] = useState(false);
     // "스테이온과 함께 하고 있는 교회" 섹션용 — 실제 배포된 사이트 목록, 새 사이트가
     // 배포될 때마다 자동으로 반영됨(수동으로 추가할 필요 없음)
-    const [partnerSites, setPartnerSites] = useState<ChurchSite[]>([]);
+    const [partnerSites, setPartnerSites] = useState<PartnerCard[]>([]);
 
     // 주보 플랫폼과 동일한 Firebase 프로젝트를 쓰기 때문에, 이미 로그인되어 있으면 여기서도 그대로 인식됨
     // website.stayon-platform.com: bulletin에서 넘겨준 교회 이름이 있으면 처음부터 로그인 상태로 그림(깜빡임 없이)
@@ -478,8 +482,15 @@ export function WebsiteMain() {
     }, []);
 
     useEffect(() => {
-        getPublishedChurchSites().then(setPartnerSites).catch((error) => {
-            console.error('배포된 교회 사이트 목록 로드 실패:', error);
+        // (2026-12-29) 자동(배포된 사이트) 뒤에 운영자가 직접 넣은 교회(/super 함께하는 교회)를 이어 붙임. 한쪽이 실패해도 다른 쪽은 보임
+        Promise.all([
+            getPublishedChurchSites().catch((error) => { console.error('배포된 교회 사이트 목록 로드 실패:', error); return [] as ChurchSite[]; }),
+            getPartnerChurches().catch((error) => { console.error('직접 넣은 교회 목록 로드 실패:', error); return [] as PartnerChurch[]; }),
+        ]).then(([auto, manual]) => {
+            const autoHosts = new Set(auto.map((x) => `${x.slug}.stayon-platform.com`));
+            const extra: PartnerCard[] = manual.filter((m) => !autoHosts.has(hostOf(m.url)))
+                .map((m) => ({ slug: `p-${m.id}`, churchName: m.churchName, url: m.url, denomination: m.denomination }));
+            setPartnerSites([...auto, ...extra]);
         });
     }, []);
 
@@ -698,6 +709,13 @@ export function WebsiteMain() {
 
                         <div className="lg:col-span-7 space-y-6 sm:space-y-8 lg:space-y-4">
                             <div className="space-y-3 sm:space-y-4">
+                                {/* (2026-12-22) 콘티온 오픈 알림 한 줄 — 작게, 누르면 콘티온 소개 화면(새 창) */}
+                                <a href="https://worship.stayon-platform.com" target="_blank" rel="noopener noreferrer"
+                                    className="group flex w-fit items-center gap-1.5 text-[13px] font-bold text-[#4E5968] hover:text-[#191F28] break-keep">
+                                    <span className="rounded-full bg-red-50 px-1.5 py-px text-[10px] font-black text-red-500">NEW</span>
+                                    찬양팀 악보 앱 콘티온 오픈
+                                    <ChevronRight className="w-3.5 h-3.5 text-[#B0B8C1] transition-transform group-hover:translate-x-0.5" />
+                                </a>
                                 <div className="inline-flex items-center gap-1.5 bg-blue-50 text-[#3182F6] text-xs font-extrabold px-3.5 py-1.5 rounded-full break-keep">
                                     주보·수련회에 이은 세 번째 스테이온 서비스
                                 </div>

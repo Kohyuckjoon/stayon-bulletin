@@ -41,11 +41,18 @@ service cloud.firestore {
         && !(collection in ['users', 'fundraisers', 'stories', 'storyMeta', 'cellGroupPlans', 'gracePosts', 'graceSecrets', 'graceRate', 'graceApprovals', 'retreats',
                             'bulletins', 'churchSites', 'bulletinShares', 'editorInvites', 'system_check', 'planTiers',
                             'instaEvents', 'instaNotifyLock',
-                            'removedMembers']); // 운영자 강제 탈퇴 명단(2026-12-15) — 서버만 씀
+                            'removedMembers', // 운영자 강제 탈퇴 명단(2026-12-15) — 서버만 씀
+                            'partnerChurches']); // 소개 페이지 "함께 하고 있는 교회" 직접 넣은 목록(2026-12-29) — 아래 규칙(운영자만)
     }
     // 인스타 이미지 만들기 기록(2026-12-05): [내려받기]·[저장하기]·[온라인 주보에 적용하기]를 누를 때마다 한 줄.
     // 로그인한 사람이 "내가 눌렀다"(actorUid = 내 uid)로만 새로 쓸 수 있고, 읽기·지우기는 운영자만(/super 인스타 이미지).
     // 운영자 메일은 서버 기능 onInstaEvent가 보냄(같은 교회·같은 버튼은 10분에 한 번, 잠금은 instaNotifyLock — 서버만 씀)
+    // 소개 페이지(website) "스테이온과 함께 하고 있는 교회"에 운영자가 직접 넣는 교회(2026-12-29, /super 함께하는 교회)
+    // 누구나 읽기(소개 페이지), 쓰기는 운영자만 — 가짜 교회 · 이상한 링크를 못 넣게
+    match /partnerChurches/{id} {
+      allow read: if true;
+      allow write: if isOperator();
+    }
     match /instaEvents/{id} {
       allow create: if request.auth != null && request.resource.data.actorUid == request.auth.uid;
       allow read, delete: if isOperator();

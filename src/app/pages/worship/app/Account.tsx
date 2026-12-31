@@ -23,6 +23,7 @@ import { auth, db, storage } from "../../../../firebase";
 import { Page } from "./Screens";
 import { useSpace } from "./Space";
 import { useWr } from "./authCtx";
+import { setInMyTeams } from "./data"; // (2026-12-26) 닉네임 · 실명을 모든 팀에
 import { Field, PrimaryBtn, Spinner, W } from "./ui";
 import { kakaoTokenFromCode, startKakao } from "./social";
 
@@ -85,7 +86,7 @@ function Btns({ cancel = "취소", ok, onCancel, onOk, danger, busy }: { cancel?
   );
 }
 type Ask = { title: string; body?: ReactNode; ok: string; danger?: boolean; cancel?: boolean; resolve: (v: boolean) => void };
-function useAsk() {
+export function useAsk() { // (2026-12-26) 콘티 지우기 확인 창에도 같이 씀
   const [ask, setAsk] = useState<Ask | null>(null);
   const confirm = (a: Omit<Ask, "resolve">) => new Promise<boolean>((resolve) => setAsk({ ...a, resolve }));
   const ui = ask && (
@@ -190,6 +191,7 @@ export function MyInfoPage() {
   const methods = linkedMethods(u, me?.kakaoId);
   const [msg, setMsg] = useState<{ t: string; ok?: boolean } | null>(null);
   const [nick, setNick] = useState<string | null>(null);
+  const [real, setReal] = useState<string | null>(null); // (2026-12-26) 실명 쓰기 창
   const [emailLink, setEmailLink] = useState(false);
   const [merge, setMerge] = useState<{ proof: Proof; via: "kakao" | "google.com" | null } | null>(null);
   const [busy, setBusy] = useState("");
@@ -290,8 +292,10 @@ export function MyInfoPage() {
           <div className="rounded-3xl bg-white px-6 py-3">
             <p className="pt-2 text-[14px] font-bold" style={{ color: W.muted }}>콘티온 프로필</p>
             <Row label="닉네임" value={nickname || "—"} onClick={() => setNick(nickname)} />
+            {/* (2026-12-26) 앱 account.dart '실명 (선택)': 쓰면 팀원 화면에 실명이 먼저 보임, 비우면 닉네임 */}
+            <Row label="실명 (선택)" value={me?.realName || "—"} onClick={() => setReal(me?.realName || "")} />
           </div>
-          <p className="px-1 text-[13px]" style={{ color: W.muted }}>닉네임은 콘티온 안에서만 보여요. 팀원들에게도 이 이름으로 보여요</p>
+          <p className="px-1 text-[13px]" style={{ color: W.muted }}>닉네임은 콘티온 안에서만 보여요. 실명을 쓰면 팀원들에게 실명이 먼저 보여요</p>
           <div className="rounded-3xl bg-white px-6 py-3">
             <p className="pt-2 text-[14px] font-bold" style={{ color: W.muted }}>로그인한 계정</p>
             <Row label="지금 로그인" value={METHOD_NAME[via] || (via ? via : "…")} />
@@ -324,6 +328,7 @@ export function MyInfoPage() {
           <p className="px-1 text-[13px] leading-relaxed" style={{ color: W.muted }}>한 사람이 카카오 · Google · 이메일 중 어느 걸로 들어와도 같은 콘티온 계정으로 들어와요. ✓ 연결됨을 누르면 연결을 끊을 수 있어요</p>
         </div>
       </div>
+      {real !== null && <NickDialog real value={real} onClose={() => setReal(null)} onSaved={async (v) => { setReal(null); await reloadMe(); setMsg({ t: v ? "실명을 저장했어요" : "실명을 지웠어요 · 닉네임으로 보여요", ok: true }); }} />}
       {nick !== null && <NickDialog value={nick} onClose={() => setNick(null)} onSaved={async () => { setNick(null); await reloadMe(); setMsg({ t: "닉네임을 바꿨어요", ok: true }); }} />}
       {emailLink && <EmailLinkDialog user={u} onClose={() => setEmailLink(false)}
         onLinked={async () => { setEmailLink(false); await afterLinked("password"); }}
@@ -338,26 +343,26 @@ export function MyInfoPage() {
   );
 }
 
-function NickDialog({ value, onClose, onSaved }: { value: string; onClose: () => void; onSaved: () => void }) {
+function NickDialog({ value, onClose, onSaved, real }: { value: string; onClose: () => void; onSaved: (v: string) => void; real?: boolean }) {
   const s = useSpace();
   const [v, setV] = useState(value);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const save = async () => {
     const n = v.trim();
-    if (!n) return setErr("닉네임을 한 글자 이상 써주세요");
-    if (n.length > 12) return setErr("닉네임은 12글자까지 쓸 수 있어요");
+    if (!real && !n) return setErr("닉네임을 한 글자 이상 써주세요");
+    if (n.length > 12) return setErr(real ? "실명은 12글자까지 쓸 수 있어요" : "닉네임은 12글자까지 쓸 수 있어요");
     setBusy(true);
     try {
-      // 앱 Cloud.saveNickname: 내 정보 + 지금 팀의 팀원 이름
-      await setDoc(doc(db, "worship_users", s.user.uid), { nickname: n, updatedAt: serverTimestamp() }, { merge: true });
-      if (s.teamId) await setDoc(doc(db, "worship_teams", s.teamId, "members", s.user.uid), { name: n }, { merge: true });
-      onSaved();
+      // 앱 Cloud.saveNickname · saveRealName: 내 정보 + (2026-12-26) 내가 든 모든 팀의 팀원 이름(예전엔 지금 팀 하나만)
+      await setDoc(doc(db, "worship_users", s.user.uid), { [real ? "realName" : "nickname"]: n, updatedAt: serverTimestamp() }, { merge: true });
+      await setInMyTeams(s.user.uid, s.me, real ? { realName: n } : { name: n }, s.teamId);
+      onSaved(n);
     } catch (e) { console.error("[닉네임]", e); setErr("저장하지 못했어요. 잠시 후 다시 해주세요"); setBusy(false); }
   };
   return (
-    <Dialog title="닉네임 바꾸기" onClose={onClose}>
-      <Field label="" placeholder="콘티온에서 쓸 이름" value={v} onChange={(e) => setV(e.target.value)} autoFocus />
+    <Dialog title={real ? "실명 쓰기" : "닉네임 바꾸기"} onClose={onClose}>
+      <Field label="" placeholder={real ? "비워 두면 닉네임으로 보여요" : "콘티온에서 쓸 이름"} value={v} onChange={(e) => setV(e.target.value)} autoFocus />
       {err && <p className="mt-2 text-[13px] font-semibold text-[#F04452]">{err}</p>}
       <div className="mt-4"><Btns ok={busy ? "바꾸는 중…" : "바꾸기"} busy={busy} onCancel={onClose} onOk={() => void save()} /></div>
     </Dialog>

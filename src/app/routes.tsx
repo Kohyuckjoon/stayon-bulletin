@@ -18,6 +18,7 @@ import { ChurchNewsDetailPage } from "./pages/bulletin/ChurchNewsDetailPage"; //
 import { LocationPage } from "./pages/bulletin/LocationPage"; // 성도 화면 메뉴 > 오시는 길
 import { SnsPage } from "./pages/bulletin/SnsPage"; // 성도 화면 메뉴 > 교회 SNS·유튜브
 import { CellGroupsPage } from "./pages/bulletin/CellGroupsPage"; // 성도 화면 메뉴 > 반·셀 모임(2026-11-30)
+import { BirthdaysPage } from "./pages/bulletin/BirthdaysPage"; // 성도 화면 메뉴 > 이번 달 생일(2026-12-23)
 import { PraisePage } from "./pages/bulletin/PraisePage"; // 이번 주 찬양(콘티 + 바로 듣기)(2026-12-03)
 import { Billing } from "./pages/Billing"; // 결제 관리(정기결제) 화면
 import { Pricing } from "./pages/Pricing";
@@ -54,6 +55,8 @@ const AdminDashUi = lazyPage(() => import("./pages/admin/AdminDashUi"), "AdminDa
 const AdminInstaEvents = lazyPage(() => import("./pages/admin/AdminInstaEvents"), "AdminInstaEvents"); // /super 인스타 이미지 기록·저장본(2026-12-05)
 const AdminWithdrawn = lazyPage(() => import("./pages/admin/AdminWithdrawn"), "AdminWithdrawn"); // /super 회원 탈퇴 현황(2026-12-03)
 const AdminWorshipMembers = lazyPage(() => import("./pages/admin/AdminWorshipMembers"), "AdminWorshipMembers"); // /super 콘티온 가입자(2026-12-18)
+const AdminWorshipSetlists = lazyPage(() => import("./pages/admin/AdminWorshipSetlists"), "AdminWorshipSetlists"); // /super 콘티 현황(2026-12-25)
+const AdminPartnerChurches = lazyPage(() => import("./pages/admin/AdminPartnerChurches"), "AdminPartnerChurches"); // /super 함께하는 교회(2026-12-29)
 const AdminPrivacy = lazyPage(() => import("./pages/admin/AdminPrivacy"), "AdminPrivacy"); // /super 개인정보 점검(2026-12-01)
 const AdminFundraisers = lazyPage(() => import("./pages/admin/AdminFundraisers"), "AdminFundraisers"); // 모금 프로젝트(러브링 등) 운영자 화면
 // 모금 프로젝트 교회 관리자 화면(필요할 때만 불러옴). 기존 /admin 묶음(대시보드·결제 등)과 따로 둠
@@ -120,6 +123,8 @@ const SEOManager = () => {
       description =
         "악보만 올리면 원하는 키로 자동 코드 변환, 팀원과 함께 넘기는 찬양팀 악보 앱. 콘티·연습 일정·알림까지 한 곳에서. 오픈 기념 팀 플랜 모든 기능 무료.";
       ogTitle = title;
+    } else if (path === "/super" || path.startsWith("/super/")) {
+      title = "스테이온 주보 | 홈페이지 | 찬양팀 관리자"; // (2026-12-22) 운영자 화면 탭 제목(주보·홈페이지·콘티온을 같이 관리)
     } else if (path === "/") {
       title = "온라인 주보 제작 스테이온 | 모바일 주보 월 990원 스마트 교회 주보";
     } else if (path.includes("website")) {
@@ -402,6 +407,7 @@ export const router = createBrowserRouter([
       { path: "view/:id/location", Component: LocationPage }, // 성도 화면 메뉴 > 오시는 길
       { path: "view/:id/sns", Component: SnsPage }, // 성도 화면 메뉴 > 교회 SNS·유튜브
       { path: "view/:id/groups", Component: CellGroupsPage }, // 성도 화면 메뉴 > 반·셀 모임(2026-11-30)
+      { path: "view/:id/birthdays", Component: BirthdaysPage }, // 성도 화면 메뉴 > 이번 달 생일(2026-12-23)
       { path: "view/:id/praise", Component: PraisePage }, // 이번 주 찬양 — 찬양팀 톡방용 고정 링크(2026-12-03)
       { path: "pricing", Component: Pricing },
       { path: "success", Component: SuccessPage }, // 모바일/성공 페이지 대응
@@ -449,10 +455,12 @@ export const router = createBrowserRouter([
           { path: "notify", Component: NoticeBoard }, // 운영자용 공지사항 관리(CRUD) 라우터 추가
           { path: "auth-users", Component: AdminAuthUsers }, // 전체 가입자 현황 라우터 연결
           { path: "church-sites", Component: AdminChurchSites }, // 교회 사이트 제작 플랫폼 발행 관리 라우터 연결
+          { path: "partner-churches", Component: AdminPartnerChurches }, // 소개 페이지 "함께 하고 있는 교회" 직접 넣기(2026-12-29)
           { path: "shares", Component: AdminShares }, // 주보 편집 공유 현황 · 해제
           { path: "dash-ui", Component: AdminDashUi }, // 대시보드 구/새 버전 현황(2026-12-11)
           { path: "insta", Component: AdminInstaEvents }, // 인스타 이미지 만들기 기록 · 저장본(2026-12-05)
           { path: "worship-members", Component: AdminWorshipMembers }, // 콘티온 가입자(앱·웹, 주보 회원 정보 없음)(2026-12-18)
+          { path: "worship-setlists", Component: AdminWorshipSetlists }, // 콘티 현황: 팀·개인 콘티 · 곡 · 악보(2026-12-25)
           { path: "withdrawn", Component: AdminWithdrawn }, // 회원 탈퇴 현황(로그인 계정은 있는데 회원 정보 없는 계정)
           { path: "privacy", Component: AdminPrivacy }, // 개인정보 점검(수련회 주민번호 암호화)
           { path: "requests", Component: AdminRequests }, // 신청 관리(1년 결제 신청 · 환급 요청 · 1개월 무료 쿠폰, 2026-11-25)

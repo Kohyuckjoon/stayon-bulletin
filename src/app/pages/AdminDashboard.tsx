@@ -34,7 +34,7 @@ import { QrPosterDialog } from "../components/QrPosterDialog"; // QR 포스터 �
 import { toast } from "sonner";
 import { useJobBoardEnabled } from "../../hooks/useJobBoardEnabled";
 import { useFeatureUpdateNotice } from "../../hooks/useFeatureUpdateNotice";
-import { calculateDaysLeft, getPlanTierMeta } from "../../utils/subscriptionTier";
+import { calculateDaysLeft, getPlanTierMeta, hasTierOrAbove } from "../../utils/subscriptionTier";
 
 export function AdminDashboard() {
   const navigate = useNavigate();
@@ -72,17 +72,24 @@ export function AdminDashboard() {
 
   const isExpired = daysLeft !== null && daysLeft <= 0;
   // 왼쪽 사이드바가 맨 아래 푸터와 겹치지 않게(2026-11-29): 푸터가 화면에 올라오면 사이드바 높이를 푸터 위까지로 줄임(안은 스크롤)
-  const [sideMaxH, setSideMaxH] = useState<number | null>(null);
+  // (2026-12-22) 예전엔 footer가 올라오면 메뉴 높이를 줄여서 아래가 잘렸음 →
+  // 이제 높이는 그대로 두고, footer가 올라오는 만큼 메뉴를 같이 위로 밀어 올림(잘리는 곳 없음)
+  const sideRef = useRef<HTMLElement>(null);
+  const [sideTop, setSideTop] = useState(84);
   useEffect(() => {
     const calc = () => {
       const f = document.querySelector("footer");
-      const top = f ? f.getBoundingClientRect().top : Infinity;
-      setSideMaxH(Math.max(120, Math.min(window.innerHeight - 100, top - 84 - 16)));
+      const fTop = f ? f.getBoundingClientRect().top : Infinity;
+      const h = Math.min(sideRef.current?.scrollHeight ?? 0, window.innerHeight - 100);
+      setSideTop(Math.min(84, fTop - 16 - h));
     };
     calc();
     window.addEventListener("scroll", calc, { passive: true });
     window.addEventListener("resize", calc);
-    return () => { window.removeEventListener("scroll", calc); window.removeEventListener("resize", calc); };
+    // 주보 목록이 늦게 불러와져 페이지 길이가 바뀌어도 다시 계산
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(calc) : null;
+    ro?.observe(document.body);
+    return () => { window.removeEventListener("scroll", calc); window.removeEventListener("resize", calc); ro?.disconnect(); };
   }, []);
   // 주보 편집 공유(2026-11-29): 나에게 공유된 부서 목록 · 공유 설정 창
   const [sharedWithMe, setSharedWithMe] = useState<SharedAccount[]>([]);
@@ -594,7 +601,7 @@ export function AdminDashboard() {
       // 이동 거리에 비례해 재생 시간을 계산해 문구 길이와 무관하게 일정한 속도로 흐르게 한다.
       // 키프레임에서 0~70% 구간에 이동을, 70~100% 구간에 정지(사라진 채 대기)를 배치했으므로
       // 전체 재생시간을 "이동 시간 / 0.7"로 잡으면 실제 이동 속도가 늘 SPEED(px/s)로 맞춰진다.
-      const SPEED = 50; // px/s
+      const SPEED = 25; // px/s — (2026-12-23) 50은 너무 빨라서 절반으로
       const travelDuration = (containerWidth + textWidth) / SPEED;
       setNoticeSweepDuration(travelDuration / 0.7);
     }
@@ -609,10 +616,12 @@ export function AdminDashboard() {
   const currentNotice = bannerNotices.length > 0 ? bannerNotices[currentSlideIndex] : null;
 
   // 바로가기 목록(2026-12-08): 넓은 화면 왼쪽 사이드바와 좁은 화면(휴대폰) 위쪽 [바로가기] 메뉴가 같은 목록을 씀
+  const webLocked = !!userData && !hasTierOrAbove(userData?.status, "pro") && !isOperatorEmail(auth.currentUser?.email);
   const shortcuts: { icon: React.ReactNode; label: string; sub: string; soon?: boolean; disabled?: boolean; go: () => void }[] = [
             // 두 줄(2026-11-25): 위 = 이름, 아래 = 짧은 설명(준비중 · 새 창 등) — 오른쪽에 작은 꼬리표를 붙이지 않아 좁아 보이지 않게
             // 편집자 계정(주보 편집 전용)은 홈페이지 관련 바로가기를 숨김(2026-12-02)
-            ...(hideWebsite ? [] : [{ icon: <Globe className="w-4 h-4" />, label: "교회 홈페이지 편집", sub: "새 탭으로 열려요 ↗", go: () => openBuilder("/website-builder") }]),
+            // 홈페이지는 프로 · 셀프형부터(2026-12-31): 베이직·스탠다드는 자물쇠 + "프로 요금제부터". 누르면 홈페이지 편집 화면에서 안내가 뜸(운영자는 잠금 없음)
+            ...(hideWebsite ? [] : [{ icon: webLocked ? <Lock className="w-4 h-4" /> : <Globe className="w-4 h-4" />, label: "교회 홈페이지 편집", sub: webLocked ? "프로 요금제부터" : "새 탭으로 열려요 ↗", go: () => openBuilder("/website-builder") }]),
             // 종이 주보 만들기 → 홈페이지 편집 화면의 "교회 주보"(올린 종이 주보 목록 + 종이 주보 디자인)로 바로(2026-11-25)
             ...(hideWebsite ? [] : [{ icon: <FileText className="w-4 h-4" />, label: "종이 주보 만들기", sub: "준비중이에요", soon: true, go: () => openBuilder("/website-builder?mode=paper") }]),
             // 인스타 이미지 만들기(2026-12-02): 찬양 콘티 · 예배 안내 등 글자만 넣고 PNG로 내려받기 — 2026-12-08: 설교 쇼츠보다 위로 올림
@@ -822,7 +831,7 @@ export function AdminDashboard() {
 
       {/* 왼쪽 사이드바(가로 1280px 이상, 2026-11-25): 주보 편집·홈페이지 편집 화면과 같은 모양.
           위: 자주 쓰는 메뉴 / 아래: 바로가기(예전 오른쪽 위 "바로가기" 메뉴). 휴대폰·좁은 화면은 지금 화면 그대로 */}
-      <aside className="ad-sidebar hidden min-[1280px]:block" style={{ position: "fixed", top: 84, left: "calc(50% - 736px)", width: 196, zIndex: 20, maxHeight: sideMaxH ?? "calc(100vh - 100px)", overflowY: "auto", scrollbarWidth: "none" }}>
+      <aside ref={sideRef} className="ad-sidebar hidden min-[1280px]:block" style={{ position: "fixed", top: sideTop, left: "calc(50% - 736px)", width: 196, zIndex: 20, maxHeight: "calc(100vh - 100px)", overflowY: "auto", scrollbarWidth: "none" }}>
         {/* 메뉴판처럼 보이게(2026-11-25): 회색 판 위에 메뉴, 지금 화면은 흰 칸 + 그림자, 마우스를 올리면 옅게 밝아짐 */}
         <style>{`.ad-sidebar .ad-panel > button:not(:disabled):hover, .ad-sidebar .ad-panel > div > button:not(:disabled):hover { background: rgba(255,255,255,.7); }`}</style>
         <p style={{ margin: "0 6px 8px", fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", color: "#94A3B8" }}>주보 관리</p>
@@ -978,8 +987,14 @@ export function AdminDashboard() {
             </div>
           </Card> */}
 
+          {(() => {
+          // (2026-12-23) 최근 7일 안에 올라온 공지면 NEW · 빨간 테두리로 눈에 띄게(구 버전 카드)
+          const c = cardNotices[0]?.createdAt;
+          const t = c?.toMillis ? c.toMillis() : c?.seconds ? c.seconds * 1000 : 0;
+          const fresh = !!t && Date.now() - t < 7 * 864e5;
+          return (
           <Card
-            className={`${isNew ? "md:hidden" : ""} lg:col-span-5 px-4 py-3.5 md:p-5 rounded-[1.25rem] md:rounded-[1.75rem] border border-blue-100 bg-white shadow-sm flex flex-col justify-between cursor-pointer group hover:shadow-md hover:border-blue-300 transition-all relative overflow-hidden`}
+            className={`${isNew ? "md:hidden" : ""} lg:col-span-5 px-4 py-3.5 md:p-5 rounded-[1.25rem] md:rounded-[1.75rem] border ${fresh ? "border-red-300 ring-2 ring-red-100" : "border-blue-100"} bg-white shadow-sm flex flex-col justify-between cursor-pointer group hover:shadow-md hover:border-blue-300 transition-all relative overflow-hidden`}
             onClick={() => navigate("/admin/notify")}
           >
             {cardNotices.length > 0 ? (
@@ -989,6 +1004,11 @@ export function AdminDashboard() {
                     <Megaphone className="w-4 h-4" />
                     {/* <span className="text-[11px] font-extrabold tracking-wider uppercase">BULLETIN NOTICE</span> */}
                     <span className="text-[13px] md:text-[14px] font-extrabold tracking-wider uppercase">공지사항</span>
+                    {fresh && (
+                      <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-red-500 px-2 py-0.5 text-[11px] font-black text-white">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />NEW
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-[12.5px] font-bold text-gray-400 group-hover:text-blue-600 transition-colors flex items-center gap-0.5">
@@ -998,7 +1018,7 @@ export function AdminDashboard() {
                 </div>
                 <div>
                   {/* 2줄까지 표시되도록 line-clamp-2와 wrapping 관련 클래스 적용 */}
-                  <h4 className="text-[15px] md:text-[17px] font-black text-gray-900 group-hover:text-blue-600 transition-colors line-clamp-2 break-keep md:break-all">
+                  <h4 className={`text-[15px] md:text-[17px] font-black ${fresh ? "text-red-600" : "text-gray-900"} group-hover:text-blue-600 transition-colors line-clamp-2 break-keep md:break-all`}>
                     {cardNotices[0]?.title || "공지사항 제목"}
                   </h4>
                   <p className="text-[12.5px] md:text-[13.5px] text-gray-500 mt-1 font-medium truncate">
@@ -1025,6 +1045,8 @@ export function AdminDashboard() {
               </div>
             )}
           </Card>
+          );
+          })()}
         </div>
 
         {/* <Card
@@ -1603,20 +1625,27 @@ export function AdminDashboard() {
               <h2 className="text-xl sm:text-[22px] font-bold flex items-center gap-2"><div className="w-1.5 h-5 bg-blue-600 rounded-full"></div>공지사항</h2>
               <button type="button" onClick={() => navigate("/admin/notify")} className="rounded-full px-3 py-2 text-sm font-bold text-gray-500 hover:text-blue-600">전체보기</button>
             </div>
-            <aside className="rounded-2xl bg-white px-5 py-2 shadow-sm ring-1 ring-slate-100">
+            <aside className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-100">
               {cardNotices.length > 0 ? (
                 <ul className="divide-y divide-slate-100">
-                  {cardNotices.slice(0, 3).map((n: any, idx: number) => (
+                  {cardNotices.slice(0, 3).map((n: any, idx: number) => {
+                    // (2026-12-23) 최근 7일 안에 올라온 공지는 연한 빨간 배경 + NEW
+                    const c = n.createdAt;
+                    const t = c?.toMillis ? c.toMillis() : c?.seconds ? c.seconds * 1000 : 0;
+                    const fresh = !!t && Date.now() - t < 7 * 864e5;
+                    return (
                     <li key={n.id || idx}>
-                      <button type="button" onClick={() => navigate("/admin/notify")} className="group block w-full py-3 text-left">
-                        <p className="line-clamp-2 break-keep text-[14.5px] font-bold leading-snug text-slate-800 group-hover:text-blue-600">{n.title || "공지사항"}</p>
-                        <p className="mt-1 truncate text-[12.5px] font-medium text-slate-400">{n.content || n.desc || ""}</p>
+                      <button type="button" onClick={() => navigate("/admin/notify")} className={`group block w-full px-5 py-3.5 text-left ${fresh ? "bg-red-50" : ""}`}>
+                        {fresh && <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-red-500 px-2 py-0.5 text-[11px] font-black text-white"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />NEW</span>}
+                        <p className={`line-clamp-2 break-keep text-[14.5px] font-bold leading-snug ${fresh ? "text-red-600" : "text-slate-800"} group-hover:text-blue-600`}>{n.title || "공지사항"}</p>
+                        <p className={`mt-1 truncate text-[12.5px] font-medium ${fresh ? "text-red-400" : "text-slate-400"}`}>{n.content || n.desc || ""}</p>
                       </button>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               ) : (
-                <p className="py-4 text-[13px] font-medium text-slate-400">새 공지가 없어요.</p>
+                <p className="px-5 py-4 text-[13px] font-medium text-slate-400">새 공지가 없어요.</p>
               )}
             </aside>
             <div className="h-4" />

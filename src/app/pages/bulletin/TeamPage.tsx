@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { useParams, useNavigate } from "react-router";
-import { ArrowLeft, ChevronRight, Users } from "lucide-react";
+import { ArrowLeft, ChevronRight, Users, List, LayoutGrid } from "lucide-react";
 import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
 import { BulletinMenu } from "./BulletinMenu";
 import { MinisterDetailModal } from "./MinisterDetailModal";
@@ -63,6 +64,24 @@ export function TeamPage() {
   const [bulletin, setBulletin] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<any>(null);
+  // 섬기는 사람들 보기 방식(2026-12-30): 기본 리스트, 카드로 바꿀 수 있음. 고른 방식은 이 기기에 기억
+  const [view, setView] = useState<"list" | "card">(() => {
+    try { return localStorage.getItem("stayon_team_view") === "card" ? "card" : "list"; } catch { return "list"; }
+  });
+  // 바꿀 때(2026-12-30): 같은 사람의 사진·이름이 제자리에서 새 자리로 부드럽게 옮겨감(브라우저 View Transition).
+  // 지원 안 하는 브라우저나 '동작 줄이기' 설정이면 그냥 바로 바뀜
+  const changeView = (v: "list" | "card") => {
+    if (v === view) return;
+    const d = document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } };
+    if (d.startViewTransition && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      document.documentElement.classList.add("team-vt");
+      const vt = d.startViewTransition(() => { flushSync(() => setView(v)); });
+      vt.finished.finally(() => document.documentElement.classList.remove("team-vt"));
+    } else {
+      setView(v);
+    }
+    try { localStorage.setItem("stayon_team_view", v); } catch { /* 저장 못 해도 화면은 바뀜 */ }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -96,6 +115,48 @@ export function TeamPage() {
     <div className="mb-3 px-1">
       <p className="text-[10px] font-black tracking-[0.22em] uppercase" style={{ color: t.label }}>{en}</p>
       <h2 className="text-lg font-black mt-0.5" style={{ color: t.ink }}>{ko}</h2>
+    </div>
+  );
+
+  // 리스트 / 카드 전환 버튼(2026-12-30): 상자 없이 아이콘 두 개, 고른 쪽만 진하게
+  const viewToggle = () => (
+    <div className="flex shrink-0 items-center gap-0.5">
+      {([["list", List, "리스트로 보기"], ["card", LayoutGrid, "카드로 보기"]] as const).map(([v, Icon, label]) => (
+        <button
+          key={v}
+          type="button"
+          aria-label={label}
+          aria-pressed={view === v}
+          onClick={() => changeView(v)}
+          className="w-8 h-8 rounded-md flex items-center justify-center transition-colors duration-200 hover:bg-black/5"
+          style={{ color: view === v ? t.ink : t.muted, opacity: view === v ? 1 : 0.45 }}
+        >
+          <Icon className="w-[18px] h-[18px]" strokeWidth={2.2} />
+        </button>
+      ))}
+    </div>
+  );
+
+  // 카드 보기(2026-12-30): 한 줄에 2개. 상자 없이 사진 + 이름·직분만
+  const CardGrid = () => (
+    <div className="grid grid-cols-2 gap-x-3 gap-y-6">
+      {associates.map((m: any, i: number) => (
+        <button key={m?.id || i} type="button" onClick={() => setSelected(m)} className="text-left group">
+          <div className="relative w-full aspect-[5/6] rounded-xl overflow-hidden flex items-center justify-center" style={{ backgroundColor: t.flat ? "#F2ECE0" : "#e9eef4", viewTransitionName: `team-photo-${i}` } as any}>
+            {ministerPhoto(m) ? (
+              <img src={ministerPhoto(m)} alt={m?.name || "섬기는분"} className="absolute inset-0 w-full h-full object-cover" />
+            ) : (
+              <span className="text-2xl font-black opacity-25" style={{ color: t.ink }}>{String(m?.name || "?").trim().charAt(0)}</span>
+            )}
+          </div>
+          <p className="mt-2.5 text-center text-[15px] font-black leading-snug break-keep" style={{ color: t.ink }}>
+            <span className="inline-block" style={{ viewTransitionName: `team-name-${i}` } as any}>
+              {m?.name || "이름 없음"}
+              {m?.role && <span className="font-bold" style={{ color: t.muted }}> {m.role}</span>}
+            </span>
+          </p>
+        </button>
+      ))}
     </div>
   );
 
@@ -161,8 +222,12 @@ export function TeamPage() {
 
             {associates.length > 0 && (
               <div className="px-6 py-7">
-                <SectionLabel en="Our Team" ko="섬기는 사람들" />
-                <div className="divide-y" style={{ borderColor: t.line }}>
+                <div className="flex items-end justify-between gap-3">
+                  <SectionLabel en="Our Team" ko="섬기는 사람들" />
+                  <div className="mb-3">{viewToggle()}</div>
+                </div>
+                {view === "card" ? <CardGrid /> : (
+                <div key="list" className="divide-y" style={{ borderColor: t.line }}>
                   {associates.map((m: any, i: number) => (
                     <button
                       key={m?.id || i}
@@ -173,8 +238,10 @@ export function TeamPage() {
                     >
                       <div className="min-w-0 flex-1">
                         <h4 className="font-black text-[15px] break-keep" style={{ color: t.ink }}>
-                          {m?.name || "이름 없음"}
-                          {m?.role && <span className="font-bold" style={{ color: t.muted }}> {m.role}</span>}
+                          <span className="inline-block" style={{ viewTransitionName: `team-name-${i}` } as any}>
+                            {m?.name || "이름 없음"}
+                            {m?.role && <span className="font-bold" style={{ color: t.muted }}> {m.role}</span>}
+                          </span>
                         </h4>
                         {m?.description && (
                           <p className="text-xs mt-1.5 leading-relaxed line-clamp-2 whitespace-pre-line break-keep" style={{ color: t.muted }}>
@@ -184,11 +251,12 @@ export function TeamPage() {
                         <DetailLink />
                       </div>
                       {ministerPhoto(m) && (
-                        <img src={ministerPhoto(m)} alt={m?.name || "섬기는분"} className="w-20 h-24 rounded-xl object-cover shrink-0 border" style={{ borderColor: t.line }} />
+                        <img src={ministerPhoto(m)} alt={m?.name || "섬기는분"} className="w-20 h-24 rounded-xl object-cover shrink-0 border" style={{ borderColor: t.line, viewTransitionName: `team-photo-${i}` } as any} />
                       )}
                     </button>
                   ))}
                 </div>
+                )}
               </div>
             )}
           </div>
@@ -224,8 +292,12 @@ export function TeamPage() {
 
             {associates.length > 0 && (
               <section>
-                <SectionLabel en="Our Team" ko="섬기는 사람들" />
-                <div className="bg-white rounded-[1.5rem] p-4 border border-slate-100 shadow-sm divide-y divide-slate-100">
+                <div className="flex items-end justify-between gap-3">
+                  <SectionLabel en="Our Team" ko="섬기는 사람들" />
+                  <div className="mb-3">{viewToggle()}</div>
+                </div>
+                {view === "card" ? <CardGrid /> : (
+                <div key="list" className="bg-white rounded-[1.5rem] p-4 border border-slate-100 shadow-sm divide-y divide-slate-100">
                   {associates.map((m: any, i: number) => (
                     <button
                       key={m?.id || i}
@@ -235,8 +307,10 @@ export function TeamPage() {
                     >
                       <div className="min-w-0 flex-1">
                         <h4 className="font-extrabold text-slate-900 text-[15px] leading-snug break-keep">
-                          {m?.name || "이름 없음"}
-                          {m?.role && <span className="text-slate-400"> {m.role}</span>}
+                          <span className="inline-block" style={{ viewTransitionName: `team-name-${i}` } as any}>
+                            {m?.name || "이름 없음"}
+                            {m?.role && <span className="text-slate-400"> {m.role}</span>}
+                          </span>
                         </h4>
                         {m?.description && (
                           <p className="text-slate-500 text-xs mt-1.5 leading-relaxed line-clamp-2 whitespace-pre-line break-keep">
@@ -250,17 +324,21 @@ export function TeamPage() {
                           src={ministerPhoto(m)}
                           alt={m?.name || "섬기는분"}
                           className="w-20 h-24 rounded-xl object-cover shrink-0 border border-slate-100 shadow-sm"
+                          style={{ viewTransitionName: `team-photo-${i}` } as any}
                         />
                       )}
                     </button>
                   ))}
                 </div>
+                )}
               </section>
             )}
           </div>
         )}
       </div>
 
+      {/* 리스트↔카드 전환 모양(2026-12-30): 사진·이름은 천천히 미끄러지듯 이동, 나머지 글은 조용히 교차 */}
+      <style>{`.team-vt::view-transition-group(*){animation-duration:.55s;animation-timing-function:cubic-bezier(.22,1,.36,1)}.team-vt::view-transition-old(*):not(:only-child),.team-vt::view-transition-new(*):not(:only-child){animation-duration:.55s;height:100%;object-fit:cover}.team-vt::view-transition-old(root){animation:none}.team-vt::view-transition-new(root){animation:340ms ease-out both team-vt-fade}@keyframes team-vt-fade{from{opacity:0}}`}</style>
       {selected && <MinisterDetailModal minister={selected} onClose={() => setSelected(null)} accent={t.accent} />}
     </div>
   );

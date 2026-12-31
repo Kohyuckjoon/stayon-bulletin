@@ -30,7 +30,8 @@ import {
   Pencil, GripVertical, Quote, MessagesSquare, Lock, Tent, Palette, ExternalLink, Search,
   Instagram, AtSign, Loader2, ListChecks
 } from "lucide-react";
-import { UsersRound } from "lucide-react"; // 반·셀 모임 탭(2026-11-30)
+import { UsersRound, Cake } from "lucide-react"; // 반·셀 모임 탭(2026-11-30) · 생일 탭(2026-12-23)
+import { BirthdayRoster } from "../components/BirthdayRoster"; // 생일 명단(2026-12-23)
 import { CellGroupLink } from "../components/CellGroupLink";
 import { SyncStamp, SyncSummary } from "../components/SyncStamp"; // 주보 ↔ 홈페이지 고친 시각 표시(2026-12-01)
 import { recordEdits, bulletinShared, watchSync, type SyncDoc, type SharedKey } from "../../utils/infoSync";
@@ -205,6 +206,7 @@ function CustomLabelField({ id, defaultLabel, enabled, onEnabledChange, value, o
 // 주보 내용 칸 바로가기(사이드바) — 카드의 id="ed-sec-{key}"와 짝
 const ED_SECTIONS = [
   { key: "bg", label: "주보 배경" },
+  { key: "design", label: "주보 디자인" }, // (2026-12-23)
   { key: "info", label: "예배 · 설교 정보" },
   { key: "time", label: "주일 예배 시간" },
   { key: "evening", label: "오후 · 저녁 예배" },
@@ -248,6 +250,19 @@ function MFold({ open, block, children }: { open: boolean; block?: boolean; chil
 function FoldChev({ open }: { open: boolean }) {
   return <ChevronDown className={`sm:hidden ml-auto shrink-0 w-5 h-5 text-gray-400 transition-transform duration-300 ${open ? "rotate-180" : ""}`} />;
 }
+
+// (2026-12-23) 편집 화면 탭 순서(위쪽 탭 · 왼쪽 사이드바 같이 씀) — 대표가 정한 순서. 커스텀 디자인은 목록에 없어서 맨 뒤
+const EDITOR_TABS = [
+  ["content", FileText, "주보 내용"],
+  ["cells", UsersRound, "반 · 셀 모임"],
+  ["birthdays", Cake, "생일"],
+  ["sharing", MessagesSquare, "나눔 설정"],
+  ["retreat", Tent, "수련회 설정"],
+  ["forms", ListChecks, "예배 순서 양식"],
+  ["church", Users, "교회 소개"],
+  ["cover", Share2, "공유 이미지 설정"],
+  ["design", Palette, "커스텀 디자인"],
+] as const;
 
 export function AdminEditor() {
   const navigate = useNavigate();
@@ -299,7 +314,7 @@ export function AdminEditor() {
   // 발행된 주보에 "저장만 해 둔(아직 발행 안 한)" 고친 내용이 있는지
   const [hasPendingDraft, setHasPendingDraft] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<"content" | "forms" | "cover" | "church" | "sharing" | "design" | "retreat" | "cells">("content");
+  const [activeTab, setActiveTab] = useState<"content" | "forms" | "cover" | "church" | "sharing" | "design" | "retreat" | "cells" | "birthdays">("content");
   // 왼쪽 사이드바(넓은 화면, 2026-11-24): "주보 내용" 아래 칸 바로가기 + 지금 보고 있는 칸 표시(스크롤 따라감)
   const [activeSection, setActiveSection] = useState<string>(ED_SECTIONS[0].key);
   useEffect(() => {
@@ -358,6 +373,10 @@ export function AdminEditor() {
   // 바로 적용된다(커스텀 디자인과는 별개 정책) - users/{uid}.status 기준으로 판정.
   const hasStandardOrAbove = hasTierOrAbove(accountData?.status, "standard");
   const hasProOrAbove = hasTierOrAbove(accountData?.status, "pro");
+  // 탭 잠금 표시(2026-12-31): 지금 요금제로 못 쓰는 탭은 메뉴에 자물쇠 + "○○부터". 누르면 지금처럼 안내 상자(TierGate)
+  const tabNeedTier = (k: string): string | null =>
+    !hasStandardOrAbove && ["cells", "birthdays", "retreat", "church", "cover"].includes(k) ? "스탠다드"
+      : !hasProOrAbove && k === "design" ? "프로" : null;
   const hasAllInOne = hasTierOrAbove(accountData?.status, "allinone");
   // 아이폰 미리보기에서 "지금 보고 있는" 디자인. 잠긴 디자인도 맛보기로 눌러볼 수 있어서
   // 실제 적용값(bulletinTemplate)과 분리한다. 적용 가능한 디자인을 고르면 둘이 같이 움직인다.
@@ -867,6 +886,7 @@ export function AdminEditor() {
   interface SharingQuestion { id: string; title: string; quote: string; content: string; }
   const [sharingQuestions, setSharingQuestions] = useState<SharingQuestion[]>([]);
   const [sharingEnabled, setSharingEnabled] = useState(true);
+  const [sharingTitle, setSharingTitle] = useState(""); // (2026-12-22) 섹션 이름(비우면 "말씀 적용 질문"). 다음 주 주보에도 이어짐
   const [newQuestionTitle, setNewQuestionTitle] = useState("");
   const [newQuestionQuote, setNewQuestionQuote] = useState("");
   const [newQuestionContent, setNewQuestionContent] = useState("");
@@ -1629,6 +1649,7 @@ export function AdminEditor() {
           // (2026-12-19) 고정 안내도 지난 주보 것을 이어서 채움
           if (Array.isArray(data.guides)) setGuides(data.guides.map((g: any, i: number) => ({ id: `g${i}-${Date.now()}`, title: String(g?.title || ""), content: String(g?.content || ""), open: g?.open === true })));
           if (typeof data.guidesTitle === "string") setGuidesTitle(data.guidesTitle);
+          if (typeof data.sharingTitle === "string") setSharingTitle(data.sharingTitle); // (2026-12-22) 말씀 적용 질문 이름도 이어서
           if (typeof data.cellPlanId === "string") setCellPlanId(data.cellPlanId);
           if (data.cellView === "image" || data.cellView === "names") setCellView(data.cellView);
           if (data.churchAddress) {
@@ -2215,6 +2236,7 @@ export function AdminEditor() {
       seniorPastorEnabled,
       sharingQuestions,
       sharingEnabled,
+      sharingTitle,
       churchAddress,
       churchAddressDetail,
       addressEnabled,
@@ -2259,7 +2281,7 @@ export function AdminEditor() {
       isPreview: true // 미리보기 모드임을 알림
     };
     localStorage.setItem("temp_bulletin", JSON.stringify(tempData));
-  }, [bulletinData, titleFontSizeEnabled, sections, announcements, announcementsIntro, guides, guidesTitle, midweekServices, sundayServices, ministers, ministersEnabled, officers, officersEnabled, extraHymns, extraHymnsEnabled, seniorPastor, seniorPastorEnabled, sharingQuestions, sharingEnabled, churchAddress, churchAddressDetail, addressEnabled, locationImage, locationImageRatio, scheduleImages, cellPlanId, cellView, snsEnabled, snsNaverBlog, snsInstagram, snsThreads, snsBand, youtubeChannelUrl, youtubeChannelName, youtubeChannelThumbnail, mottoEnabled, mottoLabelType, mottoCustomLabel, mottoText, mottoReference, churchVisionEnabled, churchVision, churchMissionEnabled, churchMission, churchIntroLabelEnabled, churchIntroLabel, churchVisionLabelEnabled, churchVisionLabel, churchMissionLabelEnabled, churchMissionLabel, pastorGreetingEnabled, pastorGreeting, pastoralColumnsEnabled, bulletinTemplate, accountData, customDesignConfig, churchLogo, churchLogoEnabled, churchLogoSize, churchIntro, churchIntroEnabled, churchImage]);
+  }, [bulletinData, titleFontSizeEnabled, sections, announcements, announcementsIntro, guides, guidesTitle, midweekServices, sundayServices, ministers, ministersEnabled, officers, officersEnabled, extraHymns, extraHymnsEnabled, seniorPastor, seniorPastorEnabled, sharingQuestions, sharingEnabled, sharingTitle, churchAddress, churchAddressDetail, addressEnabled, locationImage, locationImageRatio, scheduleImages, cellPlanId, cellView, snsEnabled, snsNaverBlog, snsInstagram, snsThreads, snsBand, youtubeChannelUrl, youtubeChannelName, youtubeChannelThumbnail, mottoEnabled, mottoLabelType, mottoCustomLabel, mottoText, mottoReference, churchVisionEnabled, churchVision, churchMissionEnabled, churchMission, churchIntroLabelEnabled, churchIntroLabel, churchVisionLabelEnabled, churchVisionLabel, churchMissionLabelEnabled, churchMissionLabel, pastorGreetingEnabled, pastorGreeting, pastoralColumnsEnabled, bulletinTemplate, accountData, customDesignConfig, churchLogo, churchLogoEnabled, churchLogoSize, churchIntro, churchIntroEnabled, churchImage]);
 
   useEffect(() => {
     if (isEditing && id) {
@@ -2317,6 +2339,7 @@ export function AdminEditor() {
               setSharingQuestions(data.sharingQuestions);
             }
             setSharingEnabled(data.sharingEnabled !== false);
+            setSharingTitle(String(data.sharingTitle || "")); // (2026-12-22)
 
             if (data.ministers && Array.isArray(data.ministers)) {
               setMinisters(data.ministers);
@@ -2728,6 +2751,7 @@ export function AdminEditor() {
         seniorPastorEnabled,
         sharingQuestions: sanitizedSharingQuestions,
         sharingEnabled,
+        sharingTitle: sharingTitle.trim().slice(0, 20), // (2026-12-22)
         churchAddress: String(churchAddress || ""),
         churchAddressDetail: String(churchAddressDetail || ""),
         addressEnabled,
@@ -2959,64 +2983,15 @@ export function AdminEditor() {
 
         {/* 상단 탭: 이 주보 자체의 내용 vs 계정(교회) 전체에 적용되는 공유 이미지 설정/교회 소개 정보 */}
         <div className="container mx-auto px-4 max-w-4xl flex gap-1 overflow-x-auto no-scrollbar min-[1280px]:hidden">
-          <button
-            type="button"
-            onClick={() => setActiveTab("content")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "content" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}
-          >
-            <FileText className="w-4 h-4" /> 주보 내용
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("forms")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "forms" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}
-          >
-            <ListChecks className="w-4 h-4" /> 예배 순서 양식
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("cells")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "cells" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}
-          >
-            <UsersRound className="w-4 h-4" /> 반 · 셀 모임
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("cover")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "cover" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}
-          >
-            <Share2 className="w-4 h-4" /> 공유 이미지 설정
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("church")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "church" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}
-          >
-            <Users className="w-4 h-4" /> 교회 소개
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("sharing")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "sharing" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}
-          >
-            <MessagesSquare className="w-4 h-4" /> 나눔 설정
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("design")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "design" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}
-          >
-            <Palette className="w-4 h-4" /> 커스텀 디자인
-          </button>
-          {/* 수련회 설정(2026-11-30 오픈): 빨간 OPEN 표시 */}
-          <button
-            type="button"
-            onClick={() => setActiveTab("retreat")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === "retreat" ? "border-blue-600 text-blue-600" : "border-transparent text-slate-500 hover:text-slate-700"}`}
-          >
-            <Tent className="w-4 h-4" /> 수련회 설정
-            <span className="text-[9px] font-black tracking-wider text-white bg-red-500 px-1.5 py-0.5 rounded-full">OPEN</span>
-          </button>
+          {/* (2026-12-23) 대표가 정한 순서: 주보 내용 · 반셀 모임 · 생일 · 나눔 설정 · 수련회 설정 · 예배 순서 양식 · 교회 소개 · 공유 이미지 설정 (커스텀 디자인은 맨 뒤) — 왼쪽 사이드바와 같은 목록(EDITOR_TABS) */}
+          {EDITOR_TABS.map(([k, Icon, label]) => (
+            <button key={k} type="button" onClick={() => setActiveTab(k)}
+              className={`flex items-center gap-1.5 px-4 py-3 text-sm font-bold border-b-2 transition-colors shrink-0 whitespace-nowrap ${activeTab === k ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"}`}>
+              <Icon className="w-4 h-4" /> {label}
+              {tabNeedTier(k) && <Lock className="w-3.5 h-3.5 text-slate-400" aria-label={`${tabNeedTier(k)} 요금제부터`} />}
+              {k === "retreat" && !tabNeedTier(k) && <span className="text-[9px] font-black tracking-wider text-white bg-red-500 px-1.5 py-0.5 rounded-full">OPEN</span>}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -3033,22 +3008,11 @@ export function AdminEditor() {
           "주보 내용" 아래에 칸 바로가기(누르면 그 칸으로, 스크롤하면 지금 칸에 알약이 따라감). 좁은 화면은 위쪽 탭 그대로 */}
       <aside className="ae-sidebar hidden min-[1280px]:block" style={{ position: "fixed", top: 84, left: "calc(50% - 736px)", width: 196, zIndex: 40, maxHeight: "calc(100vh - 100px)", overflowY: "auto", scrollbarWidth: "none" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {([
-            // 순서(2026-11-25): 주보 내용 바로 다음에 커스텀 디자인
-            ["content", <FileText key="i" className="w-[17px] h-[17px]" />, "주보 내용"],
-            // 예배 형식(2026-11-25): 주보 내용과 커스텀 디자인 사이 — 예배 순서를 형식(템플릿)으로 만들어 두는 별도 화면
-            ["forms", <ListChecks key="i" className="w-[17px] h-[17px]" />, "예배 순서 양식"],
-            ["design", <Palette key="i" className="w-[17px] h-[17px]" />, "커스텀 디자인"],
-            // 반·셀 모임(2026-11-30): 공유 이미지 설정 바로 위 — 교육부서 반 모임 · 청년부 셀 모임 편성표 연결
-            ["cells", <UsersRound key="i" className="w-[17px] h-[17px]" />, "반 · 셀 모임"],
-            ["cover", <Share2 key="i" className="w-[17px] h-[17px]" />, "공유 이미지 설정"],
-            ["church", <Users key="i" className="w-[17px] h-[17px]" />, "교회 소개"],
-            ["sharing", <MessagesSquare key="i" className="w-[17px] h-[17px]" />, "나눔 설정"],
-          ] as const).map(([k, icon, label]) => (
+          {EDITOR_TABS.map(([k, Icon, label]) => (
             <div key={k}>
               {/* 커스텀 디자인은 프로 요금제부터 — 이름 아래 작은 글씨로 */}
-              <SidebarItem icon={icon} label={label} on={activeTab === k} onClick={() => switchTab(k)}
-                {...(k === "design" ? { sub: "프로 요금제부터 사용 가능", subColor: "#7C3AED" } : k === "forms" ? { sub: "자주 쓰는 순서 저장하기", subColor: "#2563EB" } : k === "cells" ? { sub: "교육부서 반 · 셀 편성에 적합", subColor: "#059669" } : {})} />
+              <SidebarItem icon={<Icon className="w-[17px] h-[17px]" />} label={label} on={activeTab === k} onClick={() => switchTab(k)} locked={!!tabNeedTier(k)}
+                {...(tabNeedTier(k) && k !== "design" ? { sub: `${tabNeedTier(k)} 요금제부터` } : k === "design" ? { sub: "프로 요금제부터 사용 가능", subColor: "#7C3AED" } : k === "forms" ? { sub: "자주 쓰는 순서 저장하기", subColor: "#2563EB" } : k === "cells" ? { sub: "교육부서 반 · 셀 편성에 적합", subColor: "#059669" } : k === "birthdays" ? { sub: "이번 달 생일자 보여 주기", subColor: "#D97706" } : k === "retreat" ? { sub: "● OPEN · 새로 열렸어요", subColor: "#EF4444" } : {})} />
               {k === "content" && (
                 <SidebarCollapse open={activeTab === "content"}>
                   <SlidingTabs vertical tabs={ED_SECTIONS} active={activeSection} onChange={jumpToSection} />
@@ -3056,7 +3020,6 @@ export function AdminEditor() {
               )}
             </div>
           ))}
-          <SidebarItem icon={<Tent className="w-[17px] h-[17px]" />} label="수련회 설정" sub="● OPEN · 새로 열렸어요" subColor="#EF4444" on={activeTab === "retreat"} onClick={() => switchTab("retreat")} />
         </div>
       </aside>
 
@@ -3092,6 +3055,8 @@ export function AdminEditor() {
       )}
       {/* 반·셀 모임(2026-11-30) */}
       {activeTab === "cells" && <TierGate ok={hasStandardOrAbove} tierLabel="스탠다드"><CellGroupLink value={cellPlanId} onChange={setCellPlanId} view={cellView} onViewChange={setCellView} bulletinId={isEditing ? id : undefined} /></TierGate>}
+      {/* 생일(2026-12-23) — 메뉴가 스탠다드부터라 반·셀 모임과 같은 잠금 */}
+      {activeTab === "birthdays" && <TierGate ok={hasStandardOrAbove} tierLabel="스탠다드"><BirthdayRoster /></TierGate>}
 
       {activeTab === "retreat" && (
         <TierGate ok={hasStandardOrAbove} tierLabel="스탠다드">
@@ -3275,6 +3240,65 @@ export function AdminEditor() {
           </div>
           </div>
           </div>
+        </Card>
+
+        {/* (2026-12-23) 주보 디자인 선택 — 커스텀 디자인 탭에서 바로 쓸 수 있는 디자인만 이쪽으로 옮김.
+            준비 중(Coming Soon) 디자인은 커스텀 디자인 탭에 그대로 둔다. 적용 로직은 기존과 동일. */}
+        <Card id="ed-sec-design" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
+          <h2 onClick={() => toggleFold("design")} className="text-base sm:text-xl font-bold mb-1 flex items-center gap-3 text-gray-800 max-sm:cursor-pointer max-sm:select-none">
+            <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-purple-500 rounded-full"></div> 주보 디자인 선택
+          <FoldChev open={!isFolded("design")} /></h2>
+          <MFold open={!isFolded("design")}>
+          <p className="text-[13px] text-slate-500 font-medium mb-3">내용은 그대로, 성도 화면의 겉모습만 바뀌어요.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {BULLETIN_TEMPLATES.filter((t) => !t.comingSoon).map((tpl) => {
+              const isApplied = (bulletinTemplate || DEFAULT_BULLETIN_TEMPLATE_ID) === tpl.id;
+              const unlocked = isTemplateUnlocked(tpl.id);
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => {
+                    setPreviewTemplateId(tpl.id);
+                    if (unlocked) setBulletinTemplate(tpl.id);
+                    else toast.info("프로 요금제 전용 디자인이에요. 커스텀 디자인 탭에서 미리 볼 수 있어요.");
+                  }}
+                  className={`w-full text-left rounded-2xl border-2 p-3.5 flex items-center gap-3 transition-colors ${
+                    isApplied ? "border-blue-500 bg-blue-50/50" : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="w-11 h-11 rounded-xl border border-slate-200 shrink-0 flex items-center justify-center" style={{ backgroundColor: tpl.swatch }}>
+                    {isApplied
+                      ? <Check className="w-4 h-4 stroke-[3px]" style={{ color: tpl.id === "default" ? "#fff" : tpl.accent }} />
+                      : !unlocked
+                      ? <Lock className="w-3.5 h-3.5" style={{ color: tpl.accent }} />
+                      : <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: tpl.accent }} />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className={`text-[15px] font-bold leading-snug ${isApplied ? "text-blue-700" : "text-slate-800"}`}>{tpl.label}</p>
+                    <p className="text-[12px] text-slate-400 font-medium mt-0.5 truncate">
+                      {isApplied ? "지금 쓰는 디자인" : !unlocked ? "프로 요금제 전용" : tpl.description}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-3 flex-wrap">
+            <p className="text-[12px] text-slate-400 font-medium">
+              {customDesignFreePeriod ? "지금은 오픈 기간이라 모든 디자인 무료예요." : "\"기본\" 외 디자인은 프로 요금제 전용이에요."}
+            </p>
+            <button type="button" onClick={() => setActiveTab("design")} className="text-[13px] font-bold text-blue-600 hover:underline">
+              휴대폰 화면으로 미리보기 →
+            </button>
+          </div>
+          {!isTemplateUnlocked(bulletinTemplate) && (
+            <p className="text-[12px] text-amber-600 font-semibold mt-2 flex items-start gap-1.5">
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              지금 고른 디자인은 프로 요금제 전용이라 성도 화면엔 "기본"으로 나와요.
+            </p>
+          )}
+          </MFold>
         </Card>
 
         <Card id="ed-sec-info" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
@@ -4472,7 +4496,8 @@ export function AdminEditor() {
         </Card> */}
 
         {/* 일정표(2026-11-30): 월간·연간 일정표 사진. 성도 화면 교회 소식 아래에 보임. 새 주보를 만들면 지난 주보 일정표가 이어서 채워짐 */}
-        <TierGate ok={hasProOrAbove} tierLabel="프로" compact>
+        {/* 일정표는 스탠다드부터(2026-12-31, 예전엔 프로부터) */}
+        <TierGate ok={hasStandardOrAbove} tierLabel="스탠다드" compact>
         <Card id="ed-sec-schedule" className="scroll-mt-24 p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-sky-500/5">
           <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:justify-between sm:items-center mb-2">
             <h2 onClick={() => toggleFold("schedule")} className="text-base sm:text-xl font-bold flex items-center gap-3 max-sm:cursor-pointer max-sm:select-none">
@@ -5226,6 +5251,11 @@ export function AdminEditor() {
               <div key={minister.id} className={`p-3 sm:p-4 bg-slate-50/80 rounded-2xl sm:rounded-[1.5rem] border max-sm:p-0 max-sm:pt-3 max-sm:!bg-transparent max-sm:border-0 max-sm:border-t max-sm:!border-gray-100 max-sm:rounded-none max-sm:!shadow-none hover:bg-white hover:shadow-md transition-all ${(minister as any).hidden ? "border-dashed border-slate-300" : "border-slate-100"}`}>
                 <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
                   <h4 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                    {/* 사역자 순서 바꾸기(2026-12-30) */}
+                    <span className="flex items-center gap-1">
+                      <Button type="button" variant="ghost" size="icon" title="위로" disabled={index === 0} onClick={() => setMinisters((p) => { const n = [...p]; [n[index - 1], n[index]] = [n[index], n[index - 1]]; return n; })} className="h-7 w-7 rounded-lg bg-white border shadow-sm"><ChevronUp className="w-4 h-4" /></Button>
+                      <Button type="button" variant="ghost" size="icon" title="아래로" disabled={index === ministers.length - 1} onClick={() => setMinisters((p) => { const n = [...p]; [n[index], n[index + 1]] = [n[index + 1], n[index]]; return n; })} className="h-7 w-7 rounded-lg bg-white border shadow-sm"><ChevronDown className="w-4 h-4" /></Button>
+                    </span>
                     사역자 #{index + 1}
                     {/* 가림 표시(2026-12-06) */}
                     {(minister as any).hidden && (
@@ -5961,7 +5991,7 @@ export function AdminEditor() {
         <Card className="p-4 sm:p-5 max-sm:gap-3 rounded-none sm:rounded-[1.75rem] border-y sm:border border-gray-200 bg-white shadow-none sm:shadow-xl shadow-blue-500/5">
           <div className="flex items-center justify-between gap-3 mb-1.5 flex-wrap">
             <h2 onClick={() => toggleFold("말씀 적용 질문")} className="text-base sm:text-xl font-bold flex items-center gap-3 text-slate-800 max-sm:cursor-pointer max-sm:select-none">
-              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0" /> 말씀 적용 질문
+              <div className="w-1.5 h-5 sm:w-2.5 sm:h-8 bg-blue-600 rounded-full shrink-0" /> {sharingTitle.trim() || "말씀 적용 질문"}
             <FoldChev open={!isFolded("말씀 적용 질문")} /></h2>
             <label
               htmlFor="sharing-toggle"
@@ -5988,6 +6018,11 @@ export function AdminEditor() {
           <p className="text-xs text-slate-400 mb-4 font-medium leading-relaxed">
             <span className="hidden sm:inline">셀모임·구역모임·소그룹 등 나눔 시간에 쓸 말씀 적용 질문이에요. 성도 화면의 "섬기는 사람들" 바로 위에 표시됩니다.</span><span className="sm:hidden">나눔 질문이에요. "섬기는 사람들" 위에 나와요.</span>
           </p>
+          {/* (2026-12-22) 섹션 이름 바꾸기 — 고정 안내와 같은 방식 */}
+          <div className="mb-4">
+            <Label className="text-xs font-semibold text-gray-600 mb-1.5 block">섹션 이름 <span className="font-medium text-gray-400">(비우면 "말씀 적용 질문")</span></Label>
+            <Input value={sharingTitle} onChange={(e) => setSharingTitle(e.target.value.slice(0, 20))} className="rounded-xl border-gray-200 bg-white h-11 text-sm sm:max-w-xs" placeholder="예) 셀모임 나눔" />
+          </div>
 
           {/* 새 질문 추가 폼 */}
           <div className="space-y-3 max-sm:space-y-6 p-4 bg-slate-50/70 rounded-2xl border border-slate-100 max-sm:p-0 max-sm:bg-transparent max-sm:border-0 max-sm:rounded-none">
@@ -6305,24 +6340,24 @@ export function AdminEditor() {
               (입력해두신 내용은 그대로, 겉모습만 바뀝니다.)</span><span className="sm:hidden">내용은 그대로, 겉모습만 바뀌어요.</span>
             </p>
 
-            <p className="text-[11px] text-purple-600/90 font-medium mt-3 mb-3 leading-relaxed flex items-start gap-1.5">
-              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              {customDesignFreePeriod
-                ? <><span className="hidden sm:inline">커스텀 디자인은 원래 프로 요금제 전용이지만, 지금은 오픈 기간이라 모든 디자인을 무료로 쓸 수 있어요. 유료화 이후 프로 요금제가 아니면 성도 화면은 자동으로 "기본" 디자인으로 표시돼요.</span><span className="sm:hidden">지금은 오픈 기간이라 모든 디자인 무료예요.</span></>
-                : <><span className="hidden sm:inline">"기본"은 언제나 무료예요. 그 외 디자인은 프로 요금제 전용이며, 프로 요금제 사용 시 적용할 수 있어요.</span><span className="sm:hidden">"기본" 외 디자인은 프로 요금제 전용이에요.</span></>}
-            </p>
+            {/* (2026-12-23) 바로 쓸 수 있는 디자인은 주보 내용 탭으로 옮겨서 안내만 */}
+            <button type="button" onClick={() => setActiveTab("content")} className="w-full mb-3 flex items-center justify-between gap-3 rounded-2xl bg-slate-50 hover:bg-slate-100 px-4 py-3 text-left transition-colors">
+              <span className="text-[13px] font-semibold text-slate-600">지금 쓸 수 있는 디자인은 <b className="text-slate-800">주보 내용</b> 탭에서 골라요</span>
+              <span className="text-[13px] font-bold text-blue-600 shrink-0">바로 가기 →</span>
+            </button>
 
             <div className="space-y-3">
-              {BULLETIN_TEMPLATES.map((tpl, i) => {
+              {/* (2026-12-23) 바로 쓸 수 있는 디자인은 주보 내용 > "주보 디자인 선택"으로 옮김 — 여기엔 준비 중만 */}
+              {BULLETIN_TEMPLATES.filter((t) => t.comingSoon).map((tpl, i, arr) => {
                 const isApplied = (bulletinTemplate || DEFAULT_BULLETIN_TEMPLATE_ID) === tpl.id;
                 const isPreviewing = (previewTemplateId || DEFAULT_BULLETIN_TEMPLATE_ID) === tpl.id;
                 const comingSoon = !!tpl.comingSoon;
                 const unlocked = !comingSoon && isTemplateUnlocked(tpl.id);
-                const showComingSoonHeader = comingSoon && !BULLETIN_TEMPLATES[i - 1]?.comingSoon;
+                const showComingSoonHeader = comingSoon && !arr[i - 1]?.comingSoon;
                 return (
                   <div key={tpl.id}>
                     {showComingSoonHeader && (
-                      <div className="flex items-center gap-2 pt-3 pb-1">
+                      <div className="flex items-center gap-2 pt-1 pb-1">
                         <span className="text-[11px] font-black tracking-wider text-slate-400 uppercase">Coming Soon</span>
                         <span className="h-px flex-1 bg-slate-100" />
                         <span className="text-[10px] font-bold text-slate-400">준비 중인 디자인</span>
@@ -6368,12 +6403,6 @@ export function AdminEditor() {
               })}
             </div>
 
-            {!isTemplateUnlocked(bulletinTemplate) && (
-              <p className="text-[11px] text-amber-600 font-semibold mt-3 leading-relaxed flex items-start gap-1.5">
-                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span className="hidden sm:inline">지금 고른 디자인은 프로 요금제 전용이에요. 이대로 두면 성도 화면은 "기본" 디자인으로 표시됩니다.</span><span className="sm:hidden">프로 전용이라 성도 화면엔 "기본"으로 나와요.</span>
-              </p>
-            )}
             </MFold>
           </Card>
 
@@ -6381,7 +6410,9 @@ export function AdminEditor() {
           {(() => {
             const previewTpl = BULLETIN_TEMPLATES.find((t) => t.id === previewTemplateId);
             const previewUnlocked = isTemplateUnlocked(previewTemplateId);
-            const previewComingSoon = !!previewTpl?.comingSoon;
+            // (2026-12-23) 화면이 만들어진 준비 중 디자인은 미리보기(시안)만 보여줌 — 적용은 계속 잠김
+            const previewDraft = ["deep-terracotta", "rose-amber", "sage-green", "toss-blue", "scrapbook", "dark-neon", "story", "wallet-pass"].includes(previewTpl?.id || "");
+            const previewComingSoon = !!previewTpl?.comingSoon && !previewDraft;
             return (
           <div className="w-full lg:w-[380px] shrink-0 lg:sticky lg:top-6">
             <div className="rounded-[2rem] bg-gradient-to-b from-purple-50 to-white border border-purple-100 p-3 sm:p-5 overflow-hidden">
@@ -6435,7 +6466,9 @@ export function AdminEditor() {
                 </div>
               </div>
               <p className="text-[11px] text-center mt-3 font-bold text-purple-500">
-                {previewComingSoon
+                {previewDraft
+                  ? "시안이에요 · 아직 적용은 안 돼요"
+                  : previewComingSoon
                   ? "준비되면 바로 쓸 수 있게 알려드릴게요"
                   : previewUnlocked
                   ? "이 디자인으로 주보를 만들 수 있어요 / (예시)"

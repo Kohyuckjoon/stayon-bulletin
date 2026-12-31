@@ -22,6 +22,8 @@ import {
   Users, Lock, MessageCircle, Volume2, Megaphone, Briefcase, ExternalLink, X, BookOpen, ChevronDown, LogOut, Music
 } from "lucide-react";
 import { WORSHIP_ORIGIN } from "../../utils/worshipHost"; // 콘티온 소개 주소(2026-12-21 오픈)
+import { MotionStyles, KontionMascot } from "./worship/WorshipMotion"; // (2026-12-22) 첫 화면 3번째 장 — 콘티온
+import { KontionDevices } from "./worship/KontionDevices"; // (2026-12-22) 실제 앱 화면 아이패드·아이폰 그림
 import {
   Dialog,
   DialogContent,
@@ -186,8 +188,8 @@ export function Landing() {
   // 멈췄다가 다시 가도 처음부터가 아니라 멈춘 데서 이어서 참. 주보 화면 7초 · 홈페이지 화면 6초
   const [heroIdx, setHeroIdx] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
-  const HERO_SEC = [7, 6];
-  const heroGo = (d: number) => setHeroIdx((i) => (i + d + 2) % 2);
+  const HERO_SEC = [7, 6, 6]; // (2026-12-22) 3번째 장: 콘티온
+  const heroGo = (d: number) => setHeroIdx((i) => (i + d + 3) % 3);
   const heroTouch = useRef<{ x: number; y: number } | null>(null);
   // 로그인·회원가입 화면으로 갈 때: 메인이 서서히 사라진 뒤 넘어감(로그인 화면은 서서히 나타남, 2026-11-13)
   const goSoft = (to: string) => { setIsFadingOut(true); setTimeout(() => { navigate(to); window.scrollTo(0, 0); }, 450); };
@@ -939,10 +941,10 @@ export function Landing() {
             {/* 인스타그램 스토리처럼 위쪽 진행 막대 2칸(항상 같은 길이). 지금 장 막대가 차오르고, 본 장은 꽉 참.
                 막대 아래 이름을 눌러도 그 장으로 감 */}
             <div className="absolute top-3 sm:top-4 inset-x-0 z-20 flex justify-center px-4">
-              <div className="grid w-full max-w-[420px] grid-cols-2 gap-2">
-                {[{ label: "온라인 주보", icon: <Smartphone className="w-3.5 h-3.5" /> }, { label: "교회 홈페이지", icon: <Building className="w-3.5 h-3.5" />, isNew: true }].map((t, i) => {
+              <div className="grid w-full max-w-[560px] grid-cols-3 gap-2">
+                {[{ label: "온라인 주보", icon: <Smartphone className="w-3.5 h-3.5" /> }, { label: "교회 홈페이지", icon: <Building className="w-3.5 h-3.5" /> }, { label: "콘티온", icon: <Music className="w-3.5 h-3.5" />, isNew: true }].map((t, i) => {
                   const on = heroIdx === i;
-                  const color = i === 0 ? "bg-blue-600" : "bg-gray-900";
+                  const color = i === 0 ? "bg-blue-600" : i === 2 ? "bg-[#3182F6]" : "bg-gray-900";
                   return (
                     <button key={i} type="button" onClick={() => setHeroIdx(i)} aria-pressed={on} aria-label={`${t.label} 화면 보기`} className="group/seg py-1 text-left">
                       <span className="relative block h-[3px] overflow-hidden rounded-full bg-slate-900/10">
@@ -954,7 +956,7 @@ export function Landing() {
                           <span className={`absolute inset-0 rounded-full ${color}`} />
                         ) : null}
                       </span>
-                      <span className={`mt-1.5 flex items-center justify-center gap-1 text-[11px] sm:text-xs font-black transition-colors ${on ? (i === 0 ? "text-blue-600" : "text-gray-900") : "text-slate-400 group-hover/seg:text-slate-600"}`}>
+                      <span className={`mt-1.5 flex items-center justify-center gap-1 text-[11px] sm:text-xs font-black transition-colors ${on ? (i === 1 ? "text-gray-900" : "text-blue-600") : "text-slate-400 group-hover/seg:text-slate-600"}`}>
                         {t.icon}{t.label}
                         {t.isNew && <span className="rounded-full bg-red-50 px-1.5 py-px text-[9px] text-red-500">NEW</span>}
                       </span>
@@ -1096,6 +1098,42 @@ export function Landing() {
                         className="inline-flex w-full items-center justify-center gap-2 bg-gray-900 hover:bg-black text-white font-black px-6 h-12 rounded-full shadow-lg active:scale-95 transition-all text-sm">
                         <Building className="w-4 h-4" /> 교회 홈페이지 보러 가기 <ChevronRight className="w-4 h-4" />
                       </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* ③ 콘티온(찬양팀 악보 · 콘티) 소개 (2026-12-22) — 누르면 worship.stayon-platform.com 새 창 */}
+              <div aria-hidden={heroIdx !== 2}
+                className="col-start-1 row-start-1 relative flex items-center bg-gradient-to-br from-[#F2F7FF] via-white to-white pt-14 pb-6 sm:pt-16 sm:pb-24 lg:pb-28"
+                style={{ opacity: heroIdx === 2 ? 1 : 0, transition: "opacity 900ms ease", pointerEvents: heroIdx === 2 ? "auto" : "none" }}>
+                <MotionStyles />
+                <div className="container mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 w-full">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
+                    <div className="lg:col-span-6 lg:ml-10 text-center lg:text-left">
+                      {/* 휴대폰·태블릿: 휴대폰 그림 대신 콘티온 마스코트 */}
+                      <div className="lg:hidden mb-3 flex justify-center"><KontionMascot size={88} /></div>
+                      <div className="inline-flex items-center gap-1.5 bg-[#3182F6] text-white px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-black mb-3">
+                        <Music className="w-3.5 h-3.5" /> 스테이온 새 서비스 · 찬양팀 앱 콘티온
+                      </div>
+                      <p className="text-2xl sm:text-4xl font-black text-slate-900 tracking-tight leading-tight break-keep">
+                        찬양팀 악보 · 콘티,<br />
+                        이제 <span className="text-[#3182F6]">콘티온</span>에서 한 번에
+                      </p>
+                      <p className="mt-3 text-sm sm:text-base text-slate-600 font-medium leading-relaxed break-keep">
+                        악보 사진만 올리면 원하는 키로 코드가 바뀌어요.<br className="hidden sm:block" /> 콘티 · 연습 일정 · 알림도 팀원과 함께 봐요.
+                      </p>
+                      <div className="mt-4 flex justify-center lg:justify-start">
+                        <button type="button" onClick={() => window.open(WORSHIP_ORIGIN, "_blank", "noopener")} tabIndex={heroIdx === 2 ? 0 : -1}
+                          className="inline-flex items-center justify-center gap-2 bg-[#3182F6] hover:bg-[#1B64DA] text-white font-black px-6 sm:px-7 h-12 rounded-full shadow-lg active:scale-95 transition-all text-sm sm:text-base w-full sm:w-auto">
+                          <Music className="w-4 h-4" /> 콘티온 보러 가기 <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <p className="hidden sm:block mt-2.5 text-[11px] sm:text-xs text-slate-400 font-medium">지금 베타 기간이라 모든 기능 무료예요</p>
+                    </div>
+                    {/* 실제 앱 화면을 넣은 아이패드 + 아이폰(토스 소개 화면처럼 기울임). 화면이 작으면 숨김 */}
+                    <div className="hidden lg:flex lg:col-span-6 justify-center">
+                      <KontionDevices />
                     </div>
                   </div>
                 </div>

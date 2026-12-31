@@ -557,7 +557,7 @@ export function WarmIvoryOpenTemplate({
                 );
               })()}
             </div>
-            <h3 className="text-lg font-black mb-4" style={{ color: INK }}>말씀 적용 질문</h3>
+            <h3 className="text-lg font-black mb-4" style={{ color: INK }}>{String(bulletin.sharingTitle || "").trim() || "말씀 적용 질문"}</h3>
             <div className="divide-y" style={{ borderColor: DIVIDER }}>
               {bulletin.sharingQuestions.map((q: any, index: number) => {
                 const qId = q?.id || String(index);

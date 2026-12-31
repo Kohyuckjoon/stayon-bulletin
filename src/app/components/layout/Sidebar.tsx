@@ -21,9 +21,11 @@ const NAV_GROUPS: { title: string; icon: LucideIcon; color: string; items: NavIt
   ] },
   { title: "교회 홈페이지", icon: Globe, color: "#34D399", items: [
     { label: "사이트 발행 관리", path: "/super/church-sites", match: (p: string) => p.includes("church-sites") },
+    { label: "함께하는 교회", path: "/super/partner-churches", match: (p: string) => p.includes("/super/partner-churches") }, // 소개 페이지 교회 직접 넣기(2026-12-29)
   ] },
   { title: "콘티온", icon: Music, color: "#A78BFA", items: [
     { label: "콘티온 가입자", path: "/super/worship-members", match: (p: string) => p.includes("/super/worship-members") }, // 앱·웹 가입자(2026-12-18)
+    { label: "콘티 현황", path: "/super/worship-setlists", match: (p: string) => p.includes("/super/worship-setlists") }, // 팀·개인 콘티 · 곡 · 악보(2026-12-25)
   ] },
   { title: "결제 · 신청", icon: CreditCard, color: "#FBBF24", items: [
     { label: "결제 · 정산", path: "/super/payments", match: (p: string) => p.includes("/super/payments") },

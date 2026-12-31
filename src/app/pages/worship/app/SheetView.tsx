@@ -12,6 +12,7 @@ export type ChordMode = "original" | "both" | "changed";
 export type InkTool = "pen" | "hl" | "eraser" | "text";
 export interface InkDraw {
   tool: InkTool | null;
+  color?: number; // (2026-12-26) 앱 펜 색 고르기(빨강·파랑·검정)
   onAdd: (x: { hl: boolean; pts: number[] }) => void;
   onErase: (k: Ink) => void;
   canErase: (k: Ink) => boolean;
@@ -174,7 +175,7 @@ export function SheetPageView({ page, origKey, semi, mode = "both", overlay, ink
               strokeWidth={k.hl ? 12 : 2.6} strokeLinecap="round" strokeLinejoin="round" />
           ))}
           {cur && cur.length >= 2 && (
-            <path d={cur.length >= 4 ? path(cur) : `M${cur[0]} ${cur[1]}l0.01 0`} fill="none" stroke={tool === "hl" ? "#FFD43B" : argb(PEN_COLOR)} strokeOpacity={tool === "hl" ? 0.45 : 1}
+            <path d={cur.length >= 4 ? path(cur) : `M${cur[0]} ${cur[1]}l0.01 0`} fill="none" stroke={tool === "hl" ? "#FFD43B" : argb(draw?.color ?? PEN_COLOR)} strokeOpacity={tool === "hl" ? 0.45 : 1}
               strokeWidth={tool === "hl" ? 12 : 2.6} strokeLinecap="round" strokeLinejoin="round" />
           )}
         </svg>
@@ -240,20 +241,27 @@ export function SheetPageView({ page, origKey, semi, mode = "both", overlay, ink
 // ── 악보 사진 미리 받기(2026-12-19) — 콘티를 열면 곡마다 악보를 미리 받아 둬서, 곡을 넘길 때 바로 뜨게
 //  LOADED: 이 화면에서 이미 다 받은 악보 주소(다시 그릴 때 회색 깜빡임 · 서서히 나타나기 없이 바로)
 const LOADED = new Set<string>();
-const KEEP = new Map<string, HTMLImageElement>(); // 받는 중인 사진이 버려지지 않게 잡아 둠
+// (2026-12-23) 받은 뒤에도 사진을 계속 잡아 둠 — 예전엔 받자마자 놓아서 브라우저가 메모리에서 버리면
+//  악보 서버 설정(max-age=0) 때문에 곡을 넘길 때마다 서버에 다시 물어봐서(약 0.5~2초) 늦게 떴음.
+//  잡아 두는 동안은 같은 주소를 다시 받지 않고 바로 그림. 너무 많아지면 오래된 것부터 놓음(최근 120장)
+const KEEP = new Map<string, HTMLImageElement>();
+const KEEP_MAX = 120;
+export function preloadSheetUrls(urls: string[]) {
+  for (const u of urls) {
+    if (!u) continue;
+    if (KEEP.has(u)) { const im = KEEP.get(u)!; KEEP.delete(u); KEEP.set(u, im); continue; } // 최근에 쓴 것으로
+    const im = new Image();
+    im.decoding = "async";
+    im.onload = () => { LOADED.add(u); im.decode?.().catch(() => {}); };
+    im.onerror = () => KEEP.delete(u);
+    im.src = u;
+    KEEP.set(u, im);
+    while (KEEP.size > KEEP_MAX) { const old = KEEP.keys().next().value as string; KEEP.delete(old); LOADED.delete(old); }
+  }
+}
 export function usePreloadSheets(urls: string[]) {
   const key = urls.join("|");
-  useEffect(() => {
-    for (const u of urls) {
-      if (!u || LOADED.has(u) || KEEP.has(u)) continue;
-      const im = new Image();
-      im.decoding = "async";
-      im.onload = () => { LOADED.add(u); KEEP.delete(u); };
-      im.onerror = () => KEEP.delete(u);
-      im.src = u;
-      KEEP.set(u, im);
-    }
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { preloadSheetUrls(urls); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 // 새 송폼 글자는 마지막에 고른 배경색으로(2026-12-19, 새로고침 전까지 기억)

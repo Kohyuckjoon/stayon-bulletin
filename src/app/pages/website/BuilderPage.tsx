@@ -5,7 +5,7 @@ import { Timestamp, doc, getDoc, setDoc, addDoc, collection, serverTimestamp } f
 import { useNavigate } from 'react-router'
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { auth, storage, db } from '../../../firebase'
-import { getExpiryInfo, getPlanTierMeta, type ExpiryInfo } from '../../../utils/subscriptionTier'
+import { getExpiryInfo, getPlanTierMeta, hasTierOrAbove, type ExpiryInfo } from '../../../utils/subscriptionTier'
 import { getChurchSite, getChurchSitesByOwner, createChurchSite, updateChurchSite, publishChurchSite, extendChurchSiteAccess, extractYoutubeId, MENU_ITEMS as menuItems, ChurchSite, OfferingAccount } from '../../../utils/churchSite'
 import { checkSlugFormat, isSlugTaken, confirmPermanentAddress } from '../../../utils/slugValidation'
 import { downloadImage } from '../../../utils/downloadImage' // 사진 칸 [다운로드](2026-12-11)
@@ -1066,6 +1066,7 @@ export default function BuilderPage({ onBack }: Props) {
   const [ownerPlan, setOwnerPlan] = useState<{ status: string; expiry: ExpiryInfo } | null>(null)
   // 요금제 · 정기결제 칸(주보 관리자 결제 관리와 같은 부품)에 넘길 교회 계정 문서 전체
   const [ownerDoc, setOwnerDoc] = useState<Record<string, unknown> | null>(null)
+  const [ownerPlanUid, setOwnerPlanUid] = useState<string | null>(null)
   const [ownerDocTick, setOwnerDocTick] = useState(0)
   useEffect(() => {
     if (!currentOwnerId) { setOwnerPlan(null); setOwnerDoc(null); return }
@@ -1075,11 +1076,15 @@ export default function BuilderPage({ onBack }: Props) {
         if (!alive) return
         const u = (snap.data() || {}) as { status?: string; lastPaymentDate?: unknown; createdAt?: unknown }
         setOwnerPlan({ status: u.status || 'active', expiry: getExpiryInfo(u) })
+        setOwnerPlanUid(currentOwnerId) // 홈페이지 잠금(2026-12-31)이 다른 교회 요금제로 잘못 판정하지 않게
         setOwnerDoc(snap.data() || null)
       })
       .catch(() => { if (alive) { setOwnerPlan(null); setOwnerDoc(null) } })
     return () => { alive = false }
   }, [currentOwnerId, ownerDocTick])
+  // 홈페이지 잠금(2026-12-31): 홈페이지는 프로 · 셀프형부터. 교회 계정이 베이직·스탠다드면 편집 화면을 덮고 안내만(운영자는 잠금 없음).
+  // 이미 공개된 홈페이지 화면은 그대로 보임 — 여기는 편집만 막음. 무료체험(active)·프로·관리형은 그대로
+  const webLocked = !loadingProjects && !!ownerPlan && ownerPlanUid === currentOwnerId && !hasTierOrAbove(ownerPlan.status, 'pro') && !isOperatorEmail(auth.currentUser?.email)
   const [bulletinDefaults, setBulletinDefaults] = useState<BuilderDefaults | null>(null)
   // 가장 최근 주보 설교(2026-12-04): "주보와 연동"인데 이번 주 말씀 칸이 그보다 옛날이면 이걸 칸에 보여 줌(홈페이지에 실제로 나가는 내용)
   const [bulletinSermon, setBulletinSermon] = useState<WeeklySermon | null>(null)
@@ -2340,6 +2345,23 @@ export default function BuilderPage({ onBack }: Props) {
 
   return (
     <div className="bp-root" style={{ minHeight: '100vh', background: THEME.surface, position: 'relative' }}>
+      {webLocked && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-50/80 px-5 backdrop-blur-[6px]">
+          <div className="w-full max-w-[360px] rounded-2xl bg-white px-6 py-7 text-center shadow-[0_12px_40px_rgba(15,23,42,0.14)] ring-1 ring-slate-100">
+            <p className="text-[26px] leading-none">🔒</p>
+            <p className="mt-3 text-[17px] font-extrabold tracking-[-0.02em] text-slate-900">교회 홈페이지는 프로 요금제부터 사용할 수 있어요</p>
+            <p className="mt-2 text-[13px] leading-relaxed text-slate-500 break-keep">
+              지금 {getPlanTierMeta(ownerPlan?.status).label} 요금제에서는 홈페이지를 편집할 수 없어요.<br />이미 공개된 홈페이지는 그대로 보여요.
+            </p>
+            <div className="mt-5 flex flex-col gap-2">
+              <button type="button" onClick={() => navigate('/pricing?from=builder')}
+                className="h-11 rounded-xl bg-[#3182F6] text-[14px] font-bold text-white transition-colors hover:bg-[#1B64DA]">요금제 보기</button>
+              <button type="button" onClick={goOnlineBulletin}
+                className="h-11 rounded-xl bg-slate-100 text-[14px] font-bold text-slate-600 transition-colors hover:bg-slate-200">온라인 주보로 가기</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* 편집 공유 창(2026-12-03) — 공유 목록은 주보 관리자 [편집 공유 설정]과 같음 */}
       <SiteShareDialog open={siteShareOpen} onClose={() => setSiteShareOpen(false)}
         churchName={String(ownerDoc?.churchName || (selectedProject && projects.find(p => p.slug === selectedProject)?.churchName) || '')}

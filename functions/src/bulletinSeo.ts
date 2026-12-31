@@ -253,7 +253,10 @@ export async function resolveCtx(
     }
   }
   if (!user || !uid) return null;
-  if (opts.onlySearchable && user.bulletinSearchable !== true) return null;
+  // 주보 검색엔진 노출은 스탠다드부터(2026-12-31): 베이직이면 켜 둬도 노출 안 함
+  const searchOk = user.bulletinSearchable === true &&
+    hasTierOrAbove(user.status, "standard");
+  if (opts.onlySearchable && !searchOk) return null;
 
   const list = await getPublishedBulletins(uid);
   const latest = list.find((b) => b.data.status === "published") ||
@@ -263,7 +266,7 @@ export async function resolveCtx(
 
   let columns: BulletinItem[] = [];
   if (latest?.data.pastoralColumnsEnabled === true &&
-    hasTierOrAbove(user.status, "pro")) {
+    hasTierOrAbove(user.status, "standard")) {
     const cs = await db.collection("pastoralColumns")
       .where("authorId", "==", uid).get();
     columns = cs.docs
@@ -276,7 +279,7 @@ export async function resolveCtx(
     uid,
     user,
     churchName: str(user.churchName) || "우리 교회",
-    searchable: user.bulletinSearchable === true,
+    searchable: searchOk,
     bulletin,
     isLatest,
     list,

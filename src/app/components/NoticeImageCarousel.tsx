@@ -22,7 +22,8 @@ export function NoticeImageCarousel({ images }: NoticeImageCarouselProps) {
     };
 
     return (
-        <div className="relative" onClick={(e) => e.stopPropagation()}>
+        // (2026-12-23) PC에서는 너무 크게 나와서 폭 480px까지만, 모바일은 꽉 차게
+        <div className="relative w-full sm:max-w-[480px]" onClick={(e) => e.stopPropagation()}>
             <div className="w-full overflow-hidden rounded-xl border border-gray-100 bg-gray-50">
                 <img
                     src={images[index]}

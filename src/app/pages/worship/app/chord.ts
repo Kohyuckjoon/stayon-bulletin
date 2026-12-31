@@ -3,7 +3,7 @@
 // AI 는 서버 함수 worshipReadChords(asia-northeast3)를 부름 — 웹에 AI 키를 두지 않음
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { doc, setDoc, serverTimestamp } from "firebase/firestore";
+import { doc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db, storage } from "../../../../firebase";
 import type { Chord, SheetPage } from "./data";
 import { KEY_NAMES, noteIndex, guessKey } from "./transpose";
@@ -125,17 +125,20 @@ function parseAiJson(text: string): { title?: unknown; key?: unknown; c?: unknow
 }
 
 /** 악보 사진 → 코드(픽셀 위치) · 원래 키 · 제목 */
-export async function readChords(p: Picked, onStep?: (n: number) => void): Promise<{ chords: Chord[]; key: string; title: string }> {
+// (2026-12-23) teamId: 팀 화면이면 팀 포인트에서 빠지게 서버에 팀을 알려 줌(앱 readChordsPaid 와 같음).
+//  예전엔 안 보내서 팀 화면에서도 개인 포인트에서 빠졌음
+export async function readChords(p: Picked, onStep?: (n: number) => void, teamId?: string | null): Promise<{ chords: Chord[]; key: string; title: string }> {
   onStep?.(1);
   const img = await prepareForAi(p);
   onStep?.(2);
   let text = "";
   try {
-    const fn = httpsCallable<{ image: string; mediaType: string }, { text: string }>(getFunctions(auth.app, "asia-northeast3"), "worshipReadChords", { timeout: 180_000 });
-    text = (await fn({ image: img.base64, mediaType: img.mediaType })).data.text || "";
+    const fn = httpsCallable<{ image: string; mediaType: string; teamId?: string }, { text: string }>(getFunctions(auth.app, "asia-northeast3"), "worshipReadChords", { timeout: 180_000 });
+    text = (await fn({ image: img.base64, mediaType: img.mediaType, ...(teamId ? { teamId } : {}) })).data.text || "";
   } catch (e) {
     const code = (e as { code?: string }).code || "";
     console.error("[코드 찾기]", e);
+    if (code.endsWith("failed-precondition")) throw new AiError("포인트를 다 썼어요"); // (2026-12-23) 서버: 포인트 모자람
     const msg = (e as Error).message || "";
     // 서버 함수가 아직 없으면 not-found 또는 메시지 없는 internal 로 옴
     if (code.endsWith("not-found") || /^internal$/i.test(msg)) throw new AiError("AI 코드 찾기가 아직 준비되지 않았어요");
@@ -193,4 +196,41 @@ export async function saveSheet(space: [string, string], uid: string, p: Picked,
     updatedAt: serverTimestamp(),
   });
   return id;
+}
+
+// (2026-12-23) 이미 올라간 악보 한 장(주소)의 코드 찾기 — 악보 보기 · 같이 넘기기에서 키를 바꿀 때(앱 _ensureChords · readChordsPaid)
+//  악보 저장소가 콘티온 웹 주소에서 사진 읽기를 허용해야 함(저장소 CORS: worship.stayon-platform.com · localhost:5173)
+export async function readSheetUrl(url: string, teamId?: string | null): Promise<{ chords: Chord[]; key: string }> {
+  let blob: Blob;
+  try { blob = await (await fetch(url)).blob(); }
+  catch (e) { console.error("[코드 찾기] 악보 사진 받기 실패", e); throw new AiError("악보 사진을 받지 못했어요. 다시 해 주세요"); }
+  const name = url.split("?")[0].toLowerCase().endsWith(".png") ? "p.png" : "p.jpg";
+  const pic = await loadPicked(new File([blob], name, { type: blob.type || (name.endsWith("png") ? "image/png" : "image/jpeg") }));
+  try { const r = await readChords(pic, undefined, teamId); return { chords: r.chords, key: r.key }; }
+  finally { URL.revokeObjectURL(pic.url); }
+}
+// (2026-12-23) 찾은 코드를 보관함 악보에 저장(원래 악보 그림은 그대로, 코드 정보만 더함 — 앱 Cloud.saveSheet 와 같은 칸)
+// (2026-12-23) key: 악보 키가 비어 있었으면 찾은 원래 키로(앱 Cloud.saveSheet key: sh.key.isEmpty ? newOrig : sh.key)
+export async function saveSheetChords(space: [string, string], sheetId: string, pages: SheetPage[], origKey: string, key?: string) {
+  if (import.meta.env.DEV && /wrdemo/.test(window.location.search)) throw new Error("demo: 저장 안 함");
+  await updateDoc(doc(db, ...space, "sheets", sheetId), {
+    origKey, ...(key ? { key } : {}),
+    pages: pages.map((g) => ({
+      url: g.url, width: g.width, height: g.height, analyzed: g.analyzed,
+      chords: g.chords.map((c) => ({ name: c.name, x0: c.x0, x1: c.x1, y: c.y, h: c.h, ...(c.unsure ? { unsure: true } : {}), ...(c.alts?.length ? { alts: c.alts } : {}) })),
+    })),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+/** (2026-12-23) 남은 포인트(앱 Points.refresh → 서버 worshipPoints 그대로). 못 읽으면 null = 막지 않음(앱과 같음) */
+export async function readPoints(teamId?: string | null): Promise<number | null> {
+  try {
+    const fn = httpsCallable<{ teamId?: string }, { points?: number }>(getFunctions(auth.app, "asia-northeast3"), "worshipPoints", { timeout: 10_000 });
+    const v = (await fn(teamId ? { teamId } : {})).data.points;
+    return typeof v === "number" ? v : null;
+  } catch (e) {
+    console.error("[포인트] 서버 읽기 실패", e);
+    return null;
+  }
 }

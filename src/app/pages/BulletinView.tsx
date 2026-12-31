@@ -14,6 +14,14 @@ import { SaveBulletinImageSheet } from "./bulletin/SaveBulletinImage"; // 주보
 import { fetchPlanTier, gateBulletin } from "../../utils/planGate"; // 요금제별 기능 잠금(2026-12-04)
 import { WarmIvoryTemplate } from "./bulletinTemplates/WarmIvoryTemplate";
 import { WarmIvoryOpenTemplate } from "./bulletinTemplates/WarmIvoryOpenTemplate";
+import { DeepTerracottaTemplate } from "./bulletinTemplates/DeepTerracottaTemplate";
+import { RoseAmberTemplate } from "./bulletinTemplates/RoseAmberTemplate"; // (2026-12-23) 준비 중
+import { SageGreenTemplate } from "./bulletinTemplates/SageGreenTemplate"; // (2026-12-23) 준비 중
+import { TossBlueTemplate } from "./bulletinTemplates/TossBlueTemplate"; // (2026-12-23) 준비 중
+import { ScrapbookTemplate } from "./bulletinTemplates/ScrapbookTemplate"; // (2026-12-23) 준비 중
+import { DarkNeonTemplate } from "./bulletinTemplates/DarkNeonTemplate"; // (2026-12-23) 준비 중
+import { StoryTemplate } from "./bulletinTemplates/StoryTemplate"; // (2026-12-23) 준비 중
+import { WalletPassTemplate } from "./bulletinTemplates/WalletPassTemplate"; // (2026-12-23) 준비 중 // (2026-12-23) 준비 중 — 샘플·미리보기에서만 보임
 import { PastoralColumnSection } from "./bulletin/PastoralColumnSection";
 import {
   Lock,
@@ -341,7 +349,7 @@ export function BulletinView() {
   const isCustomTemplate = isCustomBulletinTemplate(effectiveTemplateId);
   // 이번 주 찬양 화면(2026-12-03). 편집 미리보기·샘플은 저장 전 내용이라 예전처럼 유튜브로 바로
   const praiseHref = id && id !== "new" && !isPreviewMode && !isSampleMode ? `/view/${id}/praise` : "";
-  const pageBgClass = isCustomTemplate ? "bg-[#FDFAF5]" : getPageBgGradientClass(bulletin?.pageBgTheme);
+  const pageBgClass = effectiveTemplateId === "deep-terracotta" ? "bg-[#F2E4D8]" : effectiveTemplateId === "rose-amber" ? "bg-[#FBF4EF]" : effectiveTemplateId === "sage-green" ? "bg-[#F1F4EC]" : effectiveTemplateId === "toss-blue" ? "bg-[#F2F4F6]" : effectiveTemplateId === "scrapbook" ? "bg-[#EFE5D3]" : effectiveTemplateId === "dark-neon" ? "bg-[#0B0B12]" : effectiveTemplateId === "story" ? "bg-[#1A1033]" : effectiveTemplateId === "wallet-pass" ? "bg-[#E9EBEF]" : isCustomTemplate ? "bg-[#FDFAF5]" : getPageBgGradientClass(bulletin?.pageBgTheme);
 
   return (
 
@@ -391,6 +399,102 @@ export function BulletinView() {
 
         {isCustomTemplate && effectiveTemplateId === "warm-ivory" ? (
           <WarmIvoryTemplate
+            bulletin={bulletin}
+            bulletinId={id}
+            praiseHref={praiseHref}
+            expandedQuestionIds={expandedQuestionIds}
+            toggleQuestion={toggleQuestion}
+            setExpandedQuestionIds={setExpandedQuestionIds}
+            setSelectedSection={setSelectedSection}
+            copied={copied}
+            handleCopyAccount={handleCopyAccount}
+          />
+        ) : isCustomTemplate && effectiveTemplateId === "scrapbook" ? (
+          <ScrapbookTemplate
+            bulletin={bulletin}
+            bulletinId={id}
+            praiseHref={praiseHref}
+            expandedQuestionIds={expandedQuestionIds}
+            toggleQuestion={toggleQuestion}
+            setExpandedQuestionIds={setExpandedQuestionIds}
+            setSelectedSection={setSelectedSection}
+            copied={copied}
+            handleCopyAccount={handleCopyAccount}
+          />
+        ) : isCustomTemplate && effectiveTemplateId === "dark-neon" ? (
+          <DarkNeonTemplate
+            bulletin={bulletin}
+            bulletinId={id}
+            praiseHref={praiseHref}
+            expandedQuestionIds={expandedQuestionIds}
+            toggleQuestion={toggleQuestion}
+            setExpandedQuestionIds={setExpandedQuestionIds}
+            setSelectedSection={setSelectedSection}
+            copied={copied}
+            handleCopyAccount={handleCopyAccount}
+          />
+        ) : isCustomTemplate && effectiveTemplateId === "story" ? (
+          <StoryTemplate
+            bulletin={bulletin}
+            bulletinId={id}
+            praiseHref={praiseHref}
+            expandedQuestionIds={expandedQuestionIds}
+            toggleQuestion={toggleQuestion}
+            setExpandedQuestionIds={setExpandedQuestionIds}
+            setSelectedSection={setSelectedSection}
+            copied={copied}
+            handleCopyAccount={handleCopyAccount}
+          />
+        ) : isCustomTemplate && effectiveTemplateId === "wallet-pass" ? (
+          <WalletPassTemplate
+            bulletin={bulletin}
+            bulletinId={id}
+            praiseHref={praiseHref}
+            expandedQuestionIds={expandedQuestionIds}
+            toggleQuestion={toggleQuestion}
+            setExpandedQuestionIds={setExpandedQuestionIds}
+            setSelectedSection={setSelectedSection}
+            copied={copied}
+            handleCopyAccount={handleCopyAccount}
+          />
+        ) : isCustomTemplate && effectiveTemplateId === "toss-blue" ? (
+          <TossBlueTemplate
+            bulletin={bulletin}
+            bulletinId={id}
+            praiseHref={praiseHref}
+            expandedQuestionIds={expandedQuestionIds}
+            toggleQuestion={toggleQuestion}
+            setExpandedQuestionIds={setExpandedQuestionIds}
+            setSelectedSection={setSelectedSection}
+            copied={copied}
+            handleCopyAccount={handleCopyAccount}
+          />
+        ) : isCustomTemplate && effectiveTemplateId === "rose-amber" ? (
+          <RoseAmberTemplate
+            bulletin={bulletin}
+            bulletinId={id}
+            praiseHref={praiseHref}
+            expandedQuestionIds={expandedQuestionIds}
+            toggleQuestion={toggleQuestion}
+            setExpandedQuestionIds={setExpandedQuestionIds}
+            setSelectedSection={setSelectedSection}
+            copied={copied}
+            handleCopyAccount={handleCopyAccount}
+          />
+        ) : isCustomTemplate && effectiveTemplateId === "sage-green" ? (
+          <SageGreenTemplate
+            bulletin={bulletin}
+            bulletinId={id}
+            praiseHref={praiseHref}
+            expandedQuestionIds={expandedQuestionIds}
+            toggleQuestion={toggleQuestion}
+            setExpandedQuestionIds={setExpandedQuestionIds}
+            setSelectedSection={setSelectedSection}
+            copied={copied}
+            handleCopyAccount={handleCopyAccount}
+          />
+        ) : isCustomTemplate && effectiveTemplateId === "deep-terracotta" ? (
+          <DeepTerracottaTemplate
             bulletin={bulletin}
             bulletinId={id}
             praiseHref={praiseHref}
@@ -1166,7 +1270,7 @@ export function BulletinView() {
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-blue-400 inline-block"></span>
                 <MessageSquare className={`w-4 h-4 ${isLightBg ? "text-slate-400" : "text-slate-300"}`} />
-                <h3 className={`font-extrabold text-base tracking-tight ${isLightBg ? "text-slate-800" : "text-white"}`}>말씀 적용 질문</h3>
+                <h3 className={`font-extrabold text-base tracking-tight ${isLightBg ? "text-slate-800" : "text-white"}`}>{String(bulletin.sharingTitle || "").trim() || "말씀 적용 질문"}</h3>
               </div>
               {(() => {
                 const allIds = bulletin.sharingQuestions.map((q: any, i: number) => q?.id || String(i));

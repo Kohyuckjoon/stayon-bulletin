@@ -122,9 +122,10 @@ export function WorshipMain() {
             </div>
           </div>
 
+          {/* (2026-12-22) ?v=2: Cloudflare가 영상을 압축(br)해서 잘라 보내 가끔 재생이 멈췄음 → firebase.json에 no-transform(압축 금지)을 붙이고, 예전 압축본 대신 새로 받도록 주소를 바꿈 */}
           {/* (2026-12-16) 기능 소개 영상 — 키 변경 예시 카드 자리. 소리 없음 · 자동 재생 · 반복, 뜨기 전엔 첫 장면 그림 */}
           <div style={rise(450)} className="animate-in fade-in zoom-in-[0.97] duration-1000 ease-out fill-mode-both relative left-1/2 mt-14 w-[min(1440px,calc(100vw-40px))] -translate-x-1/2 overflow-hidden rounded-3xl bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] ring-1 ring-slate-100">
-            <video src="/worship_banner.mp4" poster="/worship_banner_poster.jpg" autoPlay muted loop playsInline preload="metadata"
+            <video src="/worship_banner.mp4?v=2" poster="/worship_banner_poster.jpg" autoPlay muted loop playsInline preload="metadata"
               aria-label="콘티온 기능 소개 영상" className="block aspect-video w-full" />
           </div>
         </section>
@@ -249,7 +250,7 @@ export function WorshipMain() {
         </section>
 
         {/* (2026-12-22) 베타 테스트 안내 — 지금은 무료, 나중에 일부 유료 · 코드 변환은 포인트 · 더 필요하면 1:1 문의 */}
-        <section className="mx-auto max-w-3xl px-5 pb-16">
+        <section className="mx-auto max-w-3xl px-5 pb-10">
           <div className="rounded-3xl bg-[#F9FAFB] px-6 py-7 md:px-8">
             <p className="flex items-center gap-2 text-[17px] font-extrabold tracking-[-0.02em] text-[#191F28]">
               <Info className="h-5 w-5 shrink-0 text-[#3182F6]" /> 지금은 베타 테스트 기간이에요
@@ -269,6 +270,30 @@ export function WorshipMain() {
               포인트 추가 요청하기 ›
             </a>
           </div>
+        </section>
+        {/* (2026-12-22) 다른 스테이온 서비스 — 카드 두 개(온라인 주보: stay.stayon-platform.com 화면 사진 → 주보 플랫폼, 교회 홈페이지) */}
+        <section className="mx-auto max-w-3xl px-5 pb-16">
+          <Reveal>
+          <p className="text-[14px] font-semibold text-[#8B95A1]">STAYON이 만든 다른 서비스</p>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {[
+              { href: "https://bulletin.stayon-platform.com/", img: "/bulletin-sample.webp", title: "온라인 주보", host: "bulletin.stayon-platform.com" },
+              { href: "https://website.stayon-platform.com/", img: "/homePageSample.jpg", title: "교회 홈페이지", host: "website.stayon-platform.com" },
+            ].map(c => (
+              <a key={c.href} href={c.href} target="_blank" rel="noopener noreferrer"
+                className="group block overflow-hidden rounded-2xl bg-[#F2F4F6] transition-transform duration-200 active:scale-[0.98]">
+                <div className="aspect-[4/3] overflow-hidden">
+                  <img src={c.img} alt={c.title} loading="lazy"
+                    className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]" />
+                </div>
+                <div className="px-4 py-3">
+                  <p className="text-[15px] font-bold text-[#191F28]">{c.title}</p>
+                  <p className="mt-0.5 hidden text-[12px] text-[#8B95A1] md:block">{c.host}</p>
+                </div>
+              </a>
+            ))}
+          </div>
+          </Reveal>
         </section>
       </main>
 

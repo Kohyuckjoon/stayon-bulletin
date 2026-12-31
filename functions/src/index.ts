@@ -13,7 +13,7 @@ import * as fs from "fs";
 import {
   resolveCtx, buildSeoPage, buildRss, sitemapEntries, SeoPage,
   juboSiteBase, churchVerificationMetas, JUBO_HOST_SUFFIX, BULLETIN_SLUG_REGEX,
-  verificationCode, withFavicon, denominationId,
+  verificationCode, withFavicon, denominationId, hasTierOrAbove,
 } from "./bulletinSeo";
 import {churchSitePage, churchSitePaths, churchSiteRss} from "./churchSiteSeo";
 import {ytGetText} from "./ytHttp";
@@ -1407,10 +1407,14 @@ export const bulletinOG = functions.https.onRequest(async (req, res) => {
         ) {
           description = userData.description;
         }
-        if (typeof userData.coverImage === "string" && userData.coverImage) {
+        // 카톡 공유 이미지는 스탠다드부터(2026-12-31): 베이직이면 교회가 올린
+        // 이미지를 쓰지 않고 스테이온 기본 이미지로(무료체험·스탠다드·프로·관리형은 그대로)
+        const shareImageOk = hasTierOrAbove(userData.status, "standard");
+        if (shareImageOk &&
+          typeof userData.coverImage === "string" && userData.coverImage) {
           imageUrl = userData.coverImage;
         }
-        if (isTeam) {
+        if (isTeam && shareImageOk) {
           const d = userData.teamShareDept;
           if (typeof d === "string") teamDept = d.trim().slice(0, 20);
           const t = userData.teamCoverImage;
@@ -1891,6 +1895,60 @@ export const retreatOG = functions.https.onRequest(async (req, res) => {
 <meta property="og:url" content="${escapeHtml(ogUrl)}" />
 ${imgTag}
 </head><body><h1>${escapeHtml(ogTitle)}</h1>
+<p>${escapeHtml(ogDesc)}</p></body></html>`);
+});
+
+// 소그룹 편성표 /cell-group/** (2026-12-24) — retreatOG와 같은 방식. 카카오톡 등 미리보기 봇에게는
+// 편성표 제목 + 화면용 이미지(screenImage)로 OG를 주고, 사람에게는 SPA 껍데기 그대로.
+// 공개 시간(revealAt) 전이면 이미지는 빼고 "곧 공개돼요"로만(미리보기로 편성이 먼저 보이지 않게).
+export const cellGroupOG = functions.https.onRequest(async (req, res) => {
+  const userAgent = String(req.headers["user-agent"] || "");
+  // cell-group/{id}[/screen]
+  const segs = (req.path || "/").split("/").filter(Boolean);
+  const planId = segs[0] === "cell-group" ? (segs[1] || "") : "";
+  if (!BOT_AGENT_REGEX.test(userAgent)) {
+    if (fs.existsSync(SHELL_HTML_PATH)) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.status(200).send(fs.readFileSync(SHELL_HTML_PATH, "utf8"));
+    } else {
+      res.status(200).send("");
+    }
+    return;
+  }
+  let title = "소그룹 편성";
+  let image = "";
+  let notYet = false;
+  try {
+    if (planId) {
+      const snap = await db.collection("cellGroupPlans").doc(planId).get();
+      const d = (snap.data() || {}) as Record<string, unknown>;
+      if (typeof d.title === "string" && d.title.trim()) title = d.title.trim();
+      notYet = typeof d.revealAt === "number" && d.revealAt > Date.now();
+    }
+  } catch (e) {
+    console.error("[cellGroupOG] 조회 실패:", e);
+  }
+  const host = (req.headers["x-forwarded-host"] as string | undefined) ||
+    req.headers.host || "bulletin.stayon-platform.com";
+  // 실제 편성 이미지(screenImage)는 절대 미리보기에 쓰지 않음 — 항상 예시 이미지(2026-12-24)
+  image = `https://${host}/cell-group-kakao-cover.png`;
+  const ogDesc = notYet ? "곧 공개돼요" :
+    segs[2] === "screen" ? "소그룹 편성 화면" : "소그룹 편성표";
+  const ogUrl = `https://${host}${req.path}`;
+  const imgTag = image ?
+    `<meta property="og:image" content="${escapeHtml(image)}" />` +
+    "<meta name=\"twitter:card\" content=\"summary_large_image\" />" : "";
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.status(200).send(`<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8" />
+<meta name="robots" content="noindex" />
+<title>${escapeHtml(title)}</title>
+<meta property="og:type" content="website" />
+<meta property="og:title" content="${escapeHtml(title)}" />
+<meta property="og:description" content="${escapeHtml(ogDesc)}" />
+<meta property="og:url" content="${escapeHtml(ogUrl)}" />
+${imgTag}
+</head><body><h1>${escapeHtml(title)}</h1>
 <p>${escapeHtml(ogDesc)}</p></body></html>`);
 });
 
@@ -2906,8 +2964,15 @@ export {withdrawnMembers} from "./withdrawnMembers";
 // (2026-12-21) 팀 이름 바꾸기 추가
 export {
   worshipMembers, worshipTeamRename, worshipSetTempPassword,
-  worshipTeamDelete,
+  worshipTeamDelete, worshipGrantPoints, worshipSheets,
+  worshipSetMemberPerm, // (2026-12-22) 팀원 권한 켜기·끄기
+  worshipRemoveTeamMember, // (2026-12-22) 팀원 내보내기
 } from "./worshipMembers"; // 임시 비밀번호 · 팀 삭제(2026-12-21)
+// (2026-12-25) /super 콘티 현황: 팀·개인 콘티 · 곡 · 악보(운영자만, 읽기만)
+export {worshipSetlists} from "./worshipSetlists";
+// (2026-12-23) 주보 "이번 달 생일": 명단 읽기·저장(주인·공유 편집자) · 이번 달 생일자만(성도 화면)
+export {birthdayRoster, birthdayThisMonth} from "./birthdays";
+// (2026-12-22) 포인트 넣기/빼기 · 악보 목록
 // 콘티온 웹 카카오 로그인: 카카오 확인 코드 → 카카오 표(2026-12-21)
 export {worshipKakaoWeb} from "./worshipKakaoWeb";
 // 운영자 강제 탈퇴 · 탈퇴 이메일 확인 · 재가입 차단(2026-12-15)

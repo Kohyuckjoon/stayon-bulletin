@@ -254,8 +254,10 @@ export async function getChurchSitesByOwner(ownerId: string): Promise<ChurchSite
 // 실제 배포(published)된 교회 사이트 목록을 가져옴. /website 마케팅 페이지의
 // "스테이온과 함께 하고 있는 교회" 섹션에서 씀 — 새 사이트가 배포될 때마다
 // 별도 작업 없이 이 목록에도 자동으로 반영됨
-export async function getPublishedChurchSites(max = 8): Promise<ChurchSite[]> {
-  const q = query(collection(db, "churchSites"), where("published", "==", true), limit(max));
+// (2026-12-29) 8개 제한 없앰 — 배포된 교회는 모두 보여 줌(max를 주면 그만큼만)
+export async function getPublishedChurchSites(max?: number): Promise<ChurchSite[]> {
+  const base = query(collection(db, "churchSites"), where("published", "==", true));
+  const q = max ? query(base, limit(max)) : base;
   const snap = await getDocs(q);
   return snap.docs.map((d) => d.data() as ChurchSite);
 }

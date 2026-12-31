@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router";
-import { Menu, X, Home, Church, Users, Clock, Share2, MapPin, Network, Lock, ChevronRight, Landmark, MessageCircleHeart, Newspaper, Megaphone, UsersRound, ImageDown } from "lucide-react";
+import { Menu, X, Home, Church, Users, Clock, Share2, MapPin, Network, Lock, ChevronRight, Landmark, MessageCircleHeart, Newspaper, Megaphone, UsersRound, ImageDown, Cake } from "lucide-react";
+import { fetchBirthdayMonth } from "../../../utils/birthdays"; // 이번 달 생일(2026-12-23)
 import { fetchPublishedBulletin } from "../../../utils/fetchPublishedBulletin";
 import { toast } from "sonner";
 
@@ -21,7 +22,7 @@ interface BulletinMenuProps {
 }
 
 // 주보 id → 메뉴에 보일지(2026-12-01): 반·셀 모임 연결 / 교회 소개 / 담임목사 인사말 — 주보 편집에서 "사용 안 함"이거나 내용이 없으면 메뉴에서 뺌
-type MenuFlags = { cells: boolean; about: boolean; pastor: boolean; std: boolean }; // std: 스탠다드 이상(요금제 잠금 2026-12-04)
+type MenuFlags = { cells: boolean; about: boolean; pastor: boolean; std: boolean; bday?: number }; // std: 스탠다드 이상(요금제 잠금 2026-12-04) · bday: 이번 달 생일 몇 월(없으면 0, 2026-12-23)
 const flagsCache = new Map<string, MenuFlags>();
 const filled = (on: unknown, v: unknown) => on !== false && String(v ?? "").trim() !== "";
 const flagsOf = (b: any): MenuFlags => ({
@@ -81,11 +82,17 @@ export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", ac
     const hit = flagsCache.get(bulletinId);
     if (hit) { setFlags(hit); return; }
     let dead = false;
-    fetchPublishedBulletin(bulletinId).then((b) => {
+    fetchPublishedBulletin(bulletinId).then(async (b) => {
       if (!b) return;
       const f = flagsOf(b);
       flagsCache.set(bulletinId, f);
       if (!dead) setFlags(f);
+      // (2026-12-23) 이번 달 생일자가 있을 때만 "이번 달 생일"(서버가 이번 달 사람만 알려 줌)
+      if (!f.std || !b.authorId) return;
+      const m = await fetchBirthdayMonth(String(b.authorId));
+      const f2 = { ...f, bday: (m.months || [m]).some((x) => x.people.length) ? m.month : 0 }; // 3개월 중 한 명이라도 있으면
+      flagsCache.set(bulletinId, f2);
+      if (!dead) setFlags(f2);
     }).catch(() => {});
     return () => { dead = true; };
   }, [bulletinId]);
@@ -107,11 +114,12 @@ export function BulletinMenu({ bulletinId, churchLogo, variant = "over-hero", ac
     { key: "column", label: "목회 칼럼", sub: "지난 칼럼 모아보기", icon: Newspaper, to: `${base}/column`, ready: true, active: pathname === `${base}/column` },
     { key: "church-news", label: "지난 교회 소식", sub: "교회 소식 모아보기", icon: Megaphone, to: `${base}/church-news`, ready: true, active: pathname === `${base}/church-news` },
     { key: "groups", label: "반 · 셀 모임", sub: "이름으로 내 반 찾기", icon: UsersRound, to: `${base}/groups`, ready: true, active: pathname === `${base}/groups` },
+    { key: "birthdays", label: "이번 달 생일", sub: "지난달 · 이번 달 · 다음 달", icon: Cake, to: `${base}/birthdays`, ready: true, active: pathname === `${base}/birthdays` }, // (2026-12-23)
     { key: "location", label: "오시는 길", sub: "약도 · 주소 · 길찾기", icon: MapPin, to: `${base}/location`, ready: true, active: pathname === `${base}/location` },
     // { key: "history", label: "교회 연혁", icon: Clock, ready: false }, // 준비중이라 메뉴에서 임시로 숨김
     { key: "sns", label: "교회 SNS · 유튜브", sub: "블로그 · 인스타그램 · 쓰레드", icon: Share2, to: `${base}/sns`, ready: true, active: pathname === `${base}/sns` },
     // { key: "org", label: "부서 · 기관 조직도", icon: Network, ready: false }, // 준비중이라 메뉴에서 임시로 숨김
-  ].filter((item) => (item.key !== "column" || pastoralColumnsEnabled) && (item.key !== "officers" || officersEnabled) && (item.key !== "sns" || snsEnabled) && (item.key !== "groups" || flags.cells) && (item.key !== "about" || flags.about) && (item.key !== "pastor-greeting" || flags.pastor)
+  ].filter((item) => (item.key !== "column" || pastoralColumnsEnabled) && (item.key !== "officers" || officersEnabled) && (item.key !== "sns" || snsEnabled) && (item.key !== "groups" || flags.cells) && (item.key !== "birthdays" || !!flags.bday) && (item.key !== "about" || flags.about) && (item.key !== "pastor-greeting" || flags.pastor)
     // 요금제 잠금(2026-12-04): 스탠다드 미만이면 홈·지난 교회 소식만
     && (flags.std || item.key === "home" || item.key === "church-news"));
 

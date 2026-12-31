@@ -85,29 +85,30 @@ export function NoticeBoard() {
                 img.src = event.target?.result as string;
                 img.onload = () => {
                     const canvas = document.createElement("canvas");
-                    const MAX_WIDTH = 800; // 공지사항 이미지 크기에 맞춰 적절히 조절
-                    const MAX_HEIGHT = 800;
+                    // (2026-12-23) 예전엔 긴 쪽 800px · 화질 70%로 줄여 공지 글 안에 넣어서 세로로 긴 안내 사진 글씨가 뭉개졌음
+                    //  → 가로 1600px까지(세로 긴 사진도 가로 기준) · 화질 92%. 저장할 때 Storage에 올리고 공지에는 주소만 넣음
+                    const MAX_WIDTH = 1600;
+                    const MAX_HEIGHT = 8000;
                     let width = img.width;
                     let height = img.height;
 
-                    if (width > height) {
-                        if (width > MAX_WIDTH) {
-                            height *= MAX_WIDTH / width;
-                            width = MAX_WIDTH;
-                        }
-                    } else {
-                        if (height > MAX_HEIGHT) {
-                            width *= MAX_HEIGHT / height;
-                            height = MAX_HEIGHT;
-                        }
+                    if (width > MAX_WIDTH) {
+                        height *= MAX_WIDTH / width;
+                        width = MAX_WIDTH;
                     }
+                    if (height > MAX_HEIGHT) {
+                        width *= MAX_HEIGHT / height;
+                        height = MAX_HEIGHT;
+                    }
+                    width = Math.round(width);
+                    height = Math.round(height);
 
                     canvas.width = width;
                     canvas.height = height;
                     const ctx = canvas.getContext("2d");
                     ctx?.drawImage(img, 0, 0, width, height);
 
-                    const compressedBase64 = canvas.toDataURL("image/jpeg", 0.7);
+                    const compressedBase64 = canvas.toDataURL("image/jpeg", 0.92);
                     setImageUrls(prev => [...prev, compressedBase64]); // 압축된 Base64를 목록에 추가
                 };
             };
@@ -143,12 +144,21 @@ export function NoticeBoard() {
         try {
             setUploading(true);
 
-            // 스토리지 업로드 로직을 제거하고, 이미 처리된 imageUrls(Base64 배열)를 그대로 Firestore에 저장
+            // (2026-12-23) 새로 고른 사진(data: 주소)은 Storage notices/ 에 올리고 받은 주소로 바꿔 저장.
+            //  이미 올라가 있던 사진(https 주소 · 예전 글 안에 들어간 사진)은 그대로 둠
+            const stamp = Date.now();
+            const savedUrls = await Promise.all(imageUrls.map(async (url, i) => {
+                if (!url.startsWith("data:")) return url;
+                const blob = await (await fetch(url)).blob();
+                const r = ref(storage, `notices/${stamp}_${i}.jpg`);
+                await uploadBytes(r, blob, { contentType: "image/jpeg" });
+                return getDownloadURL(r);
+            }));
             if (isEditing) {
                 await updateDoc(doc(db, "notices", currentId), {
                     title,
                     content,
-                    imageUrls,
+                    imageUrls: savedUrls,
                     linkUrl: normalizedLinkUrl,
                     linkLabel: linkLabel.trim(),
                     updatedAt: serverTimestamp(),
@@ -158,7 +168,7 @@ export function NoticeBoard() {
                 await addDoc(collection(db, "notices"), {
                     title,
                     content,
-                    imageUrls,
+                    imageUrls: savedUrls,
                     linkUrl: normalizedLinkUrl,
                     linkLabel: linkLabel.trim(),
                     createdAt: serverTimestamp(),

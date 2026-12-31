@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { isRrnQuestion, isValidRrn, formatRrn, maskRrn, encryptRrn } from "../../../utils/rrnCrypto"; // 주민번호 암호화(2026-12-01)
+import { fetchPlanTier, planAllows } from "../../../utils/planGate"; // 수련회는 스탠다드부터(2026-12-31)
 import { getRetreat, retreatApplyState, retreatDateText, submitApplication, RETREAT_FIELD_LABELS, type Retreat, type RetreatFieldKey } from "../../../utils/retreat";
 
 // 수련회 성도 화면(2026-11-24) — /retreat/{id}.
@@ -57,7 +58,14 @@ export function RetreatPage() {
     return () => window.removeEventListener("scroll", on);
   }, []);
 
-  const load = () => getRetreat(id).then((x) => setR(x && x.enabled ? x : "none")).catch(() => setR("none"));
+  // 교회 요금제가 베이직이면(스탠다드 미만) 만들어 둔 수련회 페이지도 "아직 열리지 않았어요"로(2026-12-31). 요금제를 모르면 예전처럼 보여 줌
+  const load = () => getRetreat(id)
+    .then(async (x) => {
+      if (!x || !x.enabled) return setR("none");
+      const tier = await fetchPlanTier(x.ownerId);
+      setR(planAllows(tier, "standard") ? x : "none");
+    })
+    .catch(() => setR("none"));
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (r && r !== "none") document.title = `${r.title || "수련회"} | ${r.churchName || "스테이온"}`; }, [r]);
   // 신청서·완료·사진 크게 보기가 열리면 뒤 화면을 고정(2026-11-30: 아이폰에서 신청서를 끌면 뒤 화면이 같이 움직였음)

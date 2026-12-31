@@ -697,8 +697,9 @@ export function Pricing() {
                 {([
                   ["모바일 주보 무제한 발행", 0], ["예배 순서·찬양·말씀·교회 소식", 0], ["지난 주보·열람 통계", 0],
                   ["교회 소개·섬기는 분·목회 칼럼", 1], ["오시는 길·SNS 링크·카톡 미리보기", 1],
+                  ["월간·연간 일정표", 1], ["주보 검색엔진 노출(네이버·구글)", 1], /* (2026-12-31) 편집 화면 잠금과 같게 */
                   ["교회 홈페이지 (셀프형 · 직접 편집)", 2], ["커스텀 주보 디자인 템플릿", 2],
-                  ["스테이온이 대신 업데이트 (관리형)", 3], ["검색 노출(SEO) 지원 — 네이버·구글 등록 대행", 3], ["검색 노출 점검 · 제목·설명 최적화 대행", 3],
+                  ["스테이온이 대신 업데이트 (관리형)", 3], ["검색 노출(SEO) 지원 — 네이버·구글 등록 대행", 2] /* 프로 · 셀프형부터(2026-12-31) */, ["검색 노출 점검 · 제목·설명 최적화 대행", 3],
                 ] as const).map(([label, from]) => (
                   <tr key={label} className="border-b border-slate-200 last:border-0">
                     <td className="px-2 sm:px-4 py-3 sm:py-3.5 font-medium text-slate-700 break-keep leading-snug">{label}</td>
@@ -1131,11 +1132,11 @@ export function Pricing() {
           <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-2xl bg-slate-50 px-4 py-3.5">
               <p className="text-sm font-black text-slate-900">프로 · 셀프형</p>
-              <p className="mt-1 text-[13px] text-slate-500 break-keep leading-relaxed">빈칸만 채우면 완성되는 편집 화면에서 교회가 직접 만들고 고쳐요.</p>
+              <p className="mt-1 text-[13px] text-slate-500 break-keep leading-relaxed">빈칸만 채우면 완성되는 편집 화면에서 교회가 직접 만들고 고쳐요. 네이버 · 구글 검색 등록도 대신해 드려요.</p>
             </div>
             <div className="rounded-2xl bg-blue-50 px-4 py-3.5">
               <p className="text-sm font-black text-blue-700">관리형</p>
-              <p className="mt-1 text-[13px] text-slate-500 break-keep leading-relaxed">스테이온이 대신 업데이트하고, 네이버 · 구글 검색 등록과 점검까지 맡아 드려요.</p>
+              <p className="mt-1 text-[13px] text-slate-500 break-keep leading-relaxed">스테이온이 대신 업데이트하고, 검색 노출 점검과 제목 · 설명 최적화까지 맡아 드려요.</p>
             </div>
           </div>
         </Card>
@@ -1214,7 +1215,7 @@ export function Pricing() {
               // 홈페이지 FAQ(2026-11-24)
               { q: "교회 홈페이지는 어떤 요금제에 포함되나요?", a: "프로 · 셀프형(교회가 직접 편집)과 관리형(스테이온이 대신 업데이트) 요금제에 포함돼요. 베이직 · 스탠다드는 모바일 주보만 이용할 수 있어요." },
               { q: "주보와 홈페이지 내용을 따로 입력해야 하나요?", a: "아니요. 주보와 연동하면 주보에 쓴 예배 순서 · 교회 소식 등이 홈페이지에 자동으로 반영돼요. 홈페이지만 따로 쓰고 싶으면 주보와 다르게 입력할 수도 있어요." },
-              { q: "홈페이지가 네이버 · 구글 검색에 나오나요?", a: "검색엔진이 읽는 정보(사이트맵 등)는 자동으로 만들어져요. 관리형은 네이버 · 구글 등록과 점검까지 대신해 드려요. 실제로 검색에 나오는 시점은 검색엔진에 따라 달라요." }
+              { q: "홈페이지가 네이버 · 구글 검색에 나오나요?", a: "검색엔진이 읽는 정보(사이트맵 등)는 자동으로 만들어져요. 프로 · 셀프형부터 네이버 · 구글 등록을 대신해 드리고, 관리형은 점검과 제목 · 설명 최적화까지 맡아 드려요. 실제로 검색에 나오는 시점은 검색엔진에 따라 달라요." }
             ].map((faq, i) => (
               <Card key={i} className="gap-1.5 sm:gap-4 p-4 sm:p-6 rounded-xl sm:rounded-[1.5rem] border-0 bg-white shadow-sm">
                 <h4 className="font-black text-[16px] text-slate-800 tracking-tight break-keep">{faq.q}</h4>

@@ -3,16 +3,18 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { User } from "firebase/auth";
 import {
-  pickStartTeam, watchTeam, watchMembers, watchThisWeek, watchSetlists, watchSheets, watchBoard, isLeader, roleLabel, spacePath, nameOf,
+  pickStartTeam, watchTeam, watchMembers, watchThisWeek, watchSetlists, watchSheets, watchBoard, isLeader, roleLabel, spacePath, nameOf, sheetForSong,
   type Me, type Team, type Member, type Setlist, type Sheet, type BoardPost, type Schedule,
 } from "./data";
 import { toSchedule } from "./schedule";
+import { usePreloadSheets } from "./SheetView";
 
 export interface SpaceCtx {
   user: User; me: Me | null; myName: string;
   ready: boolean; // 팀 정보까지 읽었는지
   teamId: string | null; team: Team | null; members: Member[]; personal: boolean;
   leader: boolean; canPost: boolean; role: string;
+  canEditSetlist: boolean; canDeleteSetlist: boolean; canDraw: boolean; // (2026-12-26) 앱과 같은 팀원 권한
   space: [string, string];
   thisWeek: Setlist | null; setlists: Setlist[]; sheets: Sheet[]; board: BoardPost[]; schedule: Schedule;
   setTeamId: (id: string | null) => void;
@@ -57,13 +59,20 @@ export function SpaceProvider({ user, me, children }: { user: User; me: Me | nul
   }, [space[0], space[1], teamReady, activeTeam]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const leader = activeTeam ? isLeader(team, members, user.uid) : true; // 개인용은 내가 다 함
+  // (2026-12-26) 앱 app_state.dart: 인도자 · 개인용 · 인도자가 켜 준 팀원
+  const mine = activeTeam ? members.find((m) => m.uid === user.uid) : undefined;
+  const perm = (k: "canEditSetlist" | "canDeleteSetlist" | "canDraw") => leader || !!mine?.[k];
   const value: SpaceCtx = {
     user, me, myName: nameOf(user, me), ready: teamReady,
     teamId: activeTeam, team: activeTeam ? team : null, members: activeTeam ? members : [], personal: !activeTeam,
     leader, canPost: !!activeTeam && (leader || !!members.find((m) => m.uid === user.uid)?.canPost),
     role: roleLabel(activeTeam ? team : null, members, user.uid),
+    canEditSetlist: perm("canEditSetlist"), canDeleteSetlist: perm("canDeleteSetlist"), canDraw: perm("canDraw"),
     space, thisWeek, setlists, sheets, board, schedule: toSchedule(activeTeam ? team?.schedule : null),
     setTeamId,
   };
+  // (2026-12-23) 이번 주 콘티 악보는 앱을 여는 순간부터 미리 받아 둠 → 악보 보기 · 함께 넘기기에서 곡을 넘길 때 바로 뜸
+  const thisWeekUrls = useMemo(() => (thisWeek?.songs || []).flatMap((g) => sheetForSong(g, sheets)?.pages.map((p) => p.url) || []), [thisWeek, sheets]);
+  usePreloadSheets(thisWeekUrls);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

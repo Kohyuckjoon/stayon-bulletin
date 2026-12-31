@@ -35,7 +35,7 @@ export function DemoSpace({ children, empty }: { children: ReactNode; empty?: bo
       { uid: "me", name: "김OO", part: "인도", leader: true }, { uid: "b", name: "이OO", part: "싱어", leader: false },
       { uid: "c", name: "박OO", part: "싱어", leader: false }, { uid: "d", name: "최OO", part: "건반", leader: false }, { uid: "e", name: "정OO", part: "드럼", leader: false },
     ],
-    leader: true, canPost: true, role: "인도자", space: ["worship_teams", "t1"],
+    leader: true, canPost: true, role: "인도자", canEditSetlist: true, canDeleteSetlist: true, canDraw: true, space: ["worship_teams", "t1"],
     thisWeek: empty ? null : thisWeek, setlists: empty ? [] : [thisWeek], sheets,
     board: [{ id: "p1", title: "이번 주 연습은 토요일 저녁 7시예요", body: "본당에서 모여요", pinned: true, authorUid: "me", authorName: "김OO", createdAt: new Date() }],
     schedule: { services: [{ id: "a", name: "주일 2부", repeat: "weekly", weekday: 0, nth: 1, hour: 11, minute: 0, start: "2026-01-04" }], extras: [], offs: [] },

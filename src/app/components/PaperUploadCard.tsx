@@ -3,6 +3,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { FileText, Upload, Trash2, ExternalLink, Loader2, LayoutGrid } from "lucide-react";
 import { toast } from "sonner";
 import { auth } from "../../firebase";
+import { actingUid } from "../../utils/actingAccount"; // (2026-12-26) 편집 중인 교회 계정 기준
 import {
   PaperUpload, PAPER_UPLOAD_ACCEPT, PAPER_UPLOAD_MAX_MB, checkPaperFile, deletePaperUpload,
   formatBytes, formatPaperDate, isPdf, listPaperUploads, uploadPaperFile,
@@ -12,12 +13,12 @@ import {
 // 이 주보 날짜의 종이 주보(PDF·사진)를 올림. 올리는 즉시 저장(저장하기·발행하기와 상관없음).
 // 올린 파일은 홈페이지 편집 화면 "교회 주보"와 /admin/paper-files(전체 보기)에서도 보임
 export function PaperUploadCard({ id, bulletinId, date }: { id?: string; bulletinId: string | null; date: string }) {
-  const [uid, setUid] = useState<string | null>(auth.currentUser?.uid || null);
+  const [uid, setUid] = useState<string | null>(auth.currentUser ? actingUid() || auth.currentUser.uid : null);
   const [all, setAll] = useState<PaperUpload[] | null>(null);
   const [uploading, setUploading] = useState<string>("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => onAuthStateChanged(auth, (u) => setUid(u?.uid || null)), []);
+  useEffect(() => onAuthStateChanged(auth, (u) => setUid(u ? actingUid() || u.uid : null)), []); // (2026-12-26) 로그인한 사람이 아니라 편집 중인 교회(운영자 대신 편집 · 공유 편집)로 저장 · 조회
   useEffect(() => {
     if (!uid) return;
     listPaperUploads(uid).then(setAll).catch(() => setAll([]));
@@ -66,7 +67,7 @@ export function PaperUploadCard({ id, bulletinId, date }: { id?: string; bulleti
         <h2 className="text-xl font-bold flex items-center gap-3 text-gray-800 max-sm:text-base whitespace-nowrap">
           <div className="w-2.5 h-8 bg-sky-500 rounded-full max-sm:w-1.5 max-sm:h-5" /> 종이 주보
         </h2>
-        <a href="/admin/paper-files" target="_blank" rel="opener"
+        <a href={uid && uid !== auth.currentUser?.uid ? `/admin/paper-files?uid=${uid}` : "/admin/paper-files"} target="_blank" rel="opener"
           className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3.5 h-9 text-xs font-bold text-slate-600 hover:bg-slate-50 max-sm:border-0 max-sm:bg-gray-100 max-sm:rounded-lg max-sm:h-8 max-sm:px-3 max-sm:text-gray-700">
           <LayoutGrid className="w-3.5 h-3.5" /> <span className="hidden sm:inline">올린 주보 </span>전체 보기
         </a>
